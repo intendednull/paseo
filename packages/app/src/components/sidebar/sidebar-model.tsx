@@ -214,7 +214,8 @@ export function SidebarModelProvider({
   // live session-store subscription over every workspace on every visible host, so widening this
   // for a filter that does not need it costs a retained-but-inactive sidebar real work.
   // Hardware keyboard navigation needs the same filtered targets while the sidebar is hidden.
-  const needsWorkspaceEntries = groupMode !== "project" || hasActiveLabelFilter;
+  const needsWorkspaceEntries =
+    groupMode !== "project" || hasActiveLabelFilter || workspaceSort === "activity";
   const workspaceEntriesByKey = useSidebarWorkspaceEntries(
     list.workspacePlacements,
     modelActive || needsWorkspaceEntries,
@@ -269,14 +270,18 @@ export function SidebarModelProvider({
     visibleWorkspaceKeys,
   ]);
   const pinnedKeys = usePinnedSidebarKeys(filteredProjects, { enabled: modelActive });
+  const activitySortEntriesByKey =
+    workspaceSort === "activity" ? filteredWorkspaceEntriesByKey : EMPTY_WORKSPACE_ENTRIES;
   const structuralProjection = useMemo(
     () =>
       buildSidebarStructuralProjection({
         projects: filteredProjects,
         pinnedKeys,
         pinnedWorkspaceOrder,
+        workspaceSort,
+        workspaceEntriesByKey: activitySortEntriesByKey,
       }),
-    [filteredProjects, pinnedKeys, pinnedWorkspaceOrder],
+    [filteredProjects, pinnedKeys, pinnedWorkspaceOrder, workspaceSort, activitySortEntriesByKey],
   );
   // Project mode renders rows from structural placements and reads entries per block/row, so
   // status updates must not rebuild workspaceGroups or shortcutModel in project mode.

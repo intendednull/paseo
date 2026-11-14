@@ -68,13 +68,26 @@ export function buildSidebarStructuralProjection(input: {
   projects: SidebarProjectEntry[];
   pinnedKeys: PinnedSidebarKeys;
   pinnedWorkspaceOrder: string[];
+  workspaceSort?: SidebarSort;
+  workspaceEntriesByKey?: ReadonlyMap<string, SidebarWorkspaceEntry>;
 }): SidebarStructuralProjection {
+  const pinnedGroups = splitPinnedSidebarGroups({
+    projects: input.projects,
+    keys: input.pinnedKeys,
+    pinnedWorkspaceOrder: input.pinnedWorkspaceOrder,
+  });
+  const sortedPinnedGroups =
+    input.workspaceSort === "activity" && input.workspaceEntriesByKey
+      ? {
+          ...pinnedGroups,
+          unpinnedProjects: pinnedGroups.unpinnedProjects.map((project) => ({
+            ...project,
+            workspaces: sortWorkspacesByActivity(project.workspaces, input.workspaceEntriesByKey!),
+          })),
+        }
+      : pinnedGroups;
   return {
-    pinnedGroups: splitPinnedSidebarGroups({
-      projects: input.projects,
-      keys: input.pinnedKeys,
-      pinnedWorkspaceOrder: input.pinnedWorkspaceOrder,
-    }),
+    pinnedGroups: sortedPinnedGroups,
     projectIconTargets: resolveSidebarProjectIconTargets(input.projects),
   };
 }
@@ -126,6 +139,8 @@ export function buildSidebarProjection(input: SidebarProjectionInput): SidebarPr
     projects: input.projects,
     pinnedKeys: input.pinnedKeys,
     pinnedWorkspaceOrder: input.pinnedWorkspaceOrder,
+    workspaceSort: input.workspaceSort,
+    workspaceEntriesByKey: input.workspaceEntriesByKey,
   });
   const workspaceGroups = buildSidebarWorkspaceGroups(input);
   const shortcutModel = buildSidebarShortcutModel({
@@ -185,10 +200,16 @@ function buildWorkspaceGroups(
   switch (input.groupMode) {
     case "project":
       return EMPTY_WORKSPACE_GROUPS;
-    case "status":
-      return statusWorkspaceGroups(
+    case "status": {
+      const groups = statusWorkspaceGroups(
         buildStatusGroups(unpinnedWorkspaces, input.projectNamesByViewKey, input.t),
       );
+      if (input.workspaceSort !== "activity") return groups;
+      return groups.map((group) => ({
+        ...group,
+        rows: [...group.rows].sort(compareByActivity),
+      }));
+    }
     case "none":
       return unpinnedWorkspaces.length === 0
         ? EMPTY_WORKSPACE_GROUPS
@@ -205,4 +226,22 @@ function buildWorkspaceGroups(
             },
           ];
   }
+}
+
+function compareByActivity(
+  left: Pick<SidebarWorkspaceEntry, "workspaceKey" | "activityAt">,
+  right: Pick<SidebarWorkspaceEntry, "workspaceKey" | "activityAt">,
+): number {
+  return right.activityAt - left.activityAt || left.workspaceKey.localeCompare(right.workspaceKey);
+}
+
+function sortWorkspacesByActivity<T extends { workspaceKey: string }>(
+  workspaces: readonly T[],
+  entriesByKey: ReadonlyMap<string, SidebarWorkspaceEntry>,
+): T[] {
+  return [...workspaces].sort((left, right) => {
+    const leftAt = entriesByKey.get(left.workspaceKey)?.activityAt ?? 0;
+    const rightAt = entriesByKey.get(right.workspaceKey)?.activityAt ?? 0;
+    return rightAt - leftAt || left.workspaceKey.localeCompare(right.workspaceKey);
+  });
 }

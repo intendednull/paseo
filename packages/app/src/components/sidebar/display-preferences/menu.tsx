@@ -156,6 +156,7 @@ const SORT_LABEL_KEYS: Record<SidebarSort, string> = {
   manual: "sidebar.display.sort.manual",
   created: "sidebar.display.sort.created",
   lastPrompt: "sidebar.display.sort.lastPrompt",
+  activity: "sidebar.display.sort.activity",
   status: "sidebar.display.sort.status",
   statusChange: "sidebar.display.sort.statusChange",
 };

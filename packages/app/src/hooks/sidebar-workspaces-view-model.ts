@@ -49,6 +49,8 @@ export interface SidebarWorkspaceEntry extends SidebarStatusWorkspacePlacement {
   // The times the Created and Last prompt sorts order by. Null from a host that predates them.
   createdAt: Date | null;
   lastUserMessageAt: Date | null;
+  /** Newest agent activity (ms), else lastUserMessageAt, else createdAt. */
+  activityAt: number;
   workspaceDirectory: string;
   workspaceDirectoryLabel: string;
   // Raw user-set title (null when the name is derived from branch/directory).
@@ -168,6 +170,11 @@ export function createSidebarWorkspaceEntry(input: {
     heartbeatCount: input.workspace.heartbeatCount ?? 0,
     createdAt: input.workspace.createdAt,
     lastUserMessageAt: input.workspace.lastUserMessageAt,
+    activityAt: Math.max(
+      input.workspaceAgentActivity?.get(input.workspace.id)?.activityAt ?? 0,
+      input.workspace.lastUserMessageAt?.getTime() ?? 0,
+      input.workspace.createdAt?.getTime() ?? 0,
+    ),
     archivingAt: input.workspace.archivingAt,
     diffStat: input.workspace.diffStat,
     prHint: selectPrHintFromStatus(

@@ -11,28 +11,32 @@ export const SIDEBAR_SORTS = [
   "manual",
   "created",
   "lastPrompt",
+  "activity",
   "status",
   "statusChange",
 ] as const satisfies readonly SidebarSort[];
 
 export type UngroupedSort = Exclude<SidebarSort, "manual">;
+export type StatusGroupSort = "statusChange" | "activity";
 
 const PROJECT_SORTS = [
   "manual",
   "created",
   "lastPrompt",
+  "activity",
 ] as const satisfies readonly WorkspaceSort[];
+const STATUS_SORTS = ["statusChange", "activity"] as const satisfies readonly StatusGroupSort[];
 const UNGROUPED_SORTS = [
   "created",
   "lastPrompt",
+  "activity",
   "status",
   "statusChange",
 ] as const satisfies readonly UngroupedSort[];
 
 const OFFERED_SORTS: Record<SidebarGroupMode, readonly SidebarSort[]> = {
   project: PROJECT_SORTS,
-  // Status grouping has one fixed order, so it offers no choice.
-  status: [],
+  status: STATUS_SORTS,
   none: UNGROUPED_SORTS,
 };
 
@@ -48,6 +52,10 @@ export function resolveProjectSort(stored: SidebarSort): WorkspaceSort {
   return PROJECT_SORTS.find((sort) => sort === stored) ?? "created";
 }
 
+export function resolveStatusSort(stored: SidebarSort): StatusGroupSort {
+  return STATUS_SORTS.find((sort) => sort === stored) ?? "statusChange";
+}
+
 export function resolveUngroupedSort(stored: SidebarSort): UngroupedSort {
   return UNGROUPED_SORTS.find((sort) => sort === stored) ?? "created";
 }
@@ -59,7 +67,7 @@ export function resolveSidebarSort(
 ): SidebarSort | null {
   if (mode === "project") return resolveProjectSort(stored);
   if (mode === "none") return resolveUngroupedSort(stored);
-  return null;
+  return resolveStatusSort(stored);
 }
 
 /**

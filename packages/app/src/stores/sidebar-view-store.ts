@@ -142,7 +142,7 @@ export function migrateSidebarViewState(persistedState: unknown): SidebarViewPer
     return {
       showBackground: false,
       groupMode: "project",
-      workspaceSort: "created",
+      workspaceSort: "activity",
       hostFilters: [],
       projectFilters: [],
       labelFilter: emptyLabelFilter(),
@@ -204,7 +204,7 @@ export const useSidebarViewStore = create<SidebarViewStoreState>()(
     (set) => ({
       showBackground: false,
       groupMode: "project",
-      workspaceSort: "created",
+      workspaceSort: "activity",
       hostFilters: [],
       projectFilters: [],
       labelFilter: emptyLabelFilter(),

@@ -9,11 +9,12 @@ import {
 
 describe("sidebar sort", () => {
   it("offers each grouping its own sorts", () => {
-    expect(offeredSidebarSorts("project")).toEqual(["manual", "created", "lastPrompt"]);
-    expect(offeredSidebarSorts("status")).toEqual([]);
+    expect(offeredSidebarSorts("project")).toEqual(["manual", "created", "lastPrompt", "activity"]);
+    expect(offeredSidebarSorts("status")).toEqual(["statusChange", "activity"]);
     expect(offeredSidebarSorts("none")).toEqual([
       "created",
       "lastPrompt",
+      "activity",
       "status",
       "statusChange",
     ]);
@@ -33,11 +34,14 @@ describe("sidebar sort", () => {
     expect(resolveUngroupedSort("lastPrompt")).toBe("lastPrompt");
   });
 
-  it("resolves no sort for status grouping", () => {
-    expect(resolveSidebarSort("status", "lastPrompt")).toBeNull();
+  it("resolves the offered sort for each grouping", () => {
+    expect(resolveSidebarSort("status", "lastPrompt")).toBe("statusChange");
+    expect(resolveSidebarSort("status", "activity")).toBe("activity");
     expect(resolveSidebarSort("none", "manual")).toBe("created");
+    expect(resolveSidebarSort("none", "activity")).toBe("activity");
     expect(resolveSidebarSort("project", "statusChange")).toBe("created");
     expect(resolveSidebarSort("project", "status")).toBe("created");
+    expect(resolveSidebarSort("project", "activity")).toBe("activity");
   });
 
   it("gives the flat list no sort when its time sort needs times the hosts do not send", () => {

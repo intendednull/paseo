@@ -1337,6 +1337,7 @@ export const zhCN: TranslationResources = {
         created: "创建时间",
         manual: "手动",
         lastPrompt: "最近提示词",
+        activity: "最近活动",
         status: "状态",
         statusChange: "状态变更",
         updateHost: "请更新主机以排序工作区",

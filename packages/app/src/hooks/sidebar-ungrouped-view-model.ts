@@ -29,6 +29,11 @@ export function sortUngroupedWorkspaces(
   if (sort === "statusChange") {
     return rows.sort((a, b) => compareStatusRows(a, b, projectNamesByViewKey));
   }
+  if (sort === "activity") {
+    return rows.sort(
+      (a, b) => b.activityAt - a.activityAt || a.workspaceKey.localeCompare(b.workspaceKey),
+    );
+  }
   return rows.sort(
     (a, b) =>
       workspaceSortTime(b, sort) - workspaceSortTime(a, sort) ||

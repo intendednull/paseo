@@ -1366,6 +1366,7 @@ export const ru: TranslationResources = {
         created: "Дата создания",
         manual: "Вручную",
         lastPrompt: "Последний запрос",
+        activity: "Недавняя активность",
         status: "Статус",
         statusChange: "Смена статуса",
         updateHost: "Обновите хосты для сортировки рабочих пространств",
