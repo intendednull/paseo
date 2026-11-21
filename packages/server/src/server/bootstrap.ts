@@ -1670,6 +1670,11 @@ async function assemblePaseoDaemon({
 
   agentManager.setAwaitedAgents(finishSubscriptions);
 
+  const isProtectedFromInterruption = (agentId: string) =>
+    finishSubscriptions.hasPendingForCaller(agentId) ||
+    (wsServer?.agentMessages.hasPending(agentId) ?? false);
+  agentManager.setCompactionProtectionCheck(isProtectedFromInterruption);
+
   /** A deleted agent's queue goes with it, and a withdrawn message has no completion to report. */
   function connectAgentMessageLifecycle(
     agentMessages: AgentMessageDelivery,
@@ -1700,9 +1705,7 @@ async function assemblePaseoDaemon({
   const idleRuntimeCleanup = createIdleRuntimeCleanup({
     enabled: daemonConfigStore.get().idleRuntimeCleanup !== false,
     runtimes: () => agentManager.getRuntimeCleanupCandidates(),
-    isProtected: (agentId) =>
-      finishSubscriptions.hasPendingForCaller(agentId) ||
-      (wsServer?.agentMessages.hasPending(agentId) ?? false),
+    isProtected: isProtectedFromInterruption,
     logger,
   });
 
