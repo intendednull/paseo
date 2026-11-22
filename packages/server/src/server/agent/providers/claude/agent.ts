@@ -3651,6 +3651,8 @@ class ClaudeAgentSession implements AgentSession {
     );
   }
 
+  readonly supportsCompactionInstructions = true;
+
   supportsCompaction(): boolean {
     return true;
   }

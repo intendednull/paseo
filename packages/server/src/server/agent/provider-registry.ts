@@ -469,6 +469,10 @@ export function wrapSessionProvider(provider: AgentProvider, inner: AgentSession
     stopBackgroundWork: inner.stopBackgroundWork?.bind(inner),
     close: () => inner.close(),
     supportsCompaction: inner.supportsCompaction?.bind(inner),
+    get supportsCompactionInstructions() {
+      return inner.supportsCompactionInstructions;
+    },
+    isCompactionQuarantined: inner.isCompactionQuarantined?.bind(inner),
     canStopRuntime: inner.canStopRuntime?.bind(inner),
     hasPendingWakeup: inner.hasPendingWakeup?.bind(inner),
     listCommands: inner.listCommands?.bind(inner),
