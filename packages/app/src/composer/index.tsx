@@ -1691,7 +1691,9 @@ function ComposerContentImpl({
       sendAttachments: ComposerAttachment[],
       activeTurnBehavior: "interrupt" | "steer",
     ) => {
-      if (!client) {
+      // A routed host may be asleep: its origin wakes it before the message goes out.
+      const target = client?.isConnected ? client : await getHostRuntimeStore().wakeHost(serverId);
+      if (!target) {
         throw new Error(t("workspace.terminal.hostDisconnected"));
       }
       const { currentProvider, currentModel, stagedProviderSwitch } = captureComposerTarget(
@@ -1703,7 +1705,7 @@ function ComposerContentImpl({
       }
       try {
         await dispatchComposerAgentMessage({
-          client,
+          client: target,
           agentId: targetAgentId,
           text,
           attachments: sendAttachments,
@@ -1727,7 +1729,7 @@ function ComposerContentImpl({
                 agentId: targetAgentId,
                 sentDraft: stagedProviderSwitch,
                 committedProvider: agent?.provider ?? null,
-                client,
+                client: target,
               });
               if (!settled.applied) {
                 setSendError(settled.errorMessage);
