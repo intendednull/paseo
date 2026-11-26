@@ -154,6 +154,11 @@ import {
   resolveExecutablePath,
   type LatestReleaseLookup,
 } from "./release-check.js";
+import {
+  PASEO_MCP_SERVER_NAME,
+  PASEO_MCP_TOOL_TIMEOUT_SECONDS,
+  isInternalPaseoMcpServer,
+} from "../runtime-mcp-config.js";
 import { runUpdateCommand, updatedForNewAgents } from "./update-command.js";
 import { appendOrReplaceGrowingAssistantMessage, runProviderTurn } from "./provider-runner.js";
 import {
@@ -7073,6 +7078,16 @@ export class CodexAppServerAgentSession implements AgentSession {
     }
     const mcpEntries = Object.entries(this.config.mcpServers ?? {});
     if (mcpEntries.length > 0) {
+      const toConfiguredMcp = (
+        name: string,
+        serverConfig: McpServerConfig,
+      ): CodexMcpServerConfig => {
+        const config = toCodexMcpConfig(serverConfig);
+        if (name === PASEO_MCP_SERVER_NAME && isInternalPaseoMcpServer(serverConfig)) {
+          config.tool_timeout_sec = PASEO_MCP_TOOL_TIMEOUT_SECONDS;
+        }
+        return config;
+      };
       // Emit per-server dotted overrides (`mcp_servers.<name>`) instead of a
       // whole-table `mcp_servers` object so alias-level `-c mcp_servers.*` CLI
       // overrides survive in Codex's `build_cli_overrides_layer`. Fall back to
@@ -7082,12 +7097,12 @@ export class CodexAppServerAgentSession implements AgentSession {
       if (hasDottedServerName) {
         const mcpServers: Record<string, CodexMcpServerConfig> = {};
         for (const [name, serverConfig] of mcpEntries) {
-          mcpServers[name] = toCodexMcpConfig(serverConfig);
+          mcpServers[name] = toConfiguredMcp(name, serverConfig);
         }
         innerConfig.mcp_servers = mcpServers;
       } else {
         for (const [name, serverConfig] of mcpEntries) {
-          innerConfig[`mcp_servers.${name}`] = toCodexMcpConfig(serverConfig);
+          innerConfig[`mcp_servers.${name}`] = toConfiguredMcp(name, serverConfig);
         }
       }
     }
