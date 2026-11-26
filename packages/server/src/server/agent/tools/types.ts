@@ -22,6 +22,8 @@ export interface PaseoToolExecutionContext {
   sendUpdate?: (update: PaseoToolResult) => void;
   /** Tells the caller the tool is still working. Absent when the caller did not ask for progress. */
   notifyProgress?: () => void;
+  /** Tells the caller a long call is still running (MCP progress), so its client keeps waiting. */
+  progress?: (message: string) => void;
 }
 
 export interface PaseoToolResult {

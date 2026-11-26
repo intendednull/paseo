@@ -1629,8 +1629,8 @@ interface ConnectionAttempt {
   timeout: ReturnType<typeof setTimeout> | null;
 }
 
-// The daemon's wake wait is at most 600 s; the margin covers the route handshake after it.
-const HOST_WAKE_ROUTE_TIMEOUT_MS = 630_000;
+// The daemon's wake wait is at most 240 s; the margin covers the route handshake after it.
+const HOST_WAKE_ROUTE_TIMEOUT_MS = 270_000;
 const DEFAULT_RECONNECT_BASE_DELAY_MS = 1500;
 const DEFAULT_RECONNECT_MAX_DELAY_MS = 30000;
 const FOREGROUND_STALE_CONNECT_MS = 3_000;
@@ -2555,7 +2555,7 @@ export class DaemonClientCore {
   }
   /**
    * `wake` asks the daemon to wake a sleeping host first (a plugin does the waking); set it only for
-   * a route that carries work, never for a status poll. The daemon bounds the wait (600 s at most).
+   * a route that carries work, never for a status poll. The daemon bounds the wait (240 s at most).
    */
   async openHostRoute(
     serverId: string,
