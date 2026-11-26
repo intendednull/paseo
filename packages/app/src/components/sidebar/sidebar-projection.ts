@@ -54,6 +54,7 @@ export interface SidebarProjectionInput {
   projectNamesByViewKey: Map<string, string>;
   groupMode: SidebarGroupMode;
   workspaceSort: SidebarSort;
+  orderActivityAt?: ReadonlyMap<string, number>;
   /** False when a host predates the Created and Last prompt times. */
   workspaceSortSupported: boolean;
   pinnedCollapsed: boolean;
@@ -70,6 +71,7 @@ export function buildSidebarStructuralProjection(input: {
   pinnedWorkspaceOrder: string[];
   workspaceSort?: SidebarSort;
   workspaceEntriesByKey?: ReadonlyMap<string, SidebarWorkspaceEntry>;
+  orderActivityAt?: ReadonlyMap<string, number>;
 }): SidebarStructuralProjection {
   const pinnedGroups = splitPinnedSidebarGroups({
     projects: input.projects,
@@ -82,7 +84,11 @@ export function buildSidebarStructuralProjection(input: {
           ...pinnedGroups,
           unpinnedProjects: pinnedGroups.unpinnedProjects.map((project) => ({
             ...project,
-            workspaces: sortWorkspacesByActivity(project.workspaces, input.workspaceEntriesByKey!),
+            workspaces: sortWorkspacesByActivity(
+              project.workspaces,
+              input.workspaceEntriesByKey!,
+              input.orderActivityAt,
+            ),
           })),
         }
       : pinnedGroups;
@@ -98,6 +104,7 @@ export function buildSidebarWorkspaceGroups(input: {
   workspaceEntriesByKey: ReadonlyMap<string, SidebarWorkspaceEntry>;
   projectNamesByViewKey: Map<string, string>;
   workspaceSort: SidebarSort;
+  orderActivityAt?: ReadonlyMap<string, number>;
   workspaceSortSupported: boolean;
   t: TFunction;
 }): SidebarWorkspaceGroup[] {
@@ -141,6 +148,7 @@ export function buildSidebarProjection(input: SidebarProjectionInput): SidebarPr
     pinnedWorkspaceOrder: input.pinnedWorkspaceOrder,
     workspaceSort: input.workspaceSort,
     workspaceEntriesByKey: input.workspaceEntriesByKey,
+    orderActivityAt: input.orderActivityAt,
   });
   const workspaceGroups = buildSidebarWorkspaceGroups(input);
   const shortcutModel = buildSidebarShortcutModel({
@@ -192,6 +200,7 @@ function buildWorkspaceGroups(
     groupMode: SidebarGroupMode;
     projectNamesByViewKey: Map<string, string>;
     workspaceSort: SidebarSort;
+    orderActivityAt?: ReadonlyMap<string, number>;
     workspaceSortSupported: boolean;
     t: TFunction;
   },
@@ -207,7 +216,9 @@ function buildWorkspaceGroups(
       if (input.workspaceSort !== "activity") return groups;
       return groups.map((group) => ({
         ...group,
-        rows: [...group.rows].sort(compareByActivity),
+        rows: [...group.rows].sort((left, right) =>
+          compareByActivity(left, right, input.orderActivityAt),
+        ),
       }));
     }
     case "none":
@@ -221,6 +232,7 @@ function buildWorkspaceGroups(
                 unpinnedWorkspaces,
                 resolveUngroupedSortForHosts(input.workspaceSort, input.workspaceSortSupported),
                 input.projectNamesByViewKey,
+                input.orderActivityAt,
               ),
               leading: null,
             },
@@ -231,17 +243,27 @@ function buildWorkspaceGroups(
 function compareByActivity(
   left: Pick<SidebarWorkspaceEntry, "workspaceKey" | "activityAt">,
   right: Pick<SidebarWorkspaceEntry, "workspaceKey" | "activityAt">,
+  orderActivityAt?: ReadonlyMap<string, number>,
 ): number {
-  return right.activityAt - left.activityAt || left.workspaceKey.localeCompare(right.workspaceKey);
+  const leftAt = orderActivityAt?.get(left.workspaceKey) ?? left.activityAt;
+  const rightAt = orderActivityAt?.get(right.workspaceKey) ?? right.activityAt;
+  return rightAt - leftAt || left.workspaceKey.localeCompare(right.workspaceKey);
 }
 
 function sortWorkspacesByActivity<T extends { workspaceKey: string }>(
   workspaces: readonly T[],
   entriesByKey: ReadonlyMap<string, SidebarWorkspaceEntry>,
+  orderActivityAt?: ReadonlyMap<string, number>,
 ): T[] {
   return [...workspaces].sort((left, right) => {
-    const leftAt = entriesByKey.get(left.workspaceKey)?.activityAt ?? 0;
-    const rightAt = entriesByKey.get(right.workspaceKey)?.activityAt ?? 0;
+    const leftAt =
+      orderActivityAt?.get(left.workspaceKey) ??
+      entriesByKey.get(left.workspaceKey)?.activityAt ??
+      0;
+    const rightAt =
+      orderActivityAt?.get(right.workspaceKey) ??
+      entriesByKey.get(right.workspaceKey)?.activityAt ??
+      0;
     return rightAt - leftAt || left.workspaceKey.localeCompare(right.workspaceKey);
   });
 }

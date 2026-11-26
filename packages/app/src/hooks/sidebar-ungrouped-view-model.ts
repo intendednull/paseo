@@ -16,6 +16,7 @@ export function sortUngroupedWorkspaces(
   workspaces: readonly SidebarWorkspaceEntry[],
   sort: UngroupedSort | undefined,
   projectNamesByViewKey: Map<string, string>,
+  orderActivityAt?: ReadonlyMap<string, number>,
 ): SidebarWorkspaceEntry[] {
   const rows = [...workspaces];
   if (sort === undefined) {
@@ -30,8 +31,10 @@ export function sortUngroupedWorkspaces(
     return rows.sort((a, b) => compareStatusRows(a, b, projectNamesByViewKey));
   }
   if (sort === "activity") {
+    const activityAt = (entry: SidebarWorkspaceEntry) =>
+      orderActivityAt?.get(entry.workspaceKey) ?? entry.activityAt;
     return rows.sort(
-      (a, b) => b.activityAt - a.activityAt || a.workspaceKey.localeCompare(b.workspaceKey),
+      (a, b) => activityAt(b) - activityAt(a) || a.workspaceKey.localeCompare(b.workspaceKey),
     );
   }
   return rows.sort(

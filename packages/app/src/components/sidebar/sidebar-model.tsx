@@ -30,6 +30,7 @@ import {
   buildSidebarStructuralProjection,
   buildSidebarWorkspaceGroups,
 } from "./sidebar-projection";
+import { useSteadyActivityAt } from "./use-steady-activity-at";
 import type { SidebarProjectIconTarget } from "@/utils/sidebar-project-row-model";
 import { filterWorkspacesByLabels, type SidebarWorkspaceGroup } from "./sidebar-labels";
 import { filterWorkspacesByProjects, resolveActiveProjectFilters } from "./sidebar-project-filter";
@@ -270,6 +271,10 @@ export function SidebarModelProvider({
     visibleWorkspaceKeys,
   ]);
   const pinnedKeys = usePinnedSidebarKeys(filteredProjects, { enabled: modelActive });
+  const orderActivityAt = useSteadyActivityAt(
+    filteredWorkspaceEntriesByKey,
+    workspaceSort === "activity",
+  );
   const activitySortEntriesByKey =
     workspaceSort === "activity" ? filteredWorkspaceEntriesByKey : EMPTY_WORKSPACE_ENTRIES;
   const structuralProjection = useMemo(
@@ -280,8 +285,16 @@ export function SidebarModelProvider({
         pinnedWorkspaceOrder,
         workspaceSort,
         workspaceEntriesByKey: activitySortEntriesByKey,
+        orderActivityAt,
       }),
-    [filteredProjects, pinnedKeys, pinnedWorkspaceOrder, workspaceSort, activitySortEntriesByKey],
+    [
+      filteredProjects,
+      pinnedKeys,
+      pinnedWorkspaceOrder,
+      workspaceSort,
+      activitySortEntriesByKey,
+      orderActivityAt,
+    ],
   );
   // Project mode renders rows from structural placements and reads entries per block/row, so
   // status updates must not rebuild workspaceGroups or shortcutModel in project mode.
@@ -295,6 +308,7 @@ export function SidebarModelProvider({
         workspaceEntriesByKey: dynamicEntriesByKey,
         projectNamesByViewKey: list.projectNamesByViewKey,
         workspaceSort,
+        orderActivityAt,
         workspaceSortSupported: list.workspaceSortSupported,
         t,
       }),
@@ -303,6 +317,7 @@ export function SidebarModelProvider({
       groupMode,
       list.projectNamesByViewKey,
       list.workspaceSortSupported,
+      orderActivityAt,
       pinnedKeys,
       t,
       workspaceSort,
