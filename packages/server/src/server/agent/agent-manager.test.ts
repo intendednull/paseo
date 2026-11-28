@@ -12234,6 +12234,72 @@ test("idle runtime cleanup honors a provider veto and resumes the saved conversa
   }
 });
 
+test("a finish notification to a parent whose idle runtime was collected resumes it and lands", async () => {
+  const workdir = mkdtempSync(join(tmpdir(), "agent-manager-collected-notify-"));
+  const storage = new AgentStorage(join(workdir, "agents"), logger);
+  let resumes = 0;
+  const client = new (class extends TestAgentClient {
+    override async resumeSession(
+      handle: AgentPersistenceHandle,
+      config?: Partial<AgentSessionConfig>,
+      launchContext?: AgentLaunchContext,
+    ): Promise<AgentSession> {
+      resumes += 1;
+      return super.resumeSession(handle, config, launchContext);
+    }
+  })();
+  const manager = new AgentManager({ clients: { codex: client }, registry: storage, logger });
+  const collect = runtimeCleanup(manager);
+  let tick = () => {};
+  const delivery = createAgentMessageDelivery({
+    isRunning: (id) => manager.hasInFlightRun(id),
+    schedule: (_delay, callback) => {
+      tick = callback;
+      return () => {};
+    },
+    dispatch: async (request) =>
+      (
+        await sendPreparedPromptToAgent({
+          agentManager: manager,
+          agentStorage: storage,
+          agentId: request.recipientId,
+          prompt: request.prompt,
+          activeTurnBehavior: request.activeTurnBehavior,
+          idleOnly: request.idleOnly,
+          admit: request.admit,
+          unarchive: request.unarchive,
+          logger,
+        })
+      ).disposition,
+    onError: (error) => {
+      throw error;
+    },
+  });
+  try {
+    const parent = await manager.createAgent({ provider: "codex", cwd: workdir }, undefined, {
+      workspaceId: undefined,
+    });
+    const later = new Date(Date.now() + 61 * 60_000);
+    expect((await collect({ now: later })).collected).toHaveLength(1);
+    expect(manager.getAgent(parent.id)).toBeNull();
+    const receipt = delivery.enqueue({
+      recipientId: parent.id,
+      prompt: "Agent child (Child) finished.",
+      source: { kind: "agent-notification", agentId: "child", event: "finished" },
+      activeTurnBehavior: "steer",
+      unarchive: false,
+    });
+    tick();
+    expect(await receipt.dispatched).toBe("turn_started");
+    expect(resumes).toBe(1);
+    expect(manager.getAgent(parent.id)?.persistence).toEqual(parent.persistence);
+  } finally {
+    await manager.closeAgent(manager.listAgents()[0]?.id ?? "missing").catch(() => undefined);
+    await storage.flush();
+    rmSync(workdir, { recursive: true, force: true });
+  }
+});
+
 test("idle agents remain resident until an explicit lifecycle action closes them", async () => {
   const workdir = mkdtempSync(join(tmpdir(), "agent-manager-idle-residency-"));
   let closeCount = 0;
