@@ -4,6 +4,10 @@ import type { AgentSnapshotPayload } from "@getpaseo/protocol/messages";
 import { connectToDaemon } from "../../utils/client.js";
 import type { CommandOptions, ListResult, OutputSchema, CommandError } from "../../output/index.js";
 
+type FetchAgentsOptions = NonNullable<
+  Parameters<Awaited<ReturnType<typeof connectToDaemon>>["fetchAgents"]>[0]
+>;
+
 /** Permission list item for display */
 export interface PermissionListItem {
   id: string;
@@ -56,6 +60,31 @@ export function listPendingPermissions(agents: AgentSnapshotPayload[]): PermitLs
   };
 }
 
+/** The client calls permit ls makes */
+export interface PermitLsClient {
+  fetchAgents(options?: FetchAgentsOptions): Promise<{
+    entries: Array<{ agent: AgentSnapshotPayload }>;
+  }>;
+  supportsBackgroundWorkspaces(): boolean;
+}
+
+/**
+ * Fetch every agent that can hold a pending permission: archived ones, and background
+ * (internal) agents on hosts that know them. Background agents ask for permissions like
+ * any other agent, so leaving them out hides requests that block work.
+ */
+export async function fetchPermissionAgents(
+  client: PermitLsClient,
+): Promise<AgentSnapshotPayload[]> {
+  const payload = await client.fetchAgents({
+    filter: {
+      includeArchived: true,
+      ...(client.supportsBackgroundWorkspaces() ? { includeBackground: true } : {}),
+    },
+  });
+  return payload.entries.map((entry) => entry.agent);
+}
+
 export interface PermitLsOptions extends CommandOptions {
   host?: string;
 }
@@ -67,8 +96,7 @@ export async function runLsCommand(
   const client = await connectToDaemon({ target: options.daemonTarget });
 
   try {
-    const agentsPayload = await client.fetchAgents({ filter: { includeArchived: true } });
-    const agents = agentsPayload.entries.map((entry) => entry.agent);
+    const agents = await fetchPermissionAgents(client);
     await client.close();
 
     return listPendingPermissions(agents);
