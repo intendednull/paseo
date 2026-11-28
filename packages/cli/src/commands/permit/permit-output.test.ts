@@ -3,7 +3,9 @@ import type { AgentSnapshotPayload } from "@getpaseo/protocol/messages";
 import { describe, expect, it } from "vitest";
 import { render } from "../../output/index.js";
 import { permitResponseSchema, toPermissionResponseItem } from "./allow.js";
-import { listPendingPermissions } from "./ls.js";
+import { fetchPermissionAgents, listPendingPermissions, type PermitLsClient } from "./ls.js";
+
+type FetchAgentsOptions = Parameters<PermitLsClient["fetchAgents"]>[0];
 
 const agentId = "2d85f428-fdaf-4d98-906f-c583de2b805f";
 
@@ -41,5 +43,38 @@ describe("permit allow and deny output", () => {
       requestId: string;
     }>;
     expect(answered.map((item) => item.requestId)).toEqual([writeRequest.id]);
+  });
+});
+
+describe("permit ls agent fetch", () => {
+  const foreground = { id: "fg", pendingPermissions: [writeRequest] } as AgentSnapshotPayload;
+  const background = { id: "bg", pendingPermissions: [editRequest] } as AgentSnapshotPayload;
+
+  function fakeClient(supportsBackground: boolean) {
+    const calls: Array<FetchAgentsOptions | undefined> = [];
+    return {
+      calls,
+      supportsBackgroundWorkspaces: () => supportsBackground,
+      async fetchAgents(options?: FetchAgentsOptions) {
+        calls.push(options);
+        const agents = options?.filter?.includeBackground ? [foreground, background] : [foreground];
+        return { entries: agents.map((entry) => ({ agent: entry })) };
+      },
+    };
+  }
+
+  it("lists pending permissions of background agents", async () => {
+    const client = fakeClient(true);
+    const result = listPendingPermissions(await fetchPermissionAgents(client));
+
+    expect(result.data.map((item) => item.agentId)).toEqual(["fg", "bg"]);
+    expect(client.calls).toEqual([{ filter: { includeArchived: true, includeBackground: true } }]);
+  });
+
+  it("does not ask an older host for background agents", async () => {
+    const client = fakeClient(false);
+    await fetchPermissionAgents(client);
+
+    expect(client.calls).toEqual([{ filter: { includeArchived: true } }]);
   });
 });
