@@ -1,5 +1,6 @@
 import type { AgentStreamEvent } from "../agent-sdk-types.js";
 import { parentAddressLabels } from "@getpaseo/protocol/agent-labels";
+import type { AgentPermissionResponse } from "@getpaseo/protocol/agent-types";
 import type { AgentActiveTurnBehavior, AgentSnapshotPayload } from "@getpaseo/protocol/messages";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
@@ -14,7 +15,7 @@ import type { HostDirectory } from "@getpaseo/protocol/hosts";
 import { OWNER_PERMISSIONS } from "../../authorization/index.js";
 import { HostError } from "../../connected-hosts/index.js";
 import type { ConnectedHosts, HostWakeIntent } from "../../connected-hosts/index.js";
-import { resolveRequiredProviderModel } from "../mcp-shared.js";
+import { resolveRequiredProviderModel, sanitizePermissionRequest } from "../mcp-shared.js";
 import { selectAgentListItems } from "../agent-projections.js";
 import { summarizeAgentActivity } from "../activity-curator.js";
 import {
@@ -49,6 +50,12 @@ export interface HostOperations {
   getStatus: HostOperation;
   getActivity: HostOperation;
   listAgents: HostOperation;
+  cancelAgent: HostOperation;
+  archiveAgent: HostOperation;
+  updateAgent: HostOperation;
+  setAgentMode: HostOperation;
+  listPendingPermissions: HostOperation;
+  respondToPermission: HostOperation;
 }
 /** Connection authority at the host boundary, independent of child lifecycle. */
 export class HostObservationError extends Error {
@@ -385,6 +392,79 @@ export function createHostResolver(input: {
                 },
               ),
             });
+          },
+          async cancelAgent(args) {
+            const agentId = args.agentId as string;
+            const agent = (await client.fetchAgent(agentId))?.agent;
+            if (!agent) throw new Error(`Agent ${agentId} not found`);
+            await client.cancelAgent(agentId);
+            // As on this host: success reports whether a run was cancelled.
+            return result({ success: agent.status === "running" });
+          },
+          async archiveAgent(args) {
+            await client.archiveAgent(args.agentId as string);
+            return result({ success: true });
+          },
+          async updateAgent(args) {
+            const agentId = args.agentId as string;
+            const settings = args.settings as
+              | {
+                  modeId?: string;
+                  model?: string | null;
+                  thinkingOptionId?: string | null;
+                  features?: Record<string, unknown>;
+                }
+              | undefined;
+            if (settings?.modeId !== undefined) await client.setAgentMode(agentId, settings.modeId);
+            if (settings?.model !== undefined) await client.setAgentModel(agentId, settings.model);
+            if (settings?.thinkingOptionId !== undefined)
+              await client.setAgentThinkingOption(agentId, settings.thinkingOptionId);
+            if (settings?.features) await client.setAgentOptions(agentId, settings.features);
+            const name = (args.name as string | undefined)?.trim();
+            const labels = args.labels as Record<string, string> | undefined;
+            // The host rejects an update with neither; this host ignores it, so skip the RPC.
+            if (name || (labels && Object.keys(labels).length > 0))
+              await client.updateAgent(agentId, { name, labels });
+            return result({ success: true });
+          },
+          async setAgentMode(args) {
+            const modeId = args.modeId as string;
+            await client.setAgentMode(args.agentId as string, modeId);
+            return result({ success: true, newMode: modeId });
+          },
+          async listPendingPermissions() {
+            const { entries } = await client.fetchAgents({
+              filter: {
+                includeArchived: true,
+                // Older hosts reject the filter; they list background agents with the rest.
+                ...(client.supportsBackgroundWorkspaces() ? { includeBackground: true } : {}),
+              },
+            });
+            return result({
+              permissions: entries.flatMap(({ agent }) =>
+                agent.pendingPermissions.map((request) => ({
+                  agentId: agent.id,
+                  status: agent.status,
+                  request: sanitizePermissionRequest(request),
+                })),
+              ),
+            });
+          },
+          async respondToPermission(args) {
+            const agentId = args.agentId as string;
+            const requestId = args.requestId as string;
+            // The host answers an unknown request with nothing; check first, or the call hangs
+            // until the response timeout.
+            const agent = (await client.fetchAgent(agentId))?.agent;
+            if (!agent) throw new Error(`Agent ${agentId} not found`);
+            if (!agent.pendingPermissions.some((request) => request.id === requestId))
+              throw new Error(`No pending permission ${requestId} for agent ${agentId}`);
+            await client.respondToPermissionAndWait(
+              agentId,
+              requestId,
+              args.response as AgentPermissionResponse,
+            );
+            return result({ success: true });
           },
           async listWorkspaces(args) {
             const { entries } = await client.fetchWorkspaces({

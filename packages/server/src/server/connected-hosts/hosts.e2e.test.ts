@@ -2265,6 +2265,119 @@ test(
 );
 
 test(
+  "agent MCP manages a child on B: permissions, mode, settings, cancel and archive take serverId",
+  { timeout: 30000 },
+  async () => {
+    const finish = Promise.withResolvers<void>();
+    cleanup.push(async () => {
+      finish.resolve();
+    });
+    const a = await daemon({ mcpEnabled: true, agentClients: createTestAgentClients() });
+    const b = await daemon({
+      agentClients: createTestAgentClients({ beforeTurnComplete: () => finish.promise }),
+    });
+    const origin = await api(a);
+    const destination = await api(b);
+    await origin.paseo.hosts.add({ connection: `127.0.0.1:${b.port}` });
+    const serverId = (await online(origin.paseo)).hosts[0]!.serverId!;
+    const workspace = await origin.paseo.workspaces.create({
+      source: { kind: "directory", path: a.staticDir },
+    });
+    const remoteWorkspace = await destination.paseo.workspaces.create({
+      source: { kind: "directory", path: b.staticDir },
+    });
+    const parent = await workspace.agents.create({
+      config: { provider: "claude/claude-test", modeId: "full-access" },
+      title: "Managing parent",
+    });
+    const mcp = new Client({ name: "managing-parent", version: "1" });
+    cleanup.push(() => mcp.close());
+    await mcp.connect(
+      new StreamableHTTPClientTransport(
+        new URL(`http://127.0.0.1:${a.port}/mcp/agents?callerAgentId=${parent.id}`),
+      ),
+    );
+    const raw = (name: string, args: Record<string, unknown>) =>
+      mcp.callTool({ name, arguments: args });
+    const call = async (name: string, args: Record<string, unknown>) => {
+      const response = await raw(name, args);
+      expect(response.isError, JSON.stringify(response)).not.toBe(true);
+      return z.record(z.string(), z.unknown()).parse(response.structuredContent);
+    };
+    const { agentId } = await call("create_agent", {
+      serverId,
+      workspaceId: remoteWorkspace.id,
+      provider: "claude/claude-test",
+      title: "Managed child",
+      initialPrompt: "Run rm -f permission.txt",
+      notifyOnFinish: false,
+      settings: { modeId: "default" },
+    });
+    const remoteChild = async () => (await destination.client.fetchAgent(String(agentId)))!.agent;
+    await expect
+      .poll(async () => (await remoteChild()).pendingPermissions, { timeout: 10000 })
+      .toHaveLength(1);
+    const requestId = (await remoteChild()).pendingPermissions[0]!.id;
+
+    expect(await call("list_pending_permissions", { serverId })).toMatchObject({
+      serverId,
+      permissions: [{ agentId, request: expect.objectContaining({ id: requestId }) }],
+    });
+    expect(await call("list_pending_permissions", {})).toMatchObject({ permissions: [] });
+    const unknown = await raw("respond_to_permission", {
+      serverId,
+      agentId,
+      requestId: "permission-unknown",
+      response: { behavior: "allow" },
+    });
+    expect(unknown.isError).toBe(true);
+    expect(JSON.stringify(unknown.content)).toContain("No pending permission");
+    expect(
+      await call("respond_to_permission", {
+        serverId,
+        agentId,
+        requestId,
+        response: { behavior: "allow" },
+      }),
+    ).toMatchObject({ success: true, serverId });
+    await expect.poll(async () => (await remoteChild()).status, { timeout: 10000 }).toBe("running");
+    expect((await remoteChild()).pendingPermissions).toEqual([]);
+
+    expect(await call("cancel_agent", { serverId, agentId })).toMatchObject({
+      success: true,
+      serverId,
+    });
+    await expect
+      .poll(async () => (await remoteChild()).status, { timeout: 10000 })
+      .not.toBe("running");
+
+    expect(
+      await call("set_agent_mode", { serverId, agentId, modeId: "full-access" }),
+    ).toMatchObject({ success: true, newMode: "full-access", serverId });
+    expect(
+      await call("update_agent", {
+        serverId,
+        agentId,
+        name: "Renamed child",
+        labels: { role: "worker" },
+        settings: { modeId: "auto" },
+      }),
+    ).toMatchObject({ success: true, serverId });
+    expect(await remoteChild()).toMatchObject({
+      title: "Renamed child",
+      labels: expect.objectContaining({ role: "worker" }),
+      currentModeId: "auto",
+    });
+
+    expect(await call("archive_agent", { serverId, agentId })).toMatchObject({
+      success: true,
+      serverId,
+    });
+    expect((await remoteChild()).archivedAt).toEqual(expect.any(String));
+  },
+);
+
+test(
   "disabled remote send rejects unsent finish intent before reconnecting to an idle child",
   { timeout: 30000 },
   async () => {
