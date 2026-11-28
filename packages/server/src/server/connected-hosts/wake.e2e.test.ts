@@ -527,11 +527,12 @@ test("a finish observation of a child on a sleeping host retries without waking 
   endpoint.handle(async () => {
     throw new Error("an observation must not wake the host");
   });
-  // The parent's finish subscription keeps observing the running child while its host sleeps,
-  // until it gives up on the unreachable host; none of its attempts reach the hook.
+  // The parent's finish subscription keeps observing the running child while its host sleeps:
+  // after three failures it sends one soft notice and stays pending, retrying while the host is
+  // absent. None of its attempts reach the hook.
   await expect
     .poll(() => parentPrompts.join("\n"), { timeout: 60_000, interval: 500 })
-    .toContain("after three failed attempts");
+    .toContain("is unreachable; will report on child agent");
   expect(parentPrompts.join("\n")).toContain(agentId);
   expect(endpoint.events).toEqual([]);
   expect((await paseo.hosts.list()).hosts[0]?.status).not.toBe("online");
