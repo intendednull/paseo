@@ -13,6 +13,13 @@ import {
 } from "./internal/notification.js";
 export { createJsonFinishSubscriptionStore } from "./internal/json-store.js";
 
+/** A host absent this long ends its subscriptions (matches fly-dispatch's park_after). */
+export const FINISH_SUBSCRIPTION_MAX_ABSENCE_MS = 7 * 24 * 60 * 60 * 1000;
+/** Consecutive unreachable observations before a host counts as absent. */
+export const FINISH_SUBSCRIPTION_ABSENCE_FAILURES = 3;
+/** Retry cadence while absent; a host coming back online re-opens observation at once. */
+export const FINISH_SUBSCRIPTION_ABSENT_RETRY_MS = 60 * 1000;
+
 export interface FinishSubscription {
   id: string;
   callerAgentId: string;
@@ -20,11 +27,15 @@ export interface FinishSubscription {
   serverId?: string;
   /** Creation subscriptions stop reporting after the child is detached. */
   requireParentOwnership?: boolean;
+  /** When the host was first seen unreachable in the current absence; its notice is sent. */
+  absentSince?: string;
 }
 export interface FinishSubscriptionStore {
   list(): Promise<FinishSubscription[]>;
   put(subscription: FinishSubscription): Promise<void>;
   remove(id: string): Promise<void>;
+  /** Patches a record that is still stored; a removed record stays removed. */
+  update(id: string, patch: Partial<Omit<FinishSubscription, "id">>): Promise<void>;
 }
 export interface FinishObservationSession {
   next(): Promise<FinishObservationResult>;
@@ -32,6 +43,8 @@ export interface FinishObservationSession {
 }
 export interface FinishObservation {
   open(subscription: FinishSubscription, signal: AbortSignal): Promise<FinishObservationSession>;
+  /** Resolves when the host's row next goes online (never, if hosts cannot be watched). */
+  hostOnline?(serverId: string, signal: AbortSignal): Promise<void>;
 }
 interface Dependencies extends FinishObservation {
   store: FinishSubscriptionStore;
@@ -40,6 +53,9 @@ interface Dependencies extends FinishObservation {
   serverId: string;
   logger: Logger;
   retryDelayMs?: number;
+  absentRetryDelayMs?: number;
+  maxAbsenceMs?: number;
+  now?: () => number;
 }
 export interface FinishRegistration {
   /** The prompt was accepted. Replaces preceding registrations for this pair. */
@@ -113,6 +129,31 @@ export function createFinishSubscriptions(deps: Dependencies): FinishSubscriptio
     // Only IDs captured by this observer are eligible; newer registrations survive.
     for (const record of watch.records) await deps.store.remove(record.id);
   }
+  const now = deps.now ?? Date.now;
+  const maxAbsenceMs = deps.maxAbsenceMs ?? FINISH_SUBSCRIPTION_MAX_ABSENCE_MS;
+  /** Waits out a remote retry, cut short when the host comes back online. */
+  async function hostDelay(
+    signal: AbortSignal,
+    serverId: string,
+    attempt: number,
+    absent: boolean,
+  ): Promise<void> {
+    const wait = new AbortController();
+    const lifetime = AbortSignal.any([signal, wait.signal]);
+    try {
+      await Promise.race([
+        absent
+          ? pause(deps.absentRetryDelayMs ?? FINISH_SUBSCRIPTION_ABSENT_RETRY_MS, undefined, {
+              signal: lifetime,
+            }).catch(() => undefined)
+          : delay(lifetime, attempt),
+        deps.hostOnline?.(serverId, lifetime).catch(() => undefined) ??
+          new Promise<never>(() => {}),
+      ]);
+    } finally {
+      wait.abort();
+    }
+  }
   async function delay(signal: AbortSignal, attempt: number): Promise<void> {
     try {
       await pause(
@@ -159,7 +200,7 @@ export function createFinishSubscriptions(deps: Dependencies): FinishSubscriptio
     return parent?.agentId !== record.callerAgentId || parent.serverId !== deps.serverId;
   }
   function reasonFor(result: FinishObservationResult): FinishNotificationReason {
-    if (result.reason === "host unreachable" || result.reason === "host removed")
+    if (result.reason === "host absent too long" || result.reason === "host removed")
       return result.reason;
     if (!result.final) return "is unavailable";
     if (result.final.status === "closed") return "was closed";
@@ -191,6 +232,7 @@ export function createFinishSubscriptions(deps: Dependencies): FinishSubscriptio
           reason,
           lastAssistantMessage: result.lastMessage,
           permissionRequest: request,
+          maxAbsenceMs,
         }),
         source: {
           kind: "agent-notification",
@@ -229,29 +271,107 @@ export function createFinishSubscriptions(deps: Dependencies): FinishSubscriptio
     let pending: FinishObservationResult | undefined;
     let acknowledged = false;
     let remoteFailures = 0;
+    let firstFailureAt: number | undefined;
     let retries = 0;
     let warned = false;
+    // A persisted absence survives restart: its notice is not repeated and its clock keeps running.
+    const persistedAbsence = watch.records
+      .map((intent) => (intent.absentSince ? Date.parse(intent.absentSince) : NaN))
+      .filter((time) => Number.isFinite(time));
+    let absentSince: number | undefined = persistedAbsence.length
+      ? Math.min(...persistedAbsence)
+      : undefined;
+    async function markAbsence(since: number | undefined): Promise<void> {
+      const value = since === undefined ? undefined : new Date(since).toISOString();
+      try {
+        for (const intent of watch.records) {
+          intent.absentSince = value;
+          await deps.store.update(intent.id, { absentSince: value });
+        }
+      } catch (error) {
+        // Without the record a restart repeats the notice and restarts the clock; nothing more.
+        deps.logger.warn({ err: error, subscription: record.id }, "Could not record host absence");
+      }
+    }
+    function notifyAbsence(): void {
+      try {
+        enqueueAbsenceNotice();
+      } catch (error) {
+        deps.logger.warn({ err: error, subscription: record.id }, "Absence notice not delivered");
+      }
+    }
+    function enqueueAbsenceNotice(): void {
+      const receipt = deps.messages().enqueue({
+        recipientId: record.callerAgentId,
+        prompt: formatFinishNotificationBody({
+          childAgentId: record.childAgentId,
+          serverId: record.serverId,
+          title: record.childAgentId,
+          reason: "host unreachable",
+          lastAssistantMessage: null,
+          maxAbsenceMs,
+        }),
+        source: {
+          kind: "agent-notification",
+          agentId: record.childAgentId,
+          serverId: record.serverId ?? deps.serverId,
+          event: finishNotificationEvents["host unreachable"],
+        },
+        activeTurnBehavior: "steer",
+        unarchive: false,
+      });
+      // A soft notice is best effort: losing it never touches the subscription.
+      receipt.dispatched.catch((error: unknown) =>
+        deps.logger.warn({ err: error, subscription: record.id }, "Absence notice not delivered"),
+      );
+    }
+    function observationRetry(): Promise<void> {
+      if (!record.serverId) return delay(signal, retries++);
+      return hostDelay(signal, record.serverId, retries++, absentSince !== undefined);
+    }
     async function observeNext(): Promise<FinishObservationResult | undefined> {
       try {
-        observation ??= await deps.open(record, signal);
-        const result = await abortable(observation.next(), signal);
-        remoteFailures = 0;
-        return result;
+        if (!observation) {
+          observation = await deps.open(record, signal);
+          // The host answered: this absence is over and the next one gets its own notice.
+          remoteFailures = 0;
+          firstFailureAt = undefined;
+          if (absentSince !== undefined) {
+            absentSince = undefined;
+            await markAbsence(undefined);
+          }
+        }
+        return await abortable(observation.next(), signal);
       } catch (error) {
         await observation?.close();
         observation = undefined;
         signal.throwIfAborted();
         if (!(error instanceof HostObservationError) || !record.serverId) throw error;
-        if (error.reason === "connecting") return undefined;
-        if (error.reason === "unreachable" && ++remoteFailures < 3) return undefined;
-        // Host visibility ends this subscription; it says nothing about child completion.
-        return {
-          status: "error",
-          final: null,
-          lastMessage: null,
-          error: null,
-          reason: error.reason === "removed" ? "host removed" : "host unreachable",
-        };
+        // Host visibility says nothing about child completion. Only a removed host, or one
+        // absent past the max age, ends the subscription; otherwise it waits for the host.
+        if (error.reason === "removed")
+          return {
+            status: "error",
+            final: null,
+            lastMessage: null,
+            error: null,
+            reason: "host removed",
+          };
+        if (absentSince !== undefined && now() - absentSince >= maxAbsenceMs)
+          return {
+            status: "error",
+            final: null,
+            lastMessage: null,
+            error: null,
+            reason: "host absent too long",
+          };
+        if (error.reason === "connecting" || absentSince !== undefined) return undefined;
+        firstFailureAt ??= now();
+        if (++remoteFailures < FINISH_SUBSCRIPTION_ABSENCE_FAILURES) return undefined;
+        absentSince = firstFailureAt;
+        notifyAbsence();
+        await markAbsence(absentSince);
+        return undefined;
       }
     }
     try {
@@ -264,7 +384,7 @@ export function createFinishSubscriptions(deps: Dependencies): FinishSubscriptio
           }
           if (!pending) pending = await observeNext();
           if (!pending) {
-            await delay(signal, retries++);
+            await observationRetry();
             continue;
           }
           if (signal.aborted) return;

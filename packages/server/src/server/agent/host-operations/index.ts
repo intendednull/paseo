@@ -77,6 +77,8 @@ export interface ToolHosts {
   directory(): Promise<HostDirectory>;
   /** Before an operation that carries work: wakes a sleeping host, or rejects as not sent. */
   wake(serverId: string, wake: HostWake): Promise<void>;
+  /** Calls `changed` on any change to the directory, including a row's status. */
+  observe?(changed: () => void): () => void;
   use<T>(
     serverId: string,
     action: (client: DaemonClient) => Promise<T>,
@@ -118,6 +120,7 @@ export function createToolHosts(hosts: ConnectedHosts): ToolHosts {
       });
       if (signal?.aborted) throw cancelled(serverId, "while the host was waking");
     },
+    observe: (changed) => hosts.observe(changed),
     async use(serverId, action, signal) {
       const lifetime = new AbortController();
       let routeFailure: unknown;
