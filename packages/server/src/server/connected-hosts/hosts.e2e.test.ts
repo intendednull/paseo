@@ -2435,10 +2435,10 @@ test(
   },
 );
 
-test.each(["removed", "disabled"] as const)(
-  "%s remote destination reports unknown child status and consumes its finish subscription",
+test(
+  "removed remote destination reports unknown child status and consumes its finish subscription",
   { timeout: 30000 },
-  async (availability) => {
+  async () => {
     const parentPrompts: string[] = [];
     const finish = Promise.withResolvers<void>();
     cleanup.push(async () => finish.resolve());
@@ -2490,16 +2490,11 @@ test.each(["removed", "disabled"] as const)(
     });
     expect(response.isError).not.toBe(true);
     const childId = (response.structuredContent as { agentId: string }).agentId;
-    if (availability === "removed") await origin.paseo.hosts.remove(saved.registrationId);
-    else await origin.paseo.hosts.update(saved.registrationId, { enabled: false });
+    await origin.paseo.hosts.remove(saved.registrationId);
     await expect.poll(() => parentPrompts, { timeout: 15000 }).toHaveLength(1);
     expect(parentPrompts[0]).toContain(`Status of child agent ${childId}`);
     expect(parentPrompts[0]).toContain(`Server: ${serverId}`);
-    expect(parentPrompts[0]).toContain(
-      availability === "removed"
-        ? `Host ${serverId} was removed or is unavailable.`
-        : `Could not observe child agent ${childId} on host ${serverId} after three failed attempts.`,
-    );
+    expect(parentPrompts[0]).toContain(`Host ${serverId} was removed or is unavailable.`);
     expect(parentPrompts[0]).toContain("is unknown.");
     expect(parentPrompts[0]).not.toContain("finished.");
     await expect
@@ -2509,9 +2504,7 @@ test.each(["removed", "disabled"] as const)(
         { timeout: 10000 },
       )
       .toEqual([]);
-    if (availability === "removed")
-      await origin.paseo.hosts.add({ connection: `127.0.0.1:${b.port}` });
-    else await origin.paseo.hosts.update(saved.registrationId, { enabled: true });
+    await origin.paseo.hosts.add({ connection: `127.0.0.1:${b.port}` });
     await online(origin.paseo);
     finish.resolve();
     const completed = await destination.client.waitForFinish(childId, 5000);
@@ -2520,6 +2513,92 @@ test.each(["removed", "disabled"] as const)(
     expect(
       JSON.parse(await readFile(join(a.paseoHome, "finish-subscriptions.json"), "utf8")),
     ).toEqual([]);
+  },
+);
+
+test(
+  "an absent remote destination gets one soft notice, stays pending, and reports the real finish when back",
+  { timeout: 45000 },
+  async () => {
+    const parentPrompts: string[] = [];
+    const finish = Promise.withResolvers<void>();
+    cleanup.push(async () => finish.resolve());
+    const a = await daemon({
+      mcpEnabled: true,
+      logger: completionLogger(),
+      agentClients: createTestAgentClients({
+        onStartTurn: (prompt) => {
+          if (String(prompt).includes('kind="agent-notification"'))
+            parentPrompts.push(String(prompt));
+        },
+      }),
+    });
+    const b = await daemon({
+      agentClients: createTestAgentClients({ beforeTurnComplete: () => finish.promise }),
+    });
+    const origin = await api(a);
+    const destination = await api(b);
+    const saved = await origin.paseo.hosts.add({ connection: `127.0.0.1:${b.port}` });
+    const serverId = (await online(origin.paseo)).hosts[0]!.serverId!;
+    const workspace = await origin.paseo.workspaces.create({
+      source: { kind: "directory", path: a.staticDir },
+    });
+    const remoteWorkspace = await destination.paseo.workspaces.create({
+      source: { kind: "directory", path: b.staticDir },
+    });
+    const parent = await workspace.agents.create({
+      config: { provider: "claude/claude-test", modeId: "full-access" },
+      title: "Parent",
+    });
+    const mcp = new Client({ name: "absent-host-parent", version: "1" });
+    cleanup.push(() => mcp.close());
+    await mcp.connect(
+      new StreamableHTTPClientTransport(
+        new URL(`http://127.0.0.1:${a.port}/mcp/agents?callerAgentId=${parent.id}`),
+      ),
+    );
+    const response = await mcp.callTool({
+      name: "create_agent",
+      arguments: {
+        serverId,
+        workspaceId: remoteWorkspace.id,
+        provider: "claude/claude-test",
+        title: "Child",
+        initialPrompt: "Held work",
+        settings: { modeId: "full-access" },
+      },
+    });
+    expect(response.isError).not.toBe(true);
+    const childId = (response.structuredContent as { agentId: string }).agentId;
+    const subscriptions = async () =>
+      JSON.parse(await readFile(join(a.paseoHome, "finish-subscriptions.json"), "utf8")) as Array<{
+        absentSince?: string;
+      }>;
+
+    await origin.paseo.hosts.update(saved.registrationId, { enabled: false });
+    await expect.poll(() => parentPrompts, { timeout: 15000 }).toHaveLength(1);
+    expect(parentPrompts[0]).toContain('event="message"');
+    expect(parentPrompts[0]).toContain(
+      // The envelope escapes the apostrophe in "it's back".
+      `Host ${serverId} is unreachable; will report on child agent ${childId} when it&apos;s back.`,
+    );
+    expect(parentPrompts[0]).not.toMatch(/reassess|is unknown/i);
+    await expect
+      .poll(async () => (await subscriptions())[0]?.absentSince, { timeout: 10000 })
+      .toEqual(expect.any(String));
+    // The child finishes while its host is out of sight; only the soft notice has gone out.
+    finish.resolve();
+    expect((await destination.client.waitForFinish(childId, 5000)).final?.status).toBe("idle");
+    await new Promise((resolve) => setTimeout(resolve, 3000));
+    expect(parentPrompts).toHaveLength(1);
+    expect(await subscriptions()).toHaveLength(1);
+
+    // Back online: observation re-opens at once (the absent retry is a minute) and reports.
+    await origin.paseo.hosts.update(saved.registrationId, { enabled: true });
+    await expect.poll(() => parentPrompts, { timeout: 15000 }).toHaveLength(2);
+    expect(parentPrompts[1]).toContain('event="finished"');
+    expect(parentPrompts[1]).toContain(`Agent ${childId} (Child) finished.`);
+    await expect.poll(subscriptions, { timeout: 10000 }).toEqual([]);
   },
 );
 
