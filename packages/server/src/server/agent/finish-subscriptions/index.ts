@@ -65,7 +65,10 @@ export interface FinishRegistration {
 }
 export interface FinishSubscriptions {
   start(): Promise<void>;
-  /** Pending notification intent, including registration, recovery and unacknowledged delivery. */
+  /**
+   * Pending notification intent, including registration, recovery and unacknowledged delivery.
+   * Intent waiting on an absent host does not count: it may wait for days.
+   */
   hasPendingForCaller(agentId: string): boolean;
   register(
     input: Omit<FinishSubscription, "id">,
@@ -79,6 +82,11 @@ interface Watch {
   decision: Promise<boolean>;
   decide(accepted: boolean): void;
   pending: boolean;
+  /**
+   * The host is absent. The caller is not held resident for it: a finish that arrives later
+   * resumes a collected runtime, or lands after a compaction, like any other prompt.
+   */
+  absent: boolean;
   task?: Promise<void>;
 }
 function key(record: FinishSubscription): string {
@@ -106,7 +114,14 @@ export function createFinishSubscriptions(deps: Dependencies): FinishSubscriptio
     const decision = new Promise<boolean>((resolve) => {
       decide = resolve;
     });
-    const watch: Watch = { records, controller: new AbortController(), pending, decision, decide };
+    const watch: Watch = {
+      records,
+      controller: new AbortController(),
+      pending,
+      absent: false,
+      decision,
+      decide,
+    };
     const group = watches.get(key(records[0]!)) ?? new Set<Watch>();
     group.add(watch);
     watches.set(key(records[0]!), group);
@@ -280,6 +295,7 @@ export function createFinishSubscriptions(deps: Dependencies): FinishSubscriptio
     let absentSince: number | undefined = persistedAbsence.length
       ? Math.min(...persistedAbsence)
       : undefined;
+    watch.absent = absentSince !== undefined;
     async function markAbsence(since: number | undefined): Promise<void> {
       const value = since === undefined ? undefined : new Date(since).toISOString();
       try {
@@ -337,6 +353,7 @@ export function createFinishSubscriptions(deps: Dependencies): FinishSubscriptio
           firstFailureAt = undefined;
           if (absentSince !== undefined) {
             absentSince = undefined;
+            watch.absent = false;
             await markAbsence(undefined);
           }
         }
@@ -368,6 +385,7 @@ export function createFinishSubscriptions(deps: Dependencies): FinishSubscriptio
         firstFailureAt ??= now();
         if (++remoteFailures < FINISH_SUBSCRIPTION_ABSENCE_FAILURES) return undefined;
         absentSince = firstFailureAt;
+        watch.absent = true;
         notifyAbsence();
         await markAbsence(absentSince);
         return undefined;
@@ -429,7 +447,8 @@ export function createFinishSubscriptions(deps: Dependencies): FinishSubscriptio
     hasPendingForCaller(agentId) {
       if (recovering || registering.has(agentId)) return true;
       for (const group of watches.values()) {
-        for (const watch of group) if (watch.records[0]!.callerAgentId === agentId) return true;
+        for (const watch of group)
+          if (watch.records[0]!.callerAgentId === agentId && !watch.absent) return true;
       }
       return false;
     },

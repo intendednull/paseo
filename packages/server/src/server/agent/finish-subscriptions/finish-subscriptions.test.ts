@@ -417,6 +417,29 @@ test("a restart during an absence repeats no notice, and the max absence ends th
   await expect.poll(async () => (await third.store.list()).length).toBe(0);
 });
 
+test("intent waiting on an absent host stops protecting its caller until the host answers", async () => {
+  const online = deferred<void>();
+  const state = await scenario(
+    undefined,
+    0,
+    1,
+    { absentRetryDelayMs: 3_600_000, hostOnline: () => online.promise },
+    unreachable(3),
+  );
+  await state.service.register({ ...intent, serverId: "remote" });
+  expect(state.service.hasPendingForCaller("parent")).toBe(true);
+  await until(() => state.delivery.prompts.length === 1);
+  await until(() => !state.service.hasPendingForCaller("parent"));
+  online.resolve();
+  await until(() => state.observation.waits.length === 1);
+  expect(state.service.hasPendingForCaller("parent")).toBe(true);
+  state.observation.waits[0]!.result.resolve(outcome("idle"));
+  await until(() => state.delivery.prompts.length === 2);
+  expect(state.service.hasPendingForCaller("parent")).toBe(true);
+  state.delivery.acknowledgments[1]!.resolve("steered");
+  await until(() => !state.service.hasPendingForCaller("parent"));
+});
+
 test("a host coming back online re-opens observation at once instead of waiting out the retry", async () => {
   const online = deferred<void>();
   const state = await scenario(
