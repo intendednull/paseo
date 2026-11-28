@@ -30,8 +30,11 @@ class Observation implements FinishObservation {
   permission = deferred<void>();
   opening: Promise<void> = Promise.resolve();
   openedSignals: AbortSignal[] = [];
+  /** Each open attempt takes the next error, as a host route that cannot be opened. */
+  openErrors: unknown[] = [];
   async open(_record: unknown, signal: AbortSignal) {
     this.openedSignals.push(signal);
+    if (this.openErrors.length) throw this.openErrors.shift();
     await this.opening;
     return { next: () => this.wait(signal), close: async () => {} };
   }
@@ -68,7 +71,13 @@ afterEach(async () => {
   for (const service of services.splice(0)) await service.close();
   await Promise.all(homes.splice(0).map((home) => rm(home, { recursive: true, force: true })));
 });
-async function scenario(directory?: string, removalFailures = 0, retryDelayMs = 1) {
+async function scenario(
+  directory?: string,
+  removalFailures = 0,
+  retryDelayMs = 1,
+  extra: Partial<Parameters<typeof createFinishSubscriptions>[0]> = {},
+  openErrors: unknown[] = [],
+) {
   const home = directory ?? (await mkdtemp(join(tmpdir(), "finish-recovery-")));
   if (!directory) homes.push(home);
   const durableStore = createJsonFinishSubscriptionStore(home);
@@ -83,6 +92,7 @@ async function scenario(directory?: string, removalFailures = 0, retryDelayMs = 
     },
   };
   const observation = new Observation();
+  observation.openErrors.push(...openErrors);
   const delivery = new Delivery();
   let active = true;
   const service = createFinishSubscriptions({
@@ -93,6 +103,8 @@ async function scenario(directory?: string, removalFailures = 0, retryDelayMs = 
     serverId: "origin",
     logger: createTestLogger(),
     retryDelayMs,
+    absentRetryDelayMs: 1,
+    ...extra,
   });
   services.push(service);
   await service.start();
@@ -327,28 +339,102 @@ test("finish notification limits a long last response and points to activity for
   expect(state.delivery.prompts[0]).toContain("get_agent_activity");
 });
 
-test("three failed remote observations consume intent only after unavailable-notification acknowledgment", async () => {
-  const state = await scenario();
+const unreachable = (count: number) =>
+  Array.from({ length: count }, () => new HostObservationError("unreachable"));
+
+test("an unreachable host gets one soft notice and the subscription stays pending for the real finish", async () => {
+  const state = await scenario(undefined, 0, 1, {}, unreachable(8));
   await state.service.register({ ...intent, serverId: "remote" });
-  for (let attempt = 0; attempt < 3; attempt++) {
-    await until(() => state.observation.waits.length === attempt + 1);
-    expect(state.delivery.prompts).toEqual([]);
-    state.observation.waits[attempt]!.result.reject(new HostObservationError("unreachable"));
-  }
   await until(() => state.delivery.prompts.length === 1);
   expect(state.delivery.prompts[0]).toContain(
-    "Could not observe child agent child on host remote after three failed attempts.",
+    "Host remote is unreachable; will report on child agent child when it's back.",
   );
-  expect(state.delivery.prompts[0]).toContain("Status of child agent child (child) is unknown.");
-  expect(state.delivery.prompts[0]).not.toContain("finished.");
-  expect(await state.store.list()).toHaveLength(1);
-  expect(state.observation.waits).toHaveLength(3);
+  expect(state.delivery.prompts[0]).not.toMatch(/reassess|errored|unknown/i);
+  // Acknowledging the notice consumes nothing; observation keeps retrying until the host answers.
   state.delivery.acknowledgments[0]!.resolve("steered");
+  await until(() => state.observation.waits.length === 1);
+  expect(state.observation.openedSignals).toHaveLength(9);
+  expect(state.delivery.prompts).toHaveLength(1);
+  state.observation.waits[0]!.result.resolve(outcome("idle"));
+  await until(() => state.delivery.prompts.length === 2);
+  expect(state.delivery.prompts[1]).toContain("Agent child (Child) finished.");
+  expect(state.delivery.prompts[1]).toContain("Partial work saved");
+  state.delivery.acknowledgments[1]!.resolve("steered");
   await expect.poll(async () => (await state.store.list()).length).toBe(0);
-  await state.service.close();
-  const restarted = await scenario(state.home);
-  expect(restarted.observation.waits).toEqual([]);
-  expect(restarted.delivery.prompts).toEqual([]);
+});
+
+test("a host that answers ends the absence: the next absence gets its own notice", async () => {
+  const state = await scenario(undefined, 0, 1, {}, unreachable(3));
+  await state.service.register({ ...intent, serverId: "remote" });
+  await until(() => state.delivery.prompts.length === 1);
+  await until(() => state.observation.waits.length === 1);
+  await expect.poll(async () => (await state.store.list())[0]?.absentSince).toBeUndefined();
+  // The session drops, and the host stays away again.
+  state.observation.openErrors.push(...unreachable(2));
+  state.observation.waits[0]!.result.reject(new HostObservationError("unreachable"));
+  await until(() => state.delivery.prompts.length === 2);
+  expect(state.delivery.prompts[1]).toContain("Host remote is unreachable");
+  await until(() => state.observation.waits.length === 2);
+});
+
+test("a restart during an absence repeats no notice, and the max absence ends the subscription", async () => {
+  let clock = Date.parse("2026-11-28T00:00:00Z");
+  const options = { now: () => clock, maxAbsenceMs: 60_000 };
+  const first = await scenario(
+    undefined,
+    0,
+    1,
+    { ...options, absentRetryDelayMs: 3_600_000 },
+    unreachable(3),
+  );
+  await first.service.register({ ...intent, serverId: "remote" });
+  await until(() => first.delivery.prompts.length === 1);
+  await expect.poll(async () => (await first.store.list())[0]?.absentSince).toBeDefined();
+  await first.service.close();
+
+  const second = await scenario(
+    first.home,
+    0,
+    1,
+    { ...options, absentRetryDelayMs: 3_600_000 },
+    unreachable(1),
+  );
+  await until(() => second.observation.openedSignals.length === 1);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(second.delivery.prompts).toEqual([]);
+  expect(await second.store.list()).toHaveLength(1);
+  await second.service.close();
+
+  clock += 60_000;
+  const third = await scenario(first.home, 0, 1, options, unreachable(1));
+  await until(() => third.delivery.prompts.length === 1);
+  expect(third.delivery.prompts[0]).toContain(
+    "Host remote has been unreachable for 1 minutes; stopped waiting for child agent child (child).",
+  );
+  expect(third.delivery.prompts[0]).toContain("get_agent_status");
+  expect(third.observation.openedSignals).toHaveLength(1);
+  third.delivery.acknowledgments[0]!.resolve("steered");
+  await expect.poll(async () => (await third.store.list()).length).toBe(0);
+});
+
+test("a host coming back online re-opens observation at once instead of waiting out the retry", async () => {
+  const online = deferred<void>();
+  const state = await scenario(
+    undefined,
+    0,
+    1,
+    { absentRetryDelayMs: 3_600_000, hostOnline: () => online.promise },
+    unreachable(3),
+  );
+  await state.service.register({ ...intent, serverId: "remote" });
+  await until(() => state.delivery.prompts.length === 1);
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  expect(state.observation.openedSignals).toHaveLength(3);
+  online.resolve();
+  await until(() => state.observation.waits.length === 1);
+  state.observation.waits[0]!.result.resolve(outcome("idle"));
+  await until(() => state.delivery.prompts.length === 2);
+  expect(state.delivery.prompts[1]).toContain("finished.");
 });
 
 test("connecting does not spend the remote failure budget and recovery before three failures still completes", async () => {

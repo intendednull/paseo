@@ -24,7 +24,8 @@ const sourceSchema = z.discriminatedUnion("kind", [
     agentId: agentIdSchema,
     serverId: z.string().min(1).optional(),
     title: z.string().min(1).optional(),
-    event: z.enum(["finished", "errored", "permission-required", "closed"]),
+    // "message" is a notice that is no outcome (a host gone quiet); clients show it as a message.
+    event: z.enum(["finished", "errored", "permission-required", "closed", "message"]),
   }),
 ]);
 export type AgentPromptSource = z.infer<typeof sourceSchema>;

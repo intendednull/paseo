@@ -11,6 +11,7 @@ const recordsSchema = z.array(
     childAgentId: z.string().min(1),
     serverId: z.string().min(1).optional(),
     requireParentOwnership: z.boolean().optional(),
+    absentSince: z.string().min(1).optional(),
   }),
 );
 
@@ -51,6 +52,19 @@ export function createJsonFinishSubscriptionStore(paseoHome: string): FinishSubs
           ...current.filter((record) => record.id !== subscription.id),
           { ...subscription },
         ]),
+      ),
+    update: (id, patch) =>
+      serialized(() =>
+        mutate((current) =>
+          current.map((record) => {
+            if (record.id !== id) return record;
+            const next: FinishSubscription = { ...record, ...patch, id };
+            // An undefined patch value clears the field rather than writing a null.
+            for (const [field, value] of Object.entries(next))
+              if (value === undefined) delete next[field as keyof FinishSubscription];
+            return next;
+          }),
+        ),
       ),
     remove: (id) =>
       serialized(() => mutate((current) => current.filter((record) => record.id !== id))),

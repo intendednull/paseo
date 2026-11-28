@@ -114,5 +114,51 @@ export function createFinishObservation(input: {
       },
     },
   });
-  return { open: (record, signal) => openFinishObservation(resolver, record, signal) };
+  return {
+    open: (record, signal) => openFinishObservation(resolver, record, signal),
+    hostOnline: (serverId, signal) => hostOnline(input.hosts, serverId, signal),
+  };
+}
+
+/**
+ * Resolves when the host's row turns online, never on its current state: a row that is already
+ * online with a failing route must not turn retries into a busy loop.
+ */
+function hostOnline(hosts: () => ToolHosts, serverId: string, signal: AbortSignal): Promise<void> {
+  return new Promise<void>((resolve) => {
+    let directory: ToolHosts;
+    try {
+      directory = hosts();
+    } catch {
+      return; // Hosts are not up yet; the caller's retry delay applies.
+    }
+    let done = false;
+    let wasOnline: boolean | undefined;
+    let reads = Promise.resolve();
+    const finish = () => {
+      if (done) return;
+      done = true;
+      unsubscribe?.();
+      signal.removeEventListener("abort", finish);
+      resolve();
+    };
+    const read = () => {
+      reads = reads
+        .then(async () => {
+          const row = (await directory.directory()).hosts.find(
+            (host) => host.serverId === serverId,
+          );
+          const online = row?.status === "online";
+          if (online && wasOnline === false) finish();
+          wasOnline = online;
+          return undefined;
+        })
+        .catch(() => undefined);
+    };
+    const unsubscribe = directory.observe?.(read);
+    if (!unsubscribe) return;
+    read();
+    if (signal.aborted) finish();
+    else signal.addEventListener("abort", finish, { once: true });
+  });
 }

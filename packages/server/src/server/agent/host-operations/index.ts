@@ -74,6 +74,8 @@ export interface HostObservation {
 }
 export interface ToolHosts {
   directory(): Promise<HostDirectory>;
+  /** Calls `changed` on any change to the directory, including a row's status. */
+  observe?(changed: () => void): () => void;
   use<T>(
     serverId: string,
     action: (client: DaemonClient) => Promise<T>,
@@ -85,6 +87,7 @@ export interface ToolHosts {
 export function createToolHosts(hosts: ConnectedHosts): ToolHosts {
   return {
     directory: () => hosts.list(),
+    observe: (changed) => hosts.observe(changed),
     async use(serverId, action, signal) {
       const lifetime = new AbortController();
       let routeFailure: unknown;
