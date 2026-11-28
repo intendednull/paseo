@@ -726,6 +726,12 @@ function createToolCatalog(
     ["get_agent_status", "getStatus"],
     ["get_agent_activity", "getActivity"],
     ["list_agents", "listAgents"],
+    ["cancel_agent", "cancelAgent"],
+    ["archive_agent", "archiveAgent"],
+    ["update_agent", "updateAgent"],
+    ["set_agent_mode", "setAgentMode"],
+    ["list_pending_permissions", "listPendingPermissions"],
+    ["respond_to_permission", "respondToPermission"],
   ] as const satisfies ReadonlyArray<readonly [string, keyof HostOperations]>);
   const hostResolver = createHostResolver({
     serverId: options.serverId ?? "self",
@@ -745,6 +751,14 @@ function createToolCatalog(
       getStatus: (args, context) => localHostOperations.get("get_agent_status")!(args, context),
       getActivity: (args, context) => localHostOperations.get("get_agent_activity")!(args, context),
       listAgents: (args, context) => localHostOperations.get("list_agents")!(args, context),
+      cancelAgent: (args, context) => localHostOperations.get("cancel_agent")!(args, context),
+      archiveAgent: (args, context) => localHostOperations.get("archive_agent")!(args, context),
+      updateAgent: (args, context) => localHostOperations.get("update_agent")!(args, context),
+      setAgentMode: (args, context) => localHostOperations.get("set_agent_mode")!(args, context),
+      listPendingPermissions: (args, context) =>
+        localHostOperations.get("list_pending_permissions")!(args, context),
+      respondToPermission: (args, context) =>
+        localHostOperations.get("respond_to_permission")!(args, context),
     },
   });
   const registerTool = (
