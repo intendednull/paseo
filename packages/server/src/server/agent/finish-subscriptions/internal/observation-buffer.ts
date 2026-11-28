@@ -1,7 +1,7 @@
 import type { WaitForFinishResult } from "@getpaseo/client/internal/daemon-client";
 
 export type FinishObservationResult = WaitForFinishResult & {
-  reason?: "was canceled" | "host unreachable" | "host removed";
+  reason?: "was canceled" | "host unreachable" | "host absent too long" | "host removed";
   /** The idle child's background work changed without a turn ending. */
   workChanged?: true;
   /** The child already reported to its caller at the end of this turn with no further tool work. */
