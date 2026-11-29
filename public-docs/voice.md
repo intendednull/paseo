@@ -20,7 +20,7 @@ This keeps credentials and execution in your environment and avoids introducing 
 
 - Speech I/O: STT and TTS providers per feature (`local` or `openai`)
 - Local speech runtime: ONNX models executed on CPU by default
-- Voice LLM orchestration: hidden agent session using your configured provider (`claude`, `codex`, or `opencode`)
+- Voice agent: a hidden agent, on a provider you configure, talks with you while the agent you opened voice mode on keeps working ([Voice agent](#voice-agent))
 - Tooling path: MCP stdio bridge for voice tools and agent control
 
 ## Local Speech
@@ -43,7 +43,6 @@ Missing models for enabled features are downloaded at daemon startup into `$PASE
       "stt": { "provider": "local", "model": "parakeet-tdt-0.6b-v2-int8" }
     },
     "voiceMode": {
-      "llm": { "provider": "claude", "model": "haiku" },
       "stt": { "provider": "local", "model": "parakeet-tdt-0.6b-v2-int8" },
       "tts": { "provider": "local", "model": "kokoro-en-v0_19", "speakerId": 0 }
     }
@@ -70,6 +69,42 @@ For multilingual local dictation, set a multilingual model. No `language` field 
 ```
 
 For either STT provider, set `features.dictation.stt.language` for dictation and `features.voiceMode.stt.language` for voice mode. If voice language is omitted, Paseo uses the dictation language before falling back to `en`.
+
+## Voice agent
+
+When you turn voice mode on, a separate voice agent answers you while the session agent, the one
+whose chat you are in, does the work. You never wait for the session's turn to end:
+
+- The voice agent forwards requests and corrections to the session agent. You see them in its chat.
+- It tells you when the session finishes, fails, needs permission or asks a question, and nothing
+  more unless you ask ("how's it going?", "what exactly did it change?").
+- It reads permission requests and questions to you and passes on your spoken answer.
+- Saying "stop" stops the session's turn. Turning voice mode off leaves the session running.
+
+The voice agent is internal: it has no chat of its own and starts fresh each time voice mode turns
+on. Configure it under `features.voiceMode.agent`; these are the defaults:
+
+```json
+{
+  "version": 1,
+  "features": {
+    "voiceMode": {
+      "agent": {
+        "enabled": true,
+        "provider": "claude",
+        "model": "claude-opus-5-5",
+        "thinking": "low",
+        "progressUpdateSeconds": 0
+      }
+    }
+  }
+}
+```
+
+`thinking` is the provider's thinking option ID. `progressUpdateSeconds` above 0 adds a spoken
+progress line at most that often while the session works. Set `enabled: false` to have the
+session agent speak for itself, as before. Clients that predate the voice agent, and hosts where it
+fails to start, also get that mode.
 
 ## OpenAI Voice Option
 
@@ -133,7 +168,6 @@ Keys and base URLs follow the fallback rule above.
 - `STT_CONFIDENCE_THRESHOLD`, confidence threshold for both OpenAI STT sites
 - `TTS_MODEL`, `TTS_VOICE`, OpenAI speaking model and voice
 
-- `PASEO_VOICE_LLM_PROVIDER`, voice agent provider override
 - `PASEO_DICTATION_STT_PROVIDER`, `PASEO_VOICE_STT_PROVIDER`, `PASEO_VOICE_TTS_PROVIDER`, speech provider selection (`local` or `openai`)
 - `OPENAI_STT_API_KEY`, `OPENAI_STT_BASE_URL`, OpenAI speech-to-text endpoint (dictation + voice mode STT)
 - `OPENAI_TTS_API_KEY`, `OPENAI_TTS_BASE_URL`, OpenAI text-to-speech endpoint (voice mode TTS)

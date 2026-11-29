@@ -18,7 +18,7 @@ Paseo 对语音提供一流的支持，可用于口述输入，以及与编程�
 
 - 语音输入输出：每个功能各自的 STT 和 TTS Provider（`local` 或 `openai`）
 - 本地语音运行时：默认在 CPU 上执行的 ONNX 模型
-- 语音 LLM 编排：使用你配置的 Provider（`claude`、`codex` 或 `opencode`）的隐藏 Agent 会话
+- 语音 Agent：一个隐藏 Agent 使用你配置的 Provider 与你对话，而你开启语音模式的 Agent 继续工作（[语音 Agent](#voice-agent)）
 - 工具路径：用于语音工具和 Agent 控制的 MCP stdio 桥
 
 ## 本地语音 {#local-speech}
@@ -44,7 +44,6 @@ Paseo 对语音提供一流的支持，可用于口述输入，以及与编程�
       "stt": { "provider": "local", "model": "parakeet-tdt-0.6b-v2-int8", "language": "en" }
     },
     "voiceMode": {
-      "llm": { "provider": "claude", "model": "haiku" },
       "stt": { "provider": "local", "model": "parakeet-tdt-0.6b-v2-int8", "language": "en" },
       "tts": { "provider": "local", "model": "kokoro-en-v0_19", "speakerId": 0 }
     }
@@ -71,6 +70,36 @@ Paseo 对语音提供一流的支持，可用于口述输入，以及与编程�
 ```
 
 `language` 字段只适用于 OpenAI STT Provider：口述使用 `features.dictation.stt.language`，语音模式使用 `features.voiceMode.stt.language`。如果省略语音语言，Paseo 会先使用口述语言，再退回到 `en`。它对本地 Parakeet 模型没有任何作用。
+
+## 语音 Agent {#voice-agent}
+
+开启语音模式后，由一个单独的语音 Agent 回答你，而会话 Agent（也就是你所在聊天的 Agent）负责实际工作。你无需等待会话的回合结束：
+
+- 语音 Agent 把请求和更正转交给会话 Agent，你可以在它的聊天中看到。
+- 会话完成、失败、需要权限或提出问题时，它会告诉你；除非你主动问（“进展如何？”“具体改了什么？”），否则不会多说。
+- 它把权限请求和问题读给你听，并转达你的口头回答。
+- 说“停止”会停止会话的当前回合。关闭语音模式不会停止会话。
+
+语音 Agent 是内部 Agent：它没有自己的聊天，每次开启语音模式都会重新开始。在 `features.voiceMode.agent` 下配置；以下是默认值：
+
+```json
+{
+  "version": 1,
+  "features": {
+    "voiceMode": {
+      "agent": {
+        "enabled": true,
+        "provider": "claude",
+        "model": "claude-opus-5-5",
+        "thinking": "low",
+        "progressUpdateSeconds": 0
+      }
+    }
+  }
+}
+```
+
+`thinking` 是 Provider 的思考选项 ID。`progressUpdateSeconds` 大于 0 时，会话工作期间最多每隔这么多秒播报一次进展。设置 `enabled: false` 则由会话 Agent 自己说话，与以前相同。早于语音 Agent 的客户端，以及语音 Agent 启动失败的主机，也使用这种模式。
 
 ## OpenAI 语音选项 {#openai-voice-option}
 
@@ -111,7 +140,6 @@ Paseo 在配置的 OpenAI base URL 下使用以下路径：
 
 ## 环境变量 {#environment-variables}
 
-- `PASEO_VOICE_LLM_PROVIDER`：覆盖语音 Agent 的 Provider
 - `PASEO_DICTATION_STT_PROVIDER`、`PASEO_VOICE_STT_PROVIDER`、`PASEO_VOICE_TTS_PROVIDER`：选择语音 Provider（`local` 或 `openai`）
 - `OPENAI_STT_API_KEY`、`OPENAI_STT_BASE_URL`：OpenAI 语音转文字端点（口述 + 语音模式 STT）
 - `OPENAI_TTS_API_KEY`、`OPENAI_TTS_BASE_URL`：OpenAI 文字转语音端点（语音模式 TTS）

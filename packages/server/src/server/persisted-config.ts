@@ -152,6 +152,18 @@ const FeatureVoiceModeSchema = z
       })
       .strict()
       .optional(),
+    /** The voice agent layer: a separate agent talks while the session agent works. */
+    agent: z
+      .object({
+        enabled: z.boolean().optional(),
+        provider: z.string().min(1).optional(),
+        model: z.string().min(1).optional(),
+        thinking: z.string().min(1).optional(),
+        /** Spoken progress while the session works; 0 (default) speaks only on events. */
+        progressUpdateSeconds: z.number().min(0).optional(),
+      })
+      .strict()
+      .optional(),
     stt: SpeechSttConfigSchema.optional(),
     turnDetection: z
       .object({

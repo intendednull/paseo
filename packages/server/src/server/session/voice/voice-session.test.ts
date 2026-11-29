@@ -4,7 +4,10 @@ import { EventEmitter } from "node:events";
 import pino from "pino";
 import { describe, expect, test, vi } from "vitest";
 
-import { VoiceSession, type VoiceSessionHost } from "./voice-session.js";
+import { VoiceSession, type VoiceSessionHost, type VoiceSessionOptions } from "./voice-session.js";
+import type { VoiceCallerContext } from "../../voice-types.js";
+import type { SpokenInputContext } from "../../voice-config.js";
+import { DEFAULT_VOICE_AGENT_SETTINGS, type VoiceAgentHost } from "./voice-agent.js";
 import type { ManagedAgent } from "../../agent/agent-manager.js";
 import type { SessionOutboundMessage } from "../../messages.js";
 import type {
@@ -60,30 +63,39 @@ class FakeVoiceSttSession extends EventEmitter implements StreamingTranscription
 interface FakeVoiceHost extends VoiceSessionHost {
   readonly emitted: SessionOutboundMessage[];
   readonly spokenInput: Array<{ agentId: string; text: string }>;
+  readonly spokenContexts: Array<SpokenInputContext | undefined>;
 }
 
 function createFakeHost(): FakeVoiceHost {
   const emitted: SessionOutboundMessage[] = [];
   const spokenInput: Array<{ agentId: string; text: string }> = [];
+  const spokenContexts: Array<SpokenInputContext | undefined> = [];
   return {
     emitted,
     spokenInput,
+    spokenContexts,
     emit: (msg) => {
       emitted.push(msg);
     },
     loadAgent: async (agentId) =>
       ({ id: agentId, config: { systemPrompt: undefined } }) as unknown as ManagedAgent,
     reloadAgentSession: async (agentId) => ({ id: agentId }) as unknown as ManagedAgent,
-    sendSpokenInput: async (agentId, text) => {
+    sendSpokenInput: async (agentId, text, context) => {
       spokenInput.push({ agentId, text });
+      spokenContexts.push(context);
     },
     interruptAgentIfRunning: async () => {},
     hasActiveAgentRun: () => false,
   };
 }
 
-function createVoiceSession(tts: TextToSpeechProvider | null = null) {
+function createVoiceSession(
+  tts: TextToSpeechProvider | null = null,
+  voiceAgent?: VoiceSessionOptions["voiceAgent"],
+) {
   let speakHandler: VoiceSpeakHandler | undefined;
+  const speakHandlers = new Map<string, VoiceSpeakHandler>();
+  const callerContexts = new Map<string, VoiceCallerContext>();
   const detector = new FakeVoiceTurnDetectionSession();
   const sttSession = new FakeVoiceSttSession();
   const stt: SpeechToTextProvider = {
@@ -102,18 +114,25 @@ function createVoiceSession(tts: TextToSpeechProvider | null = null) {
     sttLanguage: "en",
     tts,
     voiceBridge: {
-      registerVoiceSpeakHandler: (_id, handler) => {
+      registerVoiceSpeakHandler: (id, handler) => {
         speakHandler = handler;
+        speakHandlers.set(id, handler);
       },
+      unregisterVoiceSpeakHandler: (id) => speakHandlers.delete(id),
+      registerVoiceCallerContext: (id, context) => callerContexts.set(id, context),
+      unregisterVoiceCallerContext: (id) => callerContexts.delete(id),
     },
     stt,
     voice: { turnDetection },
+    ...(voiceAgent ? { voiceAgent } : {}),
   });
   return {
     voiceSession,
     detector,
     sttSession,
     host,
+    speakHandlers,
+    callerContexts,
     speak: (args: Parameters<VoiceSpeakHandler>[0]) => {
       if (!speakHandler) throw new Error("Voice speak handler not registered");
       return speakHandler(args);
@@ -357,6 +376,174 @@ describe("VoiceSession streaming transcription", () => {
       }),
     );
 
+    await voiceSession.cleanup();
+  });
+});
+
+const SPOKEN_VOICE_AGENT_ID = "33333333-3333-4333-8333-333333333333";
+
+function createVoiceAgentHost(overrides: Partial<VoiceAgentHost> = {}) {
+  const created: string[] = [];
+  const disposed: string[] = [];
+  const notified: string[] = [];
+  const host: VoiceAgentHost = {
+    createAgent: async (agentId) => {
+      created.push(agentId);
+    },
+    disposeAgent: async (agentId) => {
+      disposed.push(agentId);
+    },
+    subscribe: () => () => {},
+    describeAgent: () => ({ title: "Session", cwd: "/repo", running: true }),
+    getPendingPermissions: () => [],
+    getLastAssistantMessage: async () => "Working on the migration.",
+    getActivity: async () => "",
+    sendAgentMessage: async () => "Queued.",
+    notify: ({ text }) => {
+      notified.push(text);
+    },
+    respondToPermission: async () => {},
+    cancelRun: async () => false,
+    ...overrides,
+  };
+  return {
+    created,
+    disposed,
+    notified,
+    options: {
+      host,
+      settings: () => DEFAULT_VOICE_AGENT_SETTINGS,
+      createAgentId: () => SPOKEN_VOICE_AGENT_ID,
+    },
+  };
+}
+
+async function speakTranscript(
+  detector: FakeVoiceTurnDetectionSession,
+  sttSession: FakeVoiceSttSession,
+  transcript: string,
+  segmentId = "segment-1",
+) {
+  detector.emit("speech_started");
+  await settle();
+  detector.emit("speech_stopped");
+  await settle();
+  sttSession.emitCommitted({ segmentId, previousSegmentId: null });
+  sttSession.emitTranscript({ segmentId, transcript, isFinal: true, isLowConfidence: false });
+}
+
+describe("VoiceSession voice agent layer", () => {
+  test("a voice agent hears the user; the session agent keeps working", async () => {
+    const voiceAgent = createVoiceAgentHost();
+    const { voiceSession, detector, sttSession, host, callerContexts } = createVoiceSession(
+      null,
+      voiceAgent.options,
+    );
+    const interrupted: string[] = [];
+    host.interruptAgentIfRunning = async (agentId: string) => {
+      interrupted.push(agentId);
+    };
+    const reloaded: string[] = [];
+    host.reloadAgentSession = async (agentId) => {
+      reloaded.push(agentId);
+      return { id: agentId } as unknown as ManagedAgent;
+    };
+
+    await voiceSession.handleSetVoiceMode(true, VOICE_AGENT_ID, "req-1", true);
+    expect(host.emitted).toContainEqual({
+      type: "set_voice_mode_response",
+      payload: expect.objectContaining({
+        agentId: VOICE_AGENT_ID,
+        voiceAgentId: SPOKEN_VOICE_AGENT_ID,
+        accepted: true,
+      }),
+    });
+    expect(voiceAgent.created).toEqual([SPOKEN_VOICE_AGENT_ID]);
+    expect(callerContexts.get(SPOKEN_VOICE_AGENT_ID)?.voiceAgent).toBeDefined();
+    expect(reloaded).toEqual([]);
+
+    await speakTranscript(detector, sttSession, "how is it going");
+    await vi.waitFor(() => expect(host.spokenInput).toHaveLength(1));
+    expect(host.spokenInput[0]).toEqual({
+      agentId: SPOKEN_VOICE_AGENT_ID,
+      text: "how is it going",
+    });
+    // The warm-up carried the session's state; spoken input doesn't repeat it.
+    expect(host.spokenContexts[0]?.sessionContext).toBeUndefined();
+    expect(voiceAgent.notified[0]).toContain("Working on the migration.");
+    expect(interrupted).toEqual([SPOKEN_VOICE_AGENT_ID]);
+
+    await speakTranscript(detector, sttSession, "thanks", "segment-2");
+    await vi.waitFor(() => expect(host.spokenInput).toHaveLength(2));
+
+    await voiceSession.handleSetVoiceMode(false, undefined, "req-2");
+    expect(voiceAgent.disposed).toEqual([SPOKEN_VOICE_AGENT_ID]);
+    expect(callerContexts.has(SPOKEN_VOICE_AGENT_ID)).toBe(false);
+    await voiceSession.cleanup();
+  });
+
+  test("falls back to the single-agent mode when the voice agent cannot start", async () => {
+    const voiceAgent = createVoiceAgentHost({
+      createAgent: async () => {
+        throw new Error("provider unavailable");
+      },
+    });
+    const { voiceSession, host, callerContexts } = createVoiceSession(null, voiceAgent.options);
+    const reloaded: string[] = [];
+    host.reloadAgentSession = async (agentId) => {
+      reloaded.push(agentId);
+      return { id: agentId } as unknown as ManagedAgent;
+    };
+
+    await voiceSession.handleSetVoiceMode(true, VOICE_AGENT_ID, "req-1", true);
+    const response = host.emitted.find((message) => message.type === "set_voice_mode_response");
+    expect(response?.payload).toMatchObject({ accepted: true, agentId: VOICE_AGENT_ID });
+    expect(response?.payload).not.toHaveProperty("voiceAgentId");
+    expect(reloaded).toEqual([VOICE_AGENT_ID]);
+    expect(callerContexts.has(SPOKEN_VOICE_AGENT_ID)).toBe(false);
+    await voiceSession.cleanup();
+  });
+
+  test("a client that did not ask for the layer gets the single-agent mode", async () => {
+    const voiceAgent = createVoiceAgentHost();
+    const { voiceSession, host } = createVoiceSession(null, voiceAgent.options);
+    await voiceSession.handleSetVoiceMode(true, VOICE_AGENT_ID, "req-1");
+    expect(voiceAgent.created).toEqual([]);
+    const response = host.emitted.find((message) => message.type === "set_voice_mode_response");
+    expect(response?.payload).not.toHaveProperty("voiceAgentId");
+    await voiceSession.cleanup();
+  });
+});
+
+describe("VoiceSession non-blocking speak", () => {
+  test("speak returns before playback and the next input says what was cut", async () => {
+    let releaseAudio!: () => void;
+    const audioGate = new Promise<void>((resolve) => {
+      releaseAudio = resolve;
+    });
+    const tts: TextToSpeechProvider = {
+      async synthesizeSpeech() {
+        await audioGate;
+        return { stream: Readable.from([Buffer.from("audio")]), format: "pcm;rate=24000" };
+      },
+    };
+    const { voiceSession, detector, sttSession, host, speak } = createVoiceSession(tts);
+    await voiceSession.handleSetVoiceMode(true, VOICE_AGENT_ID);
+
+    const first = await speak({ text: "A long first answer.", callerAgentId: VOICE_AGENT_ID });
+    const second = await speak({ text: "And a second part.", callerAgentId: VOICE_AGENT_ID });
+    expect(first.queuedAhead).toBe(0);
+    expect(second.queuedAhead).toBe(1);
+    expect(host.emitted.filter(isAudioOutput)).toHaveLength(0);
+
+    await speakTranscript(detector, sttSession, "wait, stop");
+    releaseAudio();
+    await vi.waitFor(() => expect(host.spokenInput).toHaveLength(1));
+    const unheard = host.spokenContexts[0]?.unheardSpeech ?? "";
+    expect(unheard).toContain(
+      'Cut off while playing (the user heard only the start): "A long first answer."',
+    );
+    expect(unheard).toContain('Never played (the user did not hear it): "And a second part."');
     await voiceSession.cleanup();
   });
 });

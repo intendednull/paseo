@@ -568,6 +568,22 @@ describe("stopRealtimeVoice", () => {
 
     expect(calls).toEqual(["cancel agent", "stop voice"]);
   });
+
+  it("leaves the session running when a voice agent was talking for it", async () => {
+    const cancelAgent = vi.fn().mockResolvedValue(undefined);
+    const stopVoice = vi.fn().mockResolvedValue(undefined);
+
+    await stopRealtimeVoice({
+      voice: { stopVoice, hasVoiceAgent: true },
+      isRealtimeVoiceForCurrentAgent: true,
+      isAgentRunning: true,
+      client: { cancelAgent },
+      voiceAgentId: "agent-1",
+    });
+
+    expect(cancelAgent).not.toHaveBeenCalled();
+    expect(stopVoice).toHaveBeenCalled();
+  });
 });
 
 describe("composer surface text", () => {

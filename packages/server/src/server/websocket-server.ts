@@ -101,6 +101,10 @@ import type { WorkspaceScriptRuntimeStore } from "./workspace-script-runtime-sto
 import type { SpeechReadinessSnapshot, SpeechService } from "./speech/speech-runtime.js";
 import type { VoiceCallerContext, VoiceSpeakHandler } from "./voice-types.js";
 import {
+  DEFAULT_VOICE_AGENT_SETTINGS,
+  type VoiceAgentSettings,
+} from "./session/voice/voice-agent.js";
+import {
   computeNotificationPlan,
   isPushEligibleAttentionReason,
   type ClientPresenceState,
@@ -628,6 +632,7 @@ export class VoiceAssistantWebSocketServer {
   } | null;
   private readonly voiceSpeakHandlers = new Map<string, VoiceSpeakHandler>();
   private readonly voiceCallerContexts = new Map<string, VoiceCallerContext>();
+  private voiceAgentSettings: VoiceAgentSettings | null = null;
   private readonly workspaceSetupObservation = new WorkspaceSetupObservation();
   private readonly workspaceSetupRuntime: WorkspaceSetupRuntime;
   // One lane per workspace and per checkout across the daemon, so archive, undo, and restore
@@ -1783,6 +1788,8 @@ export class VoiceAssistantWebSocketServer {
           this.voiceCallerContexts.delete(agentId);
         },
       },
+      voiceAgentSettings: () =>
+        this.voiceAgentSettings ?? { ...DEFAULT_VOICE_AGENT_SETTINGS, enabled: false },
       dictation:
         this.dictation || this.speech
           ? {
@@ -2075,6 +2082,7 @@ export class VoiceAssistantWebSocketServer {
       desktopManaged: this.daemonRuntimeConfig?.desktopManaged === true,
       ...(this.serverCapabilities ? { capabilities: this.serverCapabilities } : {}),
       features: {
+        ...(this.voiceAgentSettings?.enabled ? { voiceAgent: true } : {}),
         connectedHosts: true,
         hostMultiplexing: true,
         // COMPAT(relayProtectedSecurity): added in v0.13.0, remove gate after 2027-04-21.
@@ -2359,6 +2367,10 @@ export class VoiceAssistantWebSocketServer {
       log.error({ err }, "Client error");
       await this.detachSocket(ws, { error: err });
     });
+  }
+
+  public setVoiceAgentSettings(settings: VoiceAgentSettings): void {
+    this.voiceAgentSettings = settings;
   }
 
   public resolveVoiceSpeakHandler(callerAgentId: string): VoiceSpeakHandler | null {

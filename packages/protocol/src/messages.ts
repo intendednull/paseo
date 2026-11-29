@@ -1259,6 +1259,8 @@ export const SetVoiceModeMessageSchema = z.object({
   enabled: z.boolean(),
   agentId: z.string().optional(),
   requestId: z.string().optional(),
+  /** The client handles the voice agent layer: a separate agent talks, the session works. */
+  voiceAgent: z.boolean().optional(),
 });
 
 // COMPAT(githubAttachmentKinds): legacy wire attachment retained when
@@ -2508,6 +2510,8 @@ export const SetVoiceModeResponseMessageSchema = z.object({
     reasonCode: z.string().optional(),
     retryable: z.boolean().optional(),
     missingModelIds: z.array(z.string()).optional(),
+    /** Set when a voice agent talks for the session agent `agentId`. */
+    voiceAgentId: z.string().optional(),
   }),
 });
 
@@ -4101,6 +4105,9 @@ export const ServerInfoStatusPayloadSchema = z
         daemonConfigReload: z.boolean().optional(),
         // COMPAT(speechSettings): added in v0.12.0, remove gate after 2027-04-18.
         speechSettings: z.boolean().optional(),
+        // COMPAT(voiceAgent): fork feature (intendednull/paseo on v0.17.4): set_voice_mode can
+        // run a voice agent beside a working session. Permanent while the fork carries it.
+        voiceAgent: z.boolean().optional(),
         // COMPAT(relayConfig): added in v0.2.6, remove gate after 2027-01-31.
         relayConfig: z.boolean().optional(),
         // COMPAT(pushTokenRevocation): added in v0.3.2, remove gate after 2027-02-10.

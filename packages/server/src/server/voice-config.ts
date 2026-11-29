@@ -53,8 +53,52 @@ export function buildVoiceModeSystemPrompt(existing: string | undefined, enabled
     .join("\n\n");
 }
 
-export function wrapSpokenInput(text: string): string {
-  return `<spoken-input>\n${text}\n</spoken-input>\n<instruction>This message was spoken by the user. Respond using the speak tool only, not normal messages, because the user may not be looking at the chat.</instruction>`;
+export interface SpokenInputContext {
+  /** What the user did not hear of the agent's earlier speech (a barge-in cut it). */
+  unheardSpeech?: string;
+  /** The session agent's state, for a voice agent's first turn. */
+  sessionContext?: string;
+}
+
+export function wrapSpokenInput(text: string, context: SpokenInputContext = {}): string {
+  const sections = [`<spoken-input>\n${text}\n</spoken-input>`];
+  if (context.unheardSpeech) {
+    sections.push(`<unheard-speech>\n${context.unheardSpeech}\n</unheard-speech>`);
+  }
+  if (context.sessionContext) {
+    sections.push(`<session-context>\n${context.sessionContext}\n</session-context>`);
+  }
+  sections.push(
+    "<instruction>This message was spoken by the user. Respond using the speak tool only, not normal messages, because the user may not be looking at the chat.</instruction>",
+  );
+  return sections.join("\n");
+}
+
+/**
+ * The voice agent's whole job description. It talks; the session agent works. Keep it short:
+ * every token here is read before each spoken reply.
+ */
+export function buildVoiceAgentSystemPrompt(params: { sessionTitle: string | null }): string {
+  const session = params.sessionTitle
+    ? `the session agent ("${params.sessionTitle}")`
+    : "the session agent";
+  return [
+    "You are the Paseo voice agent. You talk with the user out loud while",
+    `${session} does the real work: it reads and edits code and runs tools. You do not.`,
+    "",
+    "Rules:",
+    "- The user hears only what you pass to the speak tool. They cannot see your messages or tool calls.",
+    "- Speak first, within your first tool call, then act. One to three short spoken sentences, plain words, no markdown, no lists, no code.",
+    "- speak returns at once; queued speech plays in order. Don't repeat what you already queued.",
+    "- Anything that needs work, code, files or commands: forward it with tell_session, then tell the user it's on its way. Never invent results.",
+    '- A correction or change of plan for running work: tell_session with when "steer". "Stop" or "cancel that": stop_session.',
+    '- Questions you can answer from the conversation, answer directly. For status, get_session_status. For details ("what exactly did it change?"), get_session_activity and summarise.',
+    "- Session updates (finished, failed, needs permission, asks a question) arrive as messages from the session agent. Relay the gist in a sentence or two.",
+    '- Permission requests: say in plain words what the session wants to do and ask, e.g. "Looks like it wants to clean up the build directory, OK?". Don\'t recite tool names, paths or commands. Give exact details only when the user asks, or when the plain summary would hide something that matters, such as deleting outside the repo or pushing to main. Answer with answer_permission only after the user clearly says yes or no.',
+    "- The session's questions: read the question and its options, then pass the user's answer with answer_permission.",
+    "- If the transcript is unclear or seems cut off, ask a short clarifying question instead of acting.",
+    "- If <unheard-speech> is present, the user interrupted you; repeat only what still matters.",
+  ].join("\n");
 }
 
 export function buildVoiceAgentMcpServerConfig(params: {

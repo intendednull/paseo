@@ -377,6 +377,39 @@ describe("voice runtime", () => {
     expect(engine.play).toHaveBeenCalled();
   });
 
+  it("plays no thinking tone and ignores the session's turns when a voice agent talks", async () => {
+    const adapter = createSessionAdapter();
+    vi.mocked(adapter.setVoiceMode).mockResolvedValue({ voiceAgentId: "voice-agent-1" });
+    const { runtime, engine } = createRuntime();
+    runtime.registerSession(adapter);
+
+    await runtime.startVoice("server-1", "agent-1");
+    runtime.onTurnEvent("server-1", "agent-1", "turn_started");
+    runtime.onTranscriptionResult("server-1", "how is it going");
+    await vi.advanceTimersByTimeAsync(THINKING_TONE_MIN_SILENCE_MS * 4);
+    expect(engine.play).not.toHaveBeenCalled();
+
+    runtime.onAssistantAudioStarted("server-1");
+    runtime.onAssistantAudioFinished("server-1");
+    expect(runtime.getSnapshot().phase).toBe("listening");
+    await vi.advanceTimersByTimeAsync(THINKING_TONE_MIN_SILENCE_MS * 4);
+    expect(engine.play).not.toHaveBeenCalled();
+  });
+
+  it("returns to the single-agent cue after voice mode restarts without a voice agent", async () => {
+    const adapter = createSessionAdapter();
+    vi.mocked(adapter.setVoiceMode).mockResolvedValueOnce({ voiceAgentId: "voice-agent-1" });
+    const { runtime, engine } = createRuntime();
+    runtime.registerSession(adapter);
+
+    await runtime.startVoice("server-1", "agent-1");
+    await runtime.stopVoice();
+    await runtime.startVoice("server-1", "agent-1");
+    runtime.onTurnEvent("server-1", "agent-1", "turn_started");
+    await vi.advanceTimersByTimeAsync(THINKING_TONE_MIN_SILENCE_MS);
+    expect(engine.play).toHaveBeenCalled();
+  });
+
   it("keeps local volume alone non-authoritative for playback interruption", async () => {
     const adapter = createSessionAdapter();
     const { runtime, engine } = createRuntime();

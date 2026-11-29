@@ -767,6 +767,31 @@
               },
               "additionalProperties": false
             },
+            "agent": {
+              "type": "object",
+              "properties": {
+                "enabled": {
+                  "type": "boolean"
+                },
+                "provider": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "model": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "thinking": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "progressUpdateSeconds": {
+                  "type": "number",
+                  "minimum": 0
+                }
+              },
+              "additionalProperties": false
+            },
             "stt": {
               "oneOf": [
                 {

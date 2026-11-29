@@ -23,6 +23,10 @@ import { AgentProviderSchema } from "@getpaseo/protocol/provider-manifest";
 import { hashDaemonPassword } from "./auth.js";
 import { resolveSpeechConfig } from "./speech/speech-config-resolver.js";
 import { readSpeechSettings } from "./speech/speech-settings.js";
+import {
+  DEFAULT_VOICE_AGENT_SETTINGS,
+  type VoiceAgentSettings,
+} from "./session/voice/voice-agent.js";
 import { mergeHostnames, parseHostnamesEnv, type HostnamesConfig } from "./hostnames.js";
 import { resolveGitProcessPolicy } from "../utils/git-process-scheduler.js";
 import {
@@ -418,6 +422,20 @@ function resolveWebUiConfig(
   };
 }
 
+function resolveVoiceAgentSettings(
+  persisted: ReturnType<typeof loadPersistedConfig>,
+): VoiceAgentSettings {
+  const agent = persisted.features?.voiceMode?.agent;
+  const defaults = DEFAULT_VOICE_AGENT_SETTINGS;
+  return {
+    enabled: agent?.enabled ?? defaults.enabled,
+    provider: agent?.provider ?? defaults.provider,
+    model: agent?.model ?? (agent?.provider ? null : defaults.model),
+    thinkingOptionId: agent?.thinking ?? (agent?.provider ? null : defaults.thinkingOptionId),
+    progressUpdateMs: Math.round((agent?.progressUpdateSeconds ?? 0) * 1000),
+  };
+}
+
 function resolveVoiceLlmConfig(
   env: NodeJS.ProcessEnv,
   persisted: ReturnType<typeof loadPersistedConfig>,
@@ -659,6 +677,7 @@ export function resolveConfigFromPersisted(
     voiceLlmProvider: voiceLlm.provider,
     voiceLlmProviderExplicit: voiceLlm.providerExplicit,
     voiceLlmModel: voiceLlm.model,
+    voiceAgent: resolveVoiceAgentSettings(persisted),
     agentProviderSettings: extractAgentProviderSettings(settings.providerOverrides),
     log: resolveLogConfigFromEnv(env, persisted),
     configReload: {

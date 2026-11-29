@@ -40,7 +40,7 @@ export function resolveComposerSurfacePresentation(
 }
 
 interface StopRealtimeVoiceContext {
-  voice: { stopVoice: () => Promise<unknown> } | null | undefined;
+  voice: { stopVoice: () => Promise<unknown>; hasVoiceAgent?: boolean } | null | undefined;
   isRealtimeVoiceForCurrentAgent: boolean;
   isAgentRunning: boolean;
   client: { cancelAgent: (agentId: string) => Promise<unknown> } | null;
@@ -223,7 +223,8 @@ export function runMessageInputKeyboardAction(
 export async function stopRealtimeVoice(ctx: StopRealtimeVoiceContext): Promise<void> {
   if (!ctx.voice || !ctx.isRealtimeVoiceForCurrentAgent) return;
 
-  if (ctx.isAgentRunning) {
+  // With a voice agent, the session's work is not the conversation: leave it running.
+  if (ctx.isAgentRunning && !ctx.voice.hasVoiceAgent) {
     if (!ctx.client || !ctx.voiceAgentId) {
       throw new Error("Cannot stop the running voice agent while the host is unavailable");
     }

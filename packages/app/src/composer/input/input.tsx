@@ -966,6 +966,8 @@ interface ToggleRealtimeVoiceContext {
   isConnected: boolean;
   disabled: boolean;
   isAgentRunning: boolean;
+  /** The host runs a voice agent beside a working session, so a running agent is no obstacle. */
+  hostHasVoiceAgent: boolean;
   handleStopRealtimeVoice: () => Promise<unknown> | void;
   toast: { error: (msg: string) => void };
   interruptBeforeVoiceMessage: string;
@@ -981,7 +983,7 @@ function toggleRealtimeVoiceImpl(ctx: ToggleRealtimeVoiceContext): void {
     void ctx.handleStopRealtimeVoice();
     return;
   }
-  if (ctx.isAgentRunning) {
+  if (ctx.isAgentRunning && !ctx.hostHasVoiceAgent) {
     ctx.toast.error(ctx.interruptBeforeVoiceMessage);
     return;
   }
@@ -1765,6 +1767,7 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
         isConnected,
         disabled,
         isAgentRunning,
+        hostHasVoiceAgent: serverInfo?.features?.voiceAgent === true,
         handleStopRealtimeVoice,
         toast,
         interruptBeforeVoiceMessage: t("composer.voice.interruptBeforeVoice"),
@@ -1776,6 +1779,7 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
       exitFullscreen,
       isAgentRunning,
       isConnected,
+      serverInfo,
       t,
       toast,
       voice,

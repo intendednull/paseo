@@ -4889,13 +4889,18 @@ export class DaemonClient {
   // Audio / Voice
   // ============================================================================
 
-  async setVoiceMode(enabled: boolean, agentId?: string): Promise<SetVoiceModePayload> {
+  async setVoiceMode(
+    enabled: boolean,
+    agentId?: string,
+    options?: { voiceAgent?: boolean },
+  ): Promise<SetVoiceModePayload> {
     const requestId = this.createRequestId();
     const message = SessionInboundMessageSchema.parse({
       type: "set_voice_mode",
       enabled,
       ...(agentId ? { agentId } : {}),
       requestId,
+      ...(options?.voiceAgent ? { voiceAgent: true } : {}),
     });
     const response = await this.sendRequest({
       requestId,

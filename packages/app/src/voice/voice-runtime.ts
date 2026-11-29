@@ -44,6 +44,11 @@ export interface VoiceRuntimeSnapshot {
   isMuted: boolean;
   activeServerId: string | null;
   activeAgentId: string | null;
+  /**
+   * A voice agent talks while the session agent works: the session's turns no longer gate the
+   * conversation, stopping voice leaves the session running, and there is no thinking cue.
+   */
+  hasVoiceAgent: boolean;
 }
 
 export interface VoiceRuntimeTelemetrySnapshot {
@@ -54,7 +59,8 @@ export interface VoiceRuntimeTelemetrySnapshot {
 
 export interface VoiceSessionAdapter {
   serverId: string;
-  setVoiceMode(enabled: boolean, agentId?: string): Promise<void>;
+  /** Resolves to the voice agent's id when a voice agent talks for `agentId`. */
+  setVoiceMode(enabled: boolean, agentId?: string): Promise<{ voiceAgentId?: string } | void>;
   sendVoiceAudioChunk(audioData: string, mimeType: string): Promise<void>;
   audioPlayed(chunkId: string): Promise<void>;
   abortRequest(): Promise<void>;
@@ -129,6 +135,7 @@ const INITIAL_SNAPSHOT: VoiceRuntimeSnapshot = {
   isMuted: false,
   activeServerId: null,
   activeAgentId: null,
+  hasVoiceAgent: false,
 };
 
 const INITIAL_TELEMETRY: VoiceRuntimeTelemetrySnapshot = {
@@ -146,7 +153,8 @@ function snapshotsEqual(left: VoiceRuntimeSnapshot, right: VoiceRuntimeSnapshot)
     left.isVoiceSwitching === right.isVoiceSwitching &&
     left.isMuted === right.isMuted &&
     left.activeServerId === right.activeServerId &&
-    left.activeAgentId === right.activeAgentId
+    left.activeAgentId === right.activeAgentId &&
+    left.hasVoiceAgent === right.hasVoiceAgent
   );
 }
 
@@ -432,6 +440,7 @@ export function createVoiceRuntime(deps: VoiceRuntimeDeps): VoiceRuntime {
   function canPlayCue(): boolean {
     return (
       state.snapshot.isVoiceMode &&
+      !state.snapshot.hasVoiceAgent &&
       state.snapshot.phase === "waiting" &&
       !state.telemetry.isSpeaking
     );
@@ -570,7 +579,9 @@ export function createVoiceRuntime(deps: VoiceRuntimeDeps): VoiceRuntime {
 
     patchSnapshot((prev) => ({ ...prev, isVoiceSwitching: true }));
     try {
-      await activeSession.adapter.setVoiceMode(true, state.snapshot.activeAgentId);
+      const result = await activeSession.adapter.setVoiceMode(true, state.snapshot.activeAgentId);
+      const hasVoiceAgent = Boolean(result?.voiceAgentId);
+      patchSnapshot((prev) => ({ ...prev, hasVoiceAgent }));
       state.transportReady = true;
     } finally {
       patchSnapshot((prev) => ({ ...prev, isVoiceSwitching: false }));
@@ -753,8 +764,10 @@ export function createVoiceRuntime(deps: VoiceRuntimeDeps): VoiceRuntime {
         });
 
         await deps.engine.initialize();
-        await session.adapter.setVoiceMode(true, agentId);
+        const result = await session.adapter.setVoiceMode(true, agentId);
         enabledCurrentVoiceMode = true;
+        const hasVoiceAgent = Boolean(result?.voiceAgentId);
+        patchSnapshot((prev) => ({ ...prev, hasVoiceAgent }));
         await deps.engine.startCapture();
         if (state.generation !== generation) {
           return;
@@ -886,7 +899,8 @@ export function createVoiceRuntime(deps: VoiceRuntimeDeps): VoiceRuntime {
       }
 
       if (text.trim()) {
-        state.turnInProgress = true;
+        // The voice agent answers in speech; nothing waits on a turn.
+        state.turnInProgress = !state.snapshot.hasVoiceAgent;
         patchSnapshot((prev) => ({ ...prev, phase: "waiting" }));
         reconcileCue();
         return;
@@ -926,6 +940,7 @@ export function createVoiceRuntime(deps: VoiceRuntimeDeps): VoiceRuntime {
     onTurnEvent(serverId, agentId, eventType) {
       if (
         !state.snapshot.isVoiceMode ||
+        state.snapshot.hasVoiceAgent ||
         state.snapshot.activeServerId !== serverId ||
         state.snapshot.activeAgentId !== agentId
       ) {

@@ -197,7 +197,9 @@ import {
   type WorkspaceMutation,
   type WorkspaceRegistry,
 } from "./workspace-registry.js";
-import { wrapSpokenInput } from "./voice-config.js";
+import { wrapSpokenInput, type SpokenInputContext } from "./voice-config.js";
+import type { VoiceAgentHost, VoiceAgentSettings } from "./session/voice/voice-agent.js";
+import { summarizeAgentActivity } from "./agent/activity-curator.js";
 import { isVoicePermissionAllowed } from "./voice-permission-policy.js";
 import {
   ProjectIconReader,
@@ -205,6 +207,7 @@ import {
   setProjectCustomIcon,
 } from "../utils/project-custom-icon.js";
 import { VoiceSessions } from "./session/voice/index.js";
+import type { VoiceSessionOptions } from "./session/voice/voice-session.js";
 import { CheckoutSession } from "./session/checkout/checkout-session.js";
 import {
   createWorkspaceGitObserverService,
@@ -634,6 +637,8 @@ export interface SessionOptions {
     registerVoiceCallerContext?: (agentId: string, context: VoiceCallerContext) => void;
     unregisterVoiceCallerContext?: (agentId: string) => void;
   };
+  /** Read when voice mode turns on; absent disables the voice agent layer. */
+  voiceAgentSettings?: () => VoiceAgentSettings;
   dictation?: {
     finalTimeoutMs?: number;
     stt?: Resolvable<SpeechToTextProvider | null>;
@@ -963,6 +968,7 @@ export class Session {
       resolveScriptHealth,
       voice,
       voiceBridge,
+      voiceAgentSettings,
       dictation,
       serverId,
       daemonVersion,
@@ -1397,7 +1403,7 @@ export class Session {
             }),
           reloadAgentSession: (agentId, overrides) =>
             this.agentManager.reloadAgentSession(agentId, overrides),
-          sendSpokenInput: async (agentId, text) => {
+          sendSpokenInput: async (agentId, text, spokenContext) => {
             await this.handleSendAgentMessage(
               agentId,
               text,
@@ -1405,7 +1411,7 @@ export class Session {
               undefined,
               undefined,
               undefined,
-              { spokenInput: true },
+              { spokenInput: true, spokenContext },
             );
           },
           interruptAgentIfRunning: (agentId) => this.interruptAgentIfRunning(agentId),
@@ -1419,6 +1425,7 @@ export class Session {
         voice,
         voiceBridge,
         dictation,
+        voiceAgent: this.createVoiceAgentOptions(voiceAgentSettings),
       },
       this.delivery,
       () => this.refreshObservationProducers(),
@@ -1833,6 +1840,90 @@ export class Session {
    */
   public async sendInitialState(): Promise<void> {
     // No unsolicited agent list hydration. Callers must use fetch_agents_request.
+  }
+
+  private createVoiceAgentOptions(
+    settings: (() => VoiceAgentSettings) | undefined,
+  ): VoiceSessionOptions["voiceAgent"] {
+    return settings ? { host: this.createVoiceAgentHost(), settings } : undefined;
+  }
+
+  /** The agent-manager operations a voice agent link uses, scoped to this session. */
+  private createVoiceAgentHost(): VoiceAgentHost {
+    const agentManager = this.agentManager;
+    const logger = this.sessionLogger;
+    return {
+      createAgent: async (agentId, config) => {
+        await agentManager.createAgent(config, agentId, {
+          persistSession: false,
+          workspaceId: undefined,
+        });
+      },
+      disposeAgent: async (agentId) => {
+        try {
+          await agentManager.closeAgent(agentId);
+        } finally {
+          await agentManager.deleteAgentState(agentId).catch(() => undefined);
+        }
+      },
+      subscribe: (agentId, listener) =>
+        agentManager.subscribe(
+          (event) => {
+            if (event.type === "agent_stream" && event.agentId === agentId) listener(event.event);
+          },
+          { agentId, replayState: false, includeInternal: true },
+        ),
+      describeAgent: (agentId) => {
+        const agent = agentManager.getAgent(agentId);
+        return agent
+          ? {
+              title: agent.config.title ?? null,
+              cwd: agent.cwd,
+              running: agentManager.hasInFlightRun(agentId),
+            }
+          : null;
+      },
+      getPendingPermissions: (agentId) => agentManager.getPendingPermissions(agentId),
+      getLastAssistantMessage: (agentId) => agentManager.getLastAssistantMessage(agentId),
+      getActivity: async (agentId, limit) =>
+        summarizeAgentActivity(agentManager.getTimeline(agentId), limit).content,
+      sendAgentMessage: async ({ recipientId, senderId, text, behavior }) => {
+        const receipt = this.agentMessages.enqueue({
+          recipientId,
+          prompt: text,
+          source: { kind: "agent-message", agentId: senderId, title: "Voice" },
+          activeTurnBehavior: behavior,
+        });
+        receipt.dispatched.catch((error: unknown) =>
+          logger.warn({ err: error, recipientId }, "Voice agent message was not delivered"),
+        );
+        return settledGuidance(receipt);
+      },
+      notify: ({ recipientId, senderId, senderTitle, event, text }) => {
+        const receipt = this.agentMessages.enqueue({
+          recipientId,
+          prompt: text,
+          source: {
+            kind: "agent-notification",
+            agentId: senderId,
+            ...(senderTitle ? { title: senderTitle } : {}),
+            event,
+          },
+          activeTurnBehavior: "queue",
+          unarchive: false,
+        });
+        receipt.dispatched.catch((error: unknown) =>
+          logger.warn({ err: error, recipientId, event }, "Voice agent update was not delivered"),
+        );
+      },
+      respondToPermission: (agentId, requestId, response) =>
+        respondToAgentPermission({ agentManager, agentId, requestId, response, logger }),
+      cancelRun: async (agentId) => {
+        if (!agentManager.hasInFlightRun(agentId)) return false;
+        const cancellation = await agentManager.cancelAgentRun(agentId);
+        return cancellation.status === "settled";
+      },
+    };
   }
 
   /**
@@ -4595,7 +4686,7 @@ export class Session {
     images?: Array<{ data: string; mimeType: string }>,
     attachments?: AgentAttachment[],
     runOptions?: AgentRunOptions,
-    options?: { spokenInput?: boolean },
+    options?: { spokenInput?: boolean; spokenContext?: SpokenInputContext },
   ): Promise<{ ok: true } | { ok: false; error: string }> {
     this.sessionLogger.info(
       {
@@ -4613,7 +4704,7 @@ export class Session {
       }`,
     );
 
-    const promptText = options?.spokenInput ? wrapSpokenInput(text) : text;
+    const promptText = options?.spokenInput ? wrapSpokenInput(text, options.spokenContext) : text;
     const prompt = buildAgentPrompt(promptText, images, attachments);
 
     try {

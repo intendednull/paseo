@@ -6703,7 +6703,7 @@ describe("speak MCP tool", () => {
 
   it("invokes registered speak handler for caller agent", async () => {
     const { agentManager, agentStorage } = createTestDeps();
-    const speak = vi.fn().mockResolvedValue(undefined);
+    const speak = vi.fn().mockResolvedValue({ utteranceId: "u-1", queuedAhead: 0 });
     const server = await createAgentMcpServer({
       agentManager,
       agentStorage,
@@ -6740,6 +6740,44 @@ describe("speak MCP tool", () => {
     await expect(tool.handler({ text: "Hello." })).rejects.toThrow(
       "No speak handler registered for your session",
     );
+  });
+
+  it("gives a voice agent speak and its session tools, and nothing else", async () => {
+    const { agentManager, agentStorage } = createTestDeps();
+    const tellSession = vi.fn(async () => ({ guidance: "Queued." }));
+    const server = await createAgentMcpServer({
+      agentManager,
+      agentStorage,
+      providerSnapshotManager: createOpenCodeManager().manager,
+      callerAgentId: "voice-agent-3",
+      resolveSpeakHandler: () => async () => ({ utteranceId: "u-1", queuedAhead: 0 }),
+      resolveCallerContext: () => ({
+        enableVoiceTools: true,
+        voiceAgent: {
+          tellSession,
+          getSessionStatus: async () => ({ status: "idle" }),
+          getSessionActivity: async () => "",
+          answerPermission: async () => ({ ok: true, message: "Approved." }),
+          stopSession: async () => ({ stopped: false, message: "The session was not working." }),
+        },
+      }),
+      logger,
+    });
+    for (const name of [
+      "speak",
+      "tell_session",
+      "get_session_status",
+      "get_session_activity",
+      "answer_permission",
+      "stop_session",
+    ]) {
+      expect(lookupTool(server, name), name).toBeDefined();
+    }
+    for (const name of ["create_agent", "send_agent_prompt", "kill_agent", "list_agents"]) {
+      expect(lookupTool(server, name), name).toBeUndefined();
+    }
+    await registeredTool(server, "tell_session").handler({ message: "Run the tests" });
+    expect(tellSession).toHaveBeenCalledWith("Run the tests", "queue");
   });
 
   it("does not register speak tool unless voice tools are enabled", async () => {

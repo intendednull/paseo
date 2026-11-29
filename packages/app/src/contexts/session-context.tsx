@@ -315,7 +315,9 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
         if (!client) {
           throw new Error(t("common.errors.daemonUnavailable"));
         }
-        await client.setVoiceMode(enabled, agentId);
+        // Ask for the voice agent layer; a daemon without it answers in single-agent mode.
+        const response = await client.setVoiceMode(enabled, agentId, { voiceAgent: enabled });
+        return response.voiceAgentId ? { voiceAgentId: response.voiceAgentId } : undefined;
       },
       sendVoiceAudioChunk: async (audioData, mimeType) => {
         if (!client) {
