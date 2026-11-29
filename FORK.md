@@ -73,6 +73,7 @@ The commit trailers are authoritative; this is the summary.
 | feat(server): finish subscriptions survive an absent host                  | upstream keeps remote finish subscriptions across host absence |
 | fix(server): intent waiting on an absent host stops protecting its caller  | upstream keeps remote finish subscriptions across host absence |
 | test(server): an absent host's observation retries never wake it           | upstream wakes offline connected hosts before routing work     |
+| feat(voice): a voice agent talks while the session agent works             | upstream separates the voice talker from the working agent     |
 
 ## Branches
 

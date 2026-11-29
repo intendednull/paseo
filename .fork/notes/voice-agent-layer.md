@@ -1,0 +1,85 @@
+# Voice agent layer (design note, 2026-11-29)
+
+Branch `feat/voice-agent`, cut from `feat/offline-finish` (2ef5b63a4, the staged bundle).
+Plan and prior art: ~/concierge/notes/2026-11-28-paseo-voice-fork-plan.md. User docs:
+`public-docs/voice.md#voice-agent`.
+
+## Problem
+
+Voice mode was a prompt on the session agent: `voice-config.ts` reloaded it with "always use the
+speak tool", and transcripts went straight to it. So a spoken turn waited on the session's long
+turns, a barge-in cancelled the session's work (`interruptAgentIfRunning` on every worded
+transcript), enabling voice mode reloaded (and so interrupted) the session, and `speak` blocked
+until playback ended, so long text hit the MCP tool timeout.
+
+## Shape: talker/reasoner over Paseo's own agent plumbing
+
+The talker-reasoner pattern: the talker runs a latency-optimised model, never blocks, hands slow
+work to a background agent through an async tool and delivers the result as a follow-up
+(LiveKit, https://docs.livekit.io/agents/logic/patterns/subagent-delegation/ and
+https://livekit.com/blog/talker-reasoner-pattern-voice-agents ; the update queue of
+https://arxiv.org/pdf/2510.16156v1). Paseo already had the parts:
+
+| part                      | Paseo piece reused                                                                       |
+| ------------------------- | ---------------------------------------------------------------------------------------- |
+| a second, hidden agent    | internal agents (`AgentSessionConfig.internal`): unlisted, no attention, nothing on disk |
+| a per-caller tool surface | `VoiceCallerContext`, read by `createPaseoToolCatalog` (how `speak` was already added)   |
+| talker → reasoner         | `agentMessages.enqueue`, agent-message envelope, queue / steer / interrupt               |
+| reasoner → talker         | the same queue, `agent-notification` envelopes, `activeTurnBehavior: "queue"`            |
+| deep dive                 | `summarizeAgentActivity` (what `get_agent_activity` returns)                             |
+| permission relay          | `respondToAgentPermission`                                                               |
+
+`session/voice/voice-agent.ts` (`VoiceAgentLink`) owns one voice agent and its bond to the session
+agent; `voice-session.ts` routes transcripts and speech; `agent/tools/voice-agent-tools.ts` holds
+the voice agent's tools.
+
+## Operator decisions (2026-11-29) that shaped it
+
+- Default voice model Opus 5.5 at low effort, configurable.
+- Speak unprompted only on finish, failure, permission request and question. Periodic progress is
+  off by default (`progressUpdateSeconds`, 0).
+- No thinking cue at all with a voice agent: silence or speech.
+- No screen-only permission class: any prompt that reaches the user can be approved by voice.
+  The voice agent describes the intent in plain words ("looks like it wants to clean up the build
+  directory, OK?") and gives exact paths or commands only when asked or when the summary would
+  hide something that matters (deleting outside the repo, pushing to main). An earlier
+  daemon-side destructive classifier was dropped on this decision.
+- The voice agent's context resets on each toggle; it catches up through a warm-up turn carrying
+  the session's state, and `get_session_status` (status, pending requests, last reply, last 8
+  activity entries).
+
+## Behaviour worth knowing
+
+- `speak` queues (`speech-queue.ts`) and returns `{utteranceId, queuedAhead}` at once, in both
+  modes. Barge-in stops the queue and holds new speech while the user talks; a worded transcript
+  reports what was cut (`<unheard-speech>`) with the input, an empty one re-queues what never
+  started.
+- The voice agent is created with `allowedTools` for its own tools and Claude built-ins other than
+  reads disallowed. A `toolPolicy` would need the Paseo MCP server in the saved config
+  (`validateToolPolicyServers`), which the runtime only injects at launch, so it is not used. Any
+  other permission the voice agent asks for is denied by the link.
+- A stop the voice agent asked for is not reported back to it; a stop from elsewhere is.
+- Voice agent start failure falls back to single-agent mode with an activity-log line.
+- App: `set_voice_mode {voiceAgent: true}`; a response with `voiceAgentId` switches the runtime to
+  `hasVoiceAgent` (no cue, the session's turns ignored, stopping voice does not cancel the
+  session). `server_info.features.voiceAgent` lets the composer start voice while the session runs.
+
+## Measurements (isolated daemon on 127.0.0.1:6791, voxswap STT/TTS, 2026-11-29)
+
+Transcript to the voice agent's `speak` call, Claude Code provider:
+
+| model                     | turn 1 | turn 2                                     | turn 3 |
+| ------------------------- | ------ | ------------------------------------------ | ------ |
+| Opus 5.5, low, no warm-up | 4.39 s | 2.39 s                                     | –      |
+| Opus 5.5, low, warm-up    | 3.45 s | 2.60 s                                     | 1.88 s |
+| Haiku 5.5, low, warm-up   | 1.69 s | 2.18 s                                     | 0.90 s |
+| single-agent (before)     | 4.86 s | 23.7 s (waited on the session's Bash turn) | –      |
+
+Speech end to transcript is about 1.4 s (VAD tail plus STT); `speak` to first audio about 1.1 s
+(130 ms synthesis plus the 0.8 s first PCM chunk). Haiku also forwarded a question it couldn't
+answer to the session and relayed the result. The local Qwen3.6-35B-A3B was not measured: it needs
+an OpenCode or Pi provider pointed at llama.cpp.
+
+## Not in scope
+
+Streamed text into TTS, full barge-in/turn-taking, the native (Android) app rebuild.
