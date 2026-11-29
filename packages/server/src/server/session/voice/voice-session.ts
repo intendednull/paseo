@@ -227,6 +227,8 @@ export class VoiceSession {
   private readonly speech: SpeechQueue;
   private readonly voiceAgentOptions: VoiceSessionOptions["voiceAgent"];
   private voiceAgentLink: VoiceAgentLink | null = null;
+  /** The current user turn's start, and whether it began over the agent's speech. */
+  private speechStart: { at: number; overSpeech: boolean } | null = null;
 
   constructor(options: VoiceSessionOptions) {
     const { host, logger, sessionId, sttLanguage, tts, stt, voice, voiceBridge, dictation } =
@@ -251,6 +253,7 @@ export class VoiceSession {
         this.ttsManager.generateAndWaitForPlayback(text, (msg) => this.emit(msg), signal, true),
       onPlayed: (utterance) => {
         this.sessionLogger.info({ textLength: utterance.text.length }, "Voice speech played");
+        this.voiceAgentLink?.notePlayed();
         this.emit({
           type: "activity_log",
           payload: {
@@ -639,6 +642,13 @@ export class VoiceSession {
 
   /** Hand a transcript to the listening agent, with what it needs to know about its speech. */
   private async deliverSpokenInput(agentId: string, text: string): Promise<void> {
+    const start = this.speechStart;
+    this.speechStart = null;
+    this.voiceAgentLink?.noteUserTurn({
+      text: text.trim(),
+      startedAt: start?.at ?? Date.now(),
+      overSpeech: start?.overSpeech ?? false,
+    });
     const cut = this.speech.takeCut();
     const sessionContext = await this.voiceAgentLink?.takeSessionContext().catch(() => undefined);
     await this.host.sendSpokenInput(agentId, text, {
@@ -656,6 +666,10 @@ export class VoiceSession {
     await this.stopVoiceTurnController();
     this.speech.stop();
     this.speech.takeCut();
+    // Speech in progress must not outlive the mode: its hold would keep the next one mute,
+    // and its flag would make the next barge-in a no-op.
+    this.clearSpeechInProgress("voice mode disabled");
+    this.speech.release();
 
     const link = this.voiceAgentLink;
     if (link) {
@@ -1294,6 +1308,7 @@ export class VoiceSession {
     const hadActiveStream = this.host.hasActiveAgentRun(this.voiceModeAgentId);
 
     this.speechInProgress = true;
+    this.speechStart = { at: Date.now(), overSpeech: !this.speech.isIdle };
     this.sessionLogger.debug("Voice speech detected – stopping playback");
 
     if (this.pendingAudioSegments.length > 0) {

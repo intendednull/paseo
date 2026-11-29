@@ -228,7 +228,12 @@ describe("VoiceAgentLink", () => {
   });
 
   test("answers the session's pending requests by voice, including questions", async () => {
-    const { link, responses, state } = await startLink();
+    let clock = 1_000;
+    const { link, responses, state, emit } = await startLink({}, () => clock);
+    emit(SESSION_ID, { type: "permission_requested", provider: "claude", request: bash });
+    clock = 2_000;
+    link.notePlayed();
+    link.noteUserTurn({ text: "Yes, go ahead.", startedAt: 3_000, overSpeech: false });
     state.pending = [
       bash,
       {
@@ -270,6 +275,54 @@ describe("VoiceAgentLink", () => {
     await expect(
       link.bridge.answerPermission({ requestId: "gone", decision: "allow" }),
     ).resolves.toMatchObject({ ok: false });
+  });
+
+  test("approves only a clear yes said after the request finished playing", async () => {
+    let clock = 1_000;
+    const { link, responses, state, emit } = await startLink({}, () => clock);
+    state.pending = [bash];
+    const allow = () => link.bridge.answerPermission({ requestId: "perm-1", decision: "allow" });
+
+    clock = 2_000;
+    emit(SESSION_ID, { type: "permission_requested", provider: "claude", request: bash });
+    await expect(allow()).resolves.toMatchObject({
+      ok: false,
+      message: expect.stringContaining("not heard the request"),
+    });
+
+    // A yes from before the question played, or said over it, is not an answer to it.
+    link.noteUserTurn({ text: "yes", startedAt: 2_500, overSpeech: false });
+    clock = 3_000;
+    link.notePlayed();
+    await expect(allow()).resolves.toMatchObject({
+      ok: false,
+      message: expect.stringContaining("not answered"),
+    });
+    link.noteUserTurn({ text: "yes", startedAt: 3_500, overSpeech: true });
+    await expect(allow()).resolves.toMatchObject({ ok: false });
+
+    for (const filler of ["Okay.", "Thank you.", "so"]) {
+      link.noteUserTurn({ text: filler, startedAt: 3_500, overSpeech: false });
+      await expect(allow()).resolves.toMatchObject({
+        ok: false,
+        message: expect.stringContaining("not a clear yes"),
+      });
+    }
+    link.noteUserTurn({ text: "Wait, what does it delete?", startedAt: 3_500, overSpeech: false });
+    await expect(allow()).resolves.toMatchObject({
+      ok: false,
+      message: expect.stringContaining("Deny it"),
+    });
+    expect(responses).toEqual([]);
+
+    // A denial needs no gate.
+    await expect(
+      link.bridge.answerPermission({ requestId: "perm-1", decision: "deny" }),
+    ).resolves.toMatchObject({ ok: true });
+
+    link.noteUserTurn({ text: "Do it.", startedAt: 3_500, overSpeech: false });
+    await expect(allow()).resolves.toEqual({ ok: true, message: "Approved." });
+    expect(responses.map((r) => r.response.behavior)).toEqual(["deny", "allow"]);
   });
 
   test("allows the voice agent's own tools and denies anything else it reaches for", async () => {

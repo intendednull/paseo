@@ -7,6 +7,7 @@ import type {
 } from "../../agent/agent-sdk-types.js";
 import { VOICE_AGENT_TOOL_NAMES } from "../../agent/tools/voice-agent-tools.js";
 import { buildVoiceAgentSystemPrompt } from "../../voice-config.js";
+import { classifySpokenConsent } from "./spoken-consent.js";
 import type {
   VoiceAgentPermissionAnswer,
   VoiceAgentTellBehavior,
@@ -161,8 +162,11 @@ export function describePermissionRequest(request: AgentPermissionRequest): stri
       : `The session agent needs permission (requestId ${request.id}). Tell the user its intent in plain words and ask; details below are for you.`,
     `Tool: ${request.name}`,
   ];
-  if (request.title) lines.push(`Title: ${request.title}`);
-  if (request.description) lines.push(`Description: ${request.description}`);
+  // Title and description are the session's own words: a stated reason, not the action.
+  if (request.title) lines.push(`Stated title (from the session): ${request.title}`);
+  if (request.description) {
+    lines.push(`Stated reason (from the session): ${clip(request.description, INPUT_LIMIT)}`);
+  }
   const command = permissionCommand(request);
   if (command) lines.push(`Command: ${clip(command, INPUT_LIMIT)}`);
   const target = permissionTarget(request);
@@ -193,6 +197,15 @@ function describeSubjectStatus(subject: VoiceAgentSubject | null): string {
   return subject.running ? "working" : "idle";
 }
 
+/** One worded user turn, as the voice session heard it. */
+export interface SpokenTurn {
+  text: string;
+  /** When speech detection fired for it. */
+  startedAt: number;
+  /** The user started while speech was playing (talking over it). */
+  overSpeech: boolean;
+}
+
 interface VoiceAgentLinkOptions {
   host: VoiceAgentHost;
   logger: pino.Logger;
@@ -220,6 +233,12 @@ export class VoiceAgentLink {
   private lastProgressText: string | null = null;
   private stopRequested = false;
   private seeded = false;
+  private readonly startedAt: number;
+  /** When each pending request reached the voice agent. */
+  private readonly notifiedAt = new Map<string, number>();
+  /** When speech last finished playing in full. */
+  private lastPlayedAt = 0;
+  private lastUserTurn: SpokenTurn | null = null;
   private disposed = false;
 
   constructor(options: VoiceAgentLinkOptions) {
@@ -229,6 +248,17 @@ export class VoiceAgentLink {
     this.sessionAgentId = options.sessionAgentId;
     this.voiceAgentId = options.voiceAgentId;
     this.now = options.now ?? Date.now;
+    this.startedAt = this.now();
+  }
+
+  /** An utterance played to its end. */
+  notePlayed(): void {
+    this.lastPlayedAt = this.now();
+  }
+
+  /** The user said something with words. */
+  noteUserTurn(turn: SpokenTurn): void {
+    this.lastUserTurn = turn;
   }
 
   /** Register the bridge for the voice agent's id before calling start. */
@@ -374,6 +404,16 @@ export class VoiceAgentLink {
     if (!request) {
       return { ok: false, message: "That request is no longer pending; it was already answered." };
     }
+    if (answer.decision === "allow") {
+      const refusal = this.consentRefusal(request);
+      if (refusal) {
+        this.logger.info(
+          { requestId: request.id, tool: request.name, refusal },
+          "Voice approval refused by the consent gate",
+        );
+        return { ok: false, message: refusal };
+      }
+    }
     const response: AgentPermissionResponse =
       answer.decision === "allow"
         ? {
@@ -389,6 +429,32 @@ export class VoiceAgentLink {
       "Voice agent answered a session permission request",
     );
     return { ok: true, message: answer.decision === "allow" ? "Approved." : "Declined." };
+  }
+
+  /**
+   * Why the user's last words don't approve this request, or null when they do. The voice agent
+   * phrases the question; whether the answer was a yes is decided here. It must have been said
+   * after the question finished playing, not over it, and be a clear yes (a question's answer
+   * only needs the timing). Nothing else approves: no timeout, no filler, no empty transcript.
+   */
+  private consentRefusal(request: AgentPermissionRequest): string | null {
+    const askedAt = this.notifiedAt.get(request.id) ?? this.startedAt;
+    const turn = this.lastUserTurn;
+    if (this.lastPlayedAt <= askedAt) {
+      return "Not approved: the user has not heard the request in full yet. Ask them (speak), then wait for their answer.";
+    }
+    if (!turn || turn.startedAt < this.lastPlayedAt || turn.overSpeech) {
+      return "Not approved: the user has not answered since hearing the request. Wait for their answer.";
+    }
+    if (request.kind === "question") return null;
+    switch (classifySpokenConsent(turn.text)) {
+      case "affirmative":
+        return null;
+      case "negative":
+        return `Not approved: the user said "${turn.text}". Deny it or ask what they want instead.`;
+      case "unclear":
+        return `Not approved: "${turn.text}" is not a clear yes. Ask again for a yes or no.`;
+    }
   }
 
   private notify(event: VoiceAgentNotificationEvent, text: string): void {
@@ -428,6 +494,7 @@ export class VoiceAgentLink {
         this.notify("message", "The session agent's turn was stopped (not by you).");
         return;
       case "permission_requested":
+        this.notifiedAt.set(event.request.id, this.now());
         this.notify("permission-required", describePermissionRequest(event.request));
         return;
       case "timeline":

@@ -516,6 +516,23 @@ describe("VoiceSession voice agent layer", () => {
 });
 
 describe("VoiceSession non-blocking speak", () => {
+  test("speech held by a barge-in plays once voice mode is turned on again", async () => {
+    const tts: TextToSpeechProvider = {
+      async synthesizeSpeech() {
+        return { stream: Readable.from([Buffer.from("audio")]), format: "pcm;rate=24000" };
+      },
+    };
+    const { voiceSession, detector, host, speak } = createVoiceSession(tts);
+    await voiceSession.handleSetVoiceMode(true, VOICE_AGENT_ID);
+    detector.emit("speech_started");
+    await settle();
+    await voiceSession.handleSetVoiceMode(false);
+    await voiceSession.handleSetVoiceMode(true, VOICE_AGENT_ID);
+    await speak({ text: "Back again.", callerAgentId: VOICE_AGENT_ID });
+    await waitForAudioOutput(host);
+    await voiceSession.cleanup();
+  });
+
   test("speak returns before playback and the next input says what was cut", async () => {
     let releaseAudio!: () => void;
     const audioGate = new Promise<void>((resolve) => {
