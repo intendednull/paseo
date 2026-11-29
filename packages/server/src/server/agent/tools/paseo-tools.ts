@@ -74,6 +74,7 @@ import {
 import { createAgentCommand } from "../create-agent/create.js";
 import { inheritWorkspaceBackground } from "../create-agent/intent.js";
 import type { VoiceCallerContext, VoiceSpeakHandler } from "../../voice-types.js";
+import { registerVoiceAgentTools } from "./voice-agent-tools.js";
 import type { FirstAgentContext } from "../../messages.js";
 import { everyMsToFiveFieldCron } from "@getpaseo/protocol/schedule/cadence";
 import { expandUserPath, isSameOrDescendantPath, resolvePathFromBase } from "../../path-utils.js";
@@ -1604,7 +1605,7 @@ function createToolCatalog(
       {
         title: "Speak",
         description:
-          "Speak text to the user via daemon-managed voice output. Blocks until playback completes.",
+          "Speak text to the user via daemon-managed voice output. Returns at once; queued speech plays in order, and an interruption by the user is reported with their next message.",
         inputSchema: {
           text: z
             .string()
@@ -1614,6 +1615,8 @@ function createToolCatalog(
         },
         outputSchema: {
           ok: z.boolean(),
+          utteranceId: z.string(),
+          queuedAhead: z.number(),
         },
       },
       async (args, context) => {
@@ -1631,8 +1634,9 @@ function createToolCatalog(
         const progressTimer = context.notifyProgress
           ? setInterval(context.notifyProgress, SPEAK_PROGRESS_INTERVAL_MS)
           : undefined;
+        let receipt: Awaited<ReturnType<typeof handler>>;
         try {
-          await handler({
+          receipt = await handler({
             text: args.text,
             callerAgentId,
             signal: context?.signal,
@@ -1642,10 +1646,15 @@ function createToolCatalog(
         }
         return {
           content: [],
-          structuredContent: ensureValidJson({ ok: true }),
+          structuredContent: ensureValidJson({ ok: true, ...receipt }),
         };
       },
     );
+  }
+
+  if (callerContext?.voiceAgent) {
+    registerVoiceAgentTools(registerTool, callerContext.voiceAgent);
+    return toCatalog();
   }
 
   if (options.voiceOnly) {

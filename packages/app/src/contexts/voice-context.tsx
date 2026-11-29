@@ -34,6 +34,7 @@ const EMPTY_SNAPSHOT: VoiceRuntimeSnapshot = {
   isMuted: false,
   activeServerId: null,
   activeAgentId: null,
+  hasVoiceAgent: false,
 };
 
 const EMPTY_TELEMETRY: VoiceRuntimeTelemetrySnapshot = {

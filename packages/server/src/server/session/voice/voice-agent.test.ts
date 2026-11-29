@@ -1,0 +1,342 @@
+import pino from "pino";
+import { describe, expect, test } from "vitest";
+import type {
+  AgentPermissionRequest,
+  AgentPermissionResponse,
+  AgentSessionConfig,
+  AgentStreamEvent,
+} from "../../agent/agent-sdk-types.js";
+import {
+  DEFAULT_VOICE_AGENT_SETTINGS,
+  VoiceAgentLink,
+  describePermissionRequest,
+  type VoiceAgentHost,
+  type VoiceAgentNotificationEvent,
+  type VoiceAgentSettings,
+} from "./voice-agent.js";
+
+const SESSION_ID = "11111111-1111-4111-8111-111111111111";
+const VOICE_ID = "22222222-2222-4222-8222-222222222222";
+
+function createHost() {
+  const listeners = new Map<string, (event: AgentStreamEvent) => void>();
+  const created: Array<{ agentId: string; config: AgentSessionConfig }> = [];
+  const disposed: string[] = [];
+  const notifications: Array<{ event: VoiceAgentNotificationEvent; text: string }> = [];
+  const sent: Array<{ recipientId: string; text: string; behavior: string }> = [];
+  const responses: Array<{
+    agentId: string;
+    requestId: string;
+    response: AgentPermissionResponse;
+  }> = [];
+  const state = {
+    running: false,
+    lastReply: null as string | null,
+    pending: [] as AgentPermissionRequest[],
+    cancelled: false,
+  };
+  const host: VoiceAgentHost = {
+    createAgent: async (agentId, config) => {
+      created.push({ agentId, config });
+    },
+    disposeAgent: async (agentId) => {
+      disposed.push(agentId);
+    },
+    subscribe: (agentId, listener) => {
+      listeners.set(agentId, listener);
+      return () => listeners.delete(agentId);
+    },
+    describeAgent: (agentId) =>
+      agentId === SESSION_ID
+        ? { title: "Fix the build", cwd: "/repo", running: state.running }
+        : null,
+    getPendingPermissions: () => state.pending,
+    getLastAssistantMessage: async () => state.lastReply,
+    getActivity: async (_agentId, limit) => `activity(${limit})`,
+    sendAgentMessage: async ({ recipientId, text, behavior }) => {
+      sent.push({ recipientId, text, behavior });
+      return "Queued.";
+    },
+    notify: ({ event, text }) => {
+      notifications.push({ event, text });
+    },
+    respondToPermission: async (agentId, requestId, response) => {
+      responses.push({ agentId, requestId, response });
+    },
+    cancelRun: async () => {
+      state.cancelled = true;
+      return true;
+    },
+  };
+  return {
+    host,
+    state,
+    created,
+    disposed,
+    notifications,
+    sent,
+    responses,
+    emit: (agentId: string, event: AgentStreamEvent) => listeners.get(agentId)?.(event),
+    listeners,
+  };
+}
+
+const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+async function startLink(settings: Partial<VoiceAgentSettings> = {}, now?: () => number) {
+  const fake = createHost();
+  const link = new VoiceAgentLink({
+    host: fake.host,
+    logger: pino({ level: "silent" }),
+    settings: { ...DEFAULT_VOICE_AGENT_SETTINGS, ...settings },
+    sessionAgentId: SESSION_ID,
+    voiceAgentId: VOICE_ID,
+    ...(now ? { now } : {}),
+  });
+  await link.start();
+  await settle();
+  const warmUp = fake.notifications.splice(0);
+  return { link, warmUp, ...fake };
+}
+
+const bash: AgentPermissionRequest = {
+  id: "perm-1",
+  provider: "claude",
+  name: "Bash",
+  kind: "tool",
+  title: "Clean the build directory",
+  input: { command: "rm -rf build" },
+};
+
+describe("VoiceAgentLink", () => {
+  test("creates an internal agent with the configured model and only its voice tools", async () => {
+    const { created } = await startLink();
+    expect(created).toHaveLength(1);
+    const { agentId, config } = created[0]!;
+    expect(agentId).toBe(VOICE_ID);
+    expect(config).toMatchObject({
+      provider: "claude",
+      model: "claude-opus-5-5",
+      thinkingOptionId: "low",
+      cwd: "/repo",
+      internal: true,
+    });
+    expect(config.systemPrompt).toContain('the session agent ("Fix the build")');
+    expect(config.toolPolicy).toBeUndefined();
+    expect(config.providerOptions).toMatchObject({
+      allowedTools: [
+        "mcp__paseo__speak",
+        "mcp__paseo__tell_session",
+        "mcp__paseo__get_session_status",
+        "mcp__paseo__get_session_activity",
+        "mcp__paseo__answer_permission",
+        "mcp__paseo__stop_session",
+      ],
+      disallowedTools: expect.arrayContaining(["Bash", "Edit", "Write"]),
+    });
+  });
+
+  test("warms the agent up with the session's state before the user speaks", async () => {
+    const fake = createHost();
+    fake.state.running = true;
+    fake.state.lastReply = "Migrating the schema.";
+    const link = new VoiceAgentLink({
+      host: fake.host,
+      logger: pino({ level: "silent" }),
+      settings: DEFAULT_VOICE_AGENT_SETTINGS,
+      sessionAgentId: SESSION_ID,
+      voiceAgentId: VOICE_ID,
+    });
+    await link.start();
+    await settle();
+    expect(fake.notifications).toHaveLength(1);
+    expect(fake.notifications[0]!.event).toBe("message");
+    expect(fake.notifications[0]!.text).toContain("Do not call speak");
+    expect(fake.notifications[0]!.text).toContain("Fix the build, working");
+    expect(fake.notifications[0]!.text).toContain("Migrating the schema.");
+    await expect(link.takeSessionContext()).resolves.toBeUndefined();
+  });
+
+  test("another provider gets no Claude tool options", async () => {
+    const { created } = await startLink({
+      provider: "opencode",
+      model: null,
+      thinkingOptionId: null,
+    });
+    expect(created[0]!.config.providerOptions).toBeUndefined();
+    expect(created[0]!.config.model).toBeUndefined();
+  });
+
+  test("relays the session's finish, failure, permission requests and questions", async () => {
+    const { emit, notifications, state } = await startLink();
+    state.lastReply = "All tests pass.";
+    emit(SESSION_ID, { type: "turn_started", provider: "claude" });
+    emit(SESSION_ID, { type: "turn_completed", provider: "claude" });
+    await settle();
+    emit(SESSION_ID, { type: "turn_failed", provider: "claude", error: "rate limited" });
+    emit(SESSION_ID, { type: "permission_requested", provider: "claude", request: bash });
+    expect(notifications.map((n) => n.event)).toEqual([
+      "finished",
+      "errored",
+      "permission-required",
+    ]);
+    expect(notifications[0]!.text).toContain("All tests pass.");
+    expect(notifications[1]!.text).toContain("rate limited");
+    expect(notifications[2]!.text).toContain("requestId perm-1");
+    expect(notifications[2]!.text).toContain("in plain words");
+  });
+
+  test("stays quiet about progress by default and relays it on the configured interval", async () => {
+    const quiet = await startLink();
+    quiet.state.lastReply = "Halfway there.";
+    quiet.emit(SESSION_ID, { type: "turn_started", provider: "claude" });
+    quiet.emit(SESSION_ID, {
+      type: "timeline",
+      provider: "claude",
+      item: { type: "assistant_message", text: "Halfway there." },
+    });
+    await settle();
+    expect(quiet.notifications).toEqual([]);
+
+    let clock = 0;
+    const chatty = await startLink({ progressUpdateMs: 60_000 }, () => clock);
+    chatty.state.lastReply = "Halfway there.";
+    chatty.emit(SESSION_ID, { type: "turn_started", provider: "claude" });
+    const message: AgentStreamEvent = {
+      type: "timeline",
+      provider: "claude",
+      item: { type: "assistant_message", text: "Halfway there." },
+    };
+    clock = 30_000;
+    chatty.emit(SESSION_ID, message);
+    await settle();
+    expect(chatty.notifications).toEqual([]);
+    clock = 61_000;
+    chatty.emit(SESSION_ID, message);
+    await settle();
+    expect(chatty.notifications.map((n) => n.event)).toEqual(["message"]);
+  });
+
+  test("a stop it asked for is not reported back; one from elsewhere is", async () => {
+    const { link, emit, notifications, state } = await startLink();
+    state.running = true;
+    await expect(link.bridge.stopSession()).resolves.toMatchObject({ stopped: true });
+    emit(SESSION_ID, { type: "turn_canceled", provider: "claude", reason: "stop" });
+    expect(notifications).toEqual([]);
+    emit(SESSION_ID, { type: "turn_canceled", provider: "claude", reason: "stop" });
+    expect(notifications.map((n) => n.event)).toEqual(["message"]);
+  });
+
+  test("answers the session's pending requests by voice, including questions", async () => {
+    const { link, responses, state } = await startLink();
+    state.pending = [
+      bash,
+      {
+        id: "q-1",
+        provider: "claude",
+        name: "AskUserQuestion",
+        kind: "question",
+        input: { questions: [{ header: "Colour", question: "Which colour?" }] },
+      },
+    ];
+    await expect(
+      link.bridge.answerPermission({ requestId: "perm-1", decision: "allow" }),
+    ).resolves.toEqual({ ok: true, message: "Approved." });
+    await link.bridge.answerPermission({
+      requestId: "q-1",
+      decision: "allow",
+      answers: { Colour: "Green" },
+    });
+    await link.bridge.answerPermission({ requestId: "perm-1", decision: "deny" });
+    expect(responses).toEqual([
+      { agentId: SESSION_ID, requestId: "perm-1", response: { behavior: "allow" } },
+      {
+        agentId: SESSION_ID,
+        requestId: "q-1",
+        response: {
+          behavior: "allow",
+          updatedInput: {
+            questions: [{ header: "Colour", question: "Which colour?" }],
+            answers: { Colour: "Green" },
+          },
+        },
+      },
+      {
+        agentId: SESSION_ID,
+        requestId: "perm-1",
+        response: { behavior: "deny", message: "The user declined by voice." },
+      },
+    ]);
+    await expect(
+      link.bridge.answerPermission({ requestId: "gone", decision: "allow" }),
+    ).resolves.toMatchObject({ ok: false });
+  });
+
+  test("allows the voice agent's own tools and denies anything else it reaches for", async () => {
+    const { emit, responses } = await startLink();
+    emit(VOICE_ID, {
+      type: "permission_requested",
+      provider: "claude",
+      request: { id: "v-1", provider: "claude", name: "mcp__paseo__tell_session", kind: "tool" },
+    });
+    emit(VOICE_ID, {
+      type: "permission_requested",
+      provider: "claude",
+      request: { id: "v-2", provider: "claude", name: "Bash", kind: "tool" },
+    });
+    await settle();
+    expect(responses.map((r) => [r.agentId, r.requestId, r.response.behavior])).toEqual([
+      [VOICE_ID, "v-1", "allow"],
+      [VOICE_ID, "v-2", "deny"],
+    ]);
+  });
+
+  test("catches up cheaply: status, last reply and a short activity summary", async () => {
+    const { link, state, sent } = await startLink();
+    state.running = true;
+    state.lastReply = "Running the suite now.";
+    state.pending = [bash];
+    await expect(link.bridge.getSessionStatus()).resolves.toEqual({
+      title: "Fix the build",
+      status: "working",
+      pendingPermissions: [
+        {
+          requestId: "perm-1",
+          kind: "tool",
+          tool: "Bash",
+          title: "Clean the build directory",
+          command: "rm -rf build",
+        },
+      ],
+      lastReply: "Running the suite now.",
+      recentActivity: "activity(8)",
+    });
+    await expect(link.bridge.getSessionActivity()).resolves.toBe("activity(30)");
+    await link.bridge.tellSession("Also update the docs", "steer");
+    expect(sent).toEqual([
+      { recipientId: SESSION_ID, text: "Also update the docs", behavior: "steer" },
+    ]);
+  });
+
+  test("dispose stops relaying and removes the agent", async () => {
+    const { link, emit, notifications, disposed, listeners } = await startLink();
+    await link.dispose();
+    expect(disposed).toEqual([VOICE_ID]);
+    expect(listeners.size).toBe(0);
+    emit(SESSION_ID, { type: "turn_failed", provider: "claude", error: "x" });
+    expect(notifications).toEqual([]);
+  });
+
+  test("describes a permission request with what the voice agent needs to summarise it", () => {
+    expect(describePermissionRequest(bash)).toContain("Command: rm -rf build");
+    expect(
+      describePermissionRequest({
+        id: "e",
+        provider: "claude",
+        name: "Edit",
+        kind: "tool",
+        detail: { type: "edit", filePath: "/repo/src/a.ts" },
+      }),
+    ).toContain("Target: /repo/src/a.ts");
+  });
+});

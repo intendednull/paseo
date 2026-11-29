@@ -1,0 +1,492 @@
+import type pino from "pino";
+import type {
+  AgentPermissionRequest,
+  AgentPermissionResponse,
+  AgentSessionConfig,
+  AgentStreamEvent,
+} from "../../agent/agent-sdk-types.js";
+import { VOICE_AGENT_TOOL_NAMES } from "../../agent/tools/voice-agent-tools.js";
+import { buildVoiceAgentSystemPrompt } from "../../voice-config.js";
+import type {
+  VoiceAgentPermissionAnswer,
+  VoiceAgentTellBehavior,
+  VoiceAgentToolBridge,
+} from "../../voice-types.js";
+
+/** `features.voiceMode.agent`, resolved. */
+export interface VoiceAgentSettings {
+  enabled: boolean;
+  provider: string;
+  model: string | null;
+  thinkingOptionId: string | null;
+  /** 0: speak only on finish, failure, permission and question. */
+  progressUpdateMs: number;
+}
+
+export const DEFAULT_VOICE_AGENT_SETTINGS: VoiceAgentSettings = {
+  enabled: true,
+  provider: "claude",
+  model: "claude-opus-5-5",
+  thinkingOptionId: "low",
+  progressUpdateMs: 0,
+};
+
+export interface VoiceAgentSubject {
+  title: string | null;
+  cwd: string;
+  running: boolean;
+}
+
+export type VoiceAgentNotificationEvent =
+  | "finished"
+  | "errored"
+  | "permission-required"
+  | "message";
+
+/** The agent-manager operations the voice agent layer uses; the session implements them. */
+export interface VoiceAgentHost {
+  createAgent(agentId: string, config: AgentSessionConfig): Promise<void>;
+  disposeAgent(agentId: string): Promise<void>;
+  subscribe(agentId: string, listener: (event: AgentStreamEvent) => void): () => void;
+  describeAgent(agentId: string): VoiceAgentSubject | null;
+  getPendingPermissions(agentId: string): AgentPermissionRequest[];
+  getLastAssistantMessage(agentId: string): Promise<string | null>;
+  getActivity(agentId: string, limit: number): Promise<string>;
+  /** An agent message from the voice agent to the session agent; resolves to its guidance. */
+  sendAgentMessage(params: {
+    recipientId: string;
+    senderId: string;
+    text: string;
+    behavior: VoiceAgentTellBehavior;
+  }): Promise<string>;
+  /** A notification from the session agent, queued behind the voice agent's running turn. */
+  notify(params: {
+    recipientId: string;
+    senderId: string;
+    senderTitle: string | null;
+    event: VoiceAgentNotificationEvent;
+    text: string;
+  }): void;
+  respondToPermission(
+    agentId: string,
+    requestId: string,
+    response: AgentPermissionResponse,
+  ): Promise<void>;
+  /** Resolves true when a running turn was stopped. */
+  cancelRun(agentId: string): Promise<boolean>;
+}
+
+const PASEO_MCP_SERVER = "paseo";
+const VOICE_AGENT_TOOLS = ["speak", ...VOICE_AGENT_TOOL_NAMES];
+
+/**
+ * Claude Code built-ins the voice agent never needs. Reads stay: they never ask permission and
+ * let it look at a file the user asks about.
+ */
+const CLAUDE_DISALLOWED_TOOLS = [
+  "Bash",
+  "BashOutput",
+  "KillShell",
+  "Edit",
+  "MultiEdit",
+  "Write",
+  "NotebookEdit",
+  "WebFetch",
+  "WebSearch",
+  "Task",
+  "Agent",
+  "TodoWrite",
+  "ExitPlanMode",
+  "EnterPlanMode",
+  "Skill",
+  "SlashCommand",
+  "Monitor",
+  "Workflow",
+  "EnterWorktree",
+  "ExitWorktree",
+  "CronCreate",
+  "CronDelete",
+  "RemoteTrigger",
+];
+
+const REPLY_LIMIT = 3000;
+const STATUS_REPLY_LIMIT = 1500;
+const INPUT_LIMIT = 800;
+const STATUS_ACTIVITY_ENTRIES = 8;
+const DEFAULT_ACTIVITY_ENTRIES = 30;
+
+function clip(text: string, limit: number): string {
+  return text.length > limit
+    ? `${text.slice(0, limit)}… [${text.length - limit} more chars]`
+    : text;
+}
+
+function isVoiceAgentTool(name: string): boolean {
+  const bare = name.trim().replace(/^mcp__paseo__/, "");
+  return VOICE_AGENT_TOOLS.includes(bare);
+}
+
+function permissionTarget(request: AgentPermissionRequest): string | null {
+  const detail = request.detail;
+  if (!detail) return null;
+  switch (detail.type) {
+    case "shell":
+      return null;
+    case "read":
+    case "edit":
+    case "write":
+      return detail.filePath;
+    case "fetch":
+      return detail.url;
+    case "search":
+      return detail.query;
+    default:
+      return null;
+  }
+}
+
+function permissionCommand(request: AgentPermissionRequest): string | null {
+  if (request.detail?.type === "shell") return request.detail.command;
+  const command = request.input?.command ?? request.input?.cmd;
+  if (typeof command === "string") return command;
+  if (Array.isArray(command)) return command.filter((part) => typeof part === "string").join(" ");
+  return null;
+}
+
+/** What the voice agent reads aloud before it asks yes or no. */
+export function describePermissionRequest(request: AgentPermissionRequest): string {
+  const lines = [
+    request.kind === "question"
+      ? `The session agent asks a question (requestId ${request.id}).`
+      : `The session agent needs permission (requestId ${request.id}). Tell the user its intent in plain words and ask; details below are for you.`,
+    `Tool: ${request.name}`,
+  ];
+  if (request.title) lines.push(`Title: ${request.title}`);
+  if (request.description) lines.push(`Description: ${request.description}`);
+  const command = permissionCommand(request);
+  if (command) lines.push(`Command: ${clip(command, INPUT_LIMIT)}`);
+  const target = permissionTarget(request);
+  if (target) lines.push(`Target: ${target}`);
+  if (request.kind === "question" && Array.isArray(request.input?.questions)) {
+    lines.push(`Questions: ${clip(JSON.stringify(request.input.questions), INPUT_LIMIT * 2)}`);
+  } else if (!command && request.input && Object.keys(request.input).length > 0) {
+    lines.push(`Input: ${clip(JSON.stringify(request.input), INPUT_LIMIT)}`);
+  }
+  return lines.join("\n");
+}
+
+function permissionSummary(request: AgentPermissionRequest) {
+  return {
+    requestId: request.id,
+    kind: request.kind,
+    tool: request.name,
+    ...(request.title ? { title: request.title } : {}),
+    ...(permissionCommand(request)
+      ? { command: clip(permissionCommand(request)!, INPUT_LIMIT) }
+      : {}),
+    ...(permissionTarget(request) ? { target: permissionTarget(request) } : {}),
+  };
+}
+
+function describeSubjectStatus(subject: VoiceAgentSubject | null): string {
+  if (!subject) return "unavailable";
+  return subject.running ? "working" : "idle";
+}
+
+interface VoiceAgentLinkOptions {
+  host: VoiceAgentHost;
+  logger: pino.Logger;
+  settings: VoiceAgentSettings;
+  sessionAgentId: string;
+  voiceAgentId: string;
+  /** Scheduling seam for tests. */
+  now?: () => number;
+}
+
+/**
+ * One voice agent and its bond to a session agent: creates the agent, relays the session's
+ * finishes, failures, permission requests and questions into it, and answers its tool calls.
+ */
+export class VoiceAgentLink {
+  readonly sessionAgentId: string;
+  readonly voiceAgentId: string;
+  private readonly host: VoiceAgentHost;
+  private readonly logger: pino.Logger;
+  private readonly settings: VoiceAgentSettings;
+  private readonly now: () => number;
+  private readonly unsubscribers: Array<() => void> = [];
+  private sessionTitle: string | null = null;
+  private lastProgressAt = 0;
+  private lastProgressText: string | null = null;
+  private stopRequested = false;
+  private seeded = false;
+  private disposed = false;
+
+  constructor(options: VoiceAgentLinkOptions) {
+    this.host = options.host;
+    this.logger = options.logger.child({ component: "voice-agent" });
+    this.settings = options.settings;
+    this.sessionAgentId = options.sessionAgentId;
+    this.voiceAgentId = options.voiceAgentId;
+    this.now = options.now ?? Date.now;
+  }
+
+  /** Register the bridge for the voice agent's id before calling start. */
+  readonly bridge: VoiceAgentToolBridge = {
+    tellSession: async (message, when) => ({
+      guidance: await this.host.sendAgentMessage({
+        recipientId: this.sessionAgentId,
+        senderId: this.voiceAgentId,
+        text: message,
+        behavior: when,
+      }),
+    }),
+    getSessionStatus: () => this.sessionStatus(),
+    getSessionActivity: (limit) =>
+      this.host.getActivity(this.sessionAgentId, limit ?? DEFAULT_ACTIVITY_ENTRIES),
+    answerPermission: (answer) => this.answerPermission(answer),
+    stopSession: async () => {
+      this.stopRequested = true;
+      const stopped = await this.host.cancelRun(this.sessionAgentId);
+      if (!stopped) this.stopRequested = false;
+      return {
+        stopped,
+        message: stopped ? "Stopped the session's running turn." : "The session was not working.",
+      };
+    },
+  };
+
+  async start(): Promise<void> {
+    const subject = this.host.describeAgent(this.sessionAgentId);
+    if (!subject) throw new Error(`Session agent ${this.sessionAgentId} is not loaded`);
+    this.sessionTitle = subject.title;
+    this.unsubscribers.push(
+      this.host.subscribe(this.sessionAgentId, (event) => this.onSessionEvent(event)),
+      this.host.subscribe(this.voiceAgentId, (event) => this.onVoiceAgentEvent(event)),
+    );
+    const config: AgentSessionConfig = {
+      provider: this.settings.provider,
+      cwd: subject.cwd,
+      title: "Voice",
+      internal: true,
+      systemPrompt: buildVoiceAgentSystemPrompt({ sessionTitle: subject.title }),
+      ...(this.settings.model ? { model: this.settings.model } : {}),
+      ...(this.settings.thinkingOptionId
+        ? { thinkingOptionId: this.settings.thinkingOptionId }
+        : {}),
+      // Claude reads allowedTools as preapproval; other providers ask, and onVoiceAgentEvent
+      // answers. (A toolPolicy would need the Paseo MCP server in the saved config.)
+      ...(this.settings.provider === "claude"
+        ? {
+            providerOptions: {
+              allowedTools: VOICE_AGENT_TOOLS.map((tool) => `mcp__${PASEO_MCP_SERVER}__${tool}`),
+              disallowedTools: CLAUDE_DISALLOWED_TOOLS,
+            },
+          }
+        : {}),
+    };
+    try {
+      await this.host.createAgent(this.voiceAgentId, config);
+    } catch (error) {
+      this.unsubscribe();
+      throw error;
+    }
+    this.logger.info(
+      {
+        voiceAgentId: this.voiceAgentId,
+        sessionAgentId: this.sessionAgentId,
+        provider: this.settings.provider,
+        model: this.settings.model,
+        thinking: this.settings.thinkingOptionId,
+      },
+      "Voice agent started",
+    );
+    void this.warmUp().catch((error) =>
+      this.logger.warn({ err: error }, "Voice agent warm-up failed"),
+    );
+  }
+
+  /**
+   * Start the provider process and its prompt cache before the user speaks, with the session's
+   * state: a cold first turn measured about 2 s slower than a warm one (Claude, 2026-11-29).
+   */
+  private async warmUp(): Promise<void> {
+    const context = await this.takeSessionContext();
+    this.notify(
+      "message",
+      [
+        "Voice mode is on and the user has not spoken yet. Do not call speak or any other tool;",
+        "reply with the single word: ready.",
+        `<session-context>\n${context ?? ""}\n</session-context>`,
+      ].join("\n"),
+    );
+  }
+
+  /** The session's state, once: for the warm-up, or the first spoken input if that failed. */
+  async takeSessionContext(): Promise<string | undefined> {
+    if (this.seeded) return undefined;
+    this.seeded = true;
+    const subject = this.host.describeAgent(this.sessionAgentId);
+    const lastReply = await this.host.getLastAssistantMessage(this.sessionAgentId);
+    const pending = this.host.getPendingPermissions(this.sessionAgentId);
+    const lines = [
+      `Session agent: ${subject?.title ?? "untitled"}, ${subject?.running ? "working" : "idle"}.`,
+    ];
+    if (pending.length) lines.push(`Pending requests: ${pending.length}; see get_session_status.`);
+    if (lastReply) lines.push(`Its last reply:\n${clip(lastReply, STATUS_REPLY_LIMIT)}`);
+    return lines.join("\n");
+  }
+
+  async dispose(): Promise<void> {
+    if (this.disposed) return;
+    this.disposed = true;
+    this.unsubscribe();
+    await this.host.disposeAgent(this.voiceAgentId);
+  }
+
+  private unsubscribe(): void {
+    for (const unsubscribe of this.unsubscribers.splice(0)) unsubscribe();
+  }
+
+  private async sessionStatus(): Promise<Record<string, unknown>> {
+    const subject = this.host.describeAgent(this.sessionAgentId);
+    const [lastReply, recentActivity] = await Promise.all([
+      this.host.getLastAssistantMessage(this.sessionAgentId),
+      this.host.getActivity(this.sessionAgentId, STATUS_ACTIVITY_ENTRIES),
+    ]);
+    return {
+      title: subject?.title ?? null,
+      status: describeSubjectStatus(subject),
+      pendingPermissions: this.host
+        .getPendingPermissions(this.sessionAgentId)
+        .map(permissionSummary),
+      lastReply: lastReply ? clip(lastReply, STATUS_REPLY_LIMIT) : null,
+      recentActivity,
+    };
+  }
+
+  private async answerPermission(
+    answer: VoiceAgentPermissionAnswer,
+  ): Promise<{ ok: boolean; message: string }> {
+    const request = this.host
+      .getPendingPermissions(this.sessionAgentId)
+      .find((pending) => pending.id === answer.requestId);
+    if (!request) {
+      return { ok: false, message: "That request is no longer pending; it was already answered." };
+    }
+    const response: AgentPermissionResponse =
+      answer.decision === "allow"
+        ? {
+            behavior: "allow",
+            ...(answer.answers
+              ? { updatedInput: { ...request.input, answers: answer.answers } }
+              : {}),
+          }
+        : { behavior: "deny", message: answer.message ?? "The user declined by voice." };
+    await this.host.respondToPermission(this.sessionAgentId, request.id, response);
+    this.logger.info(
+      { requestId: request.id, tool: request.name, decision: answer.decision },
+      "Voice agent answered a session permission request",
+    );
+    return { ok: true, message: answer.decision === "allow" ? "Approved." : "Declined." };
+  }
+
+  private notify(event: VoiceAgentNotificationEvent, text: string): void {
+    if (this.disposed) return;
+    try {
+      this.host.notify({
+        recipientId: this.voiceAgentId,
+        senderId: this.sessionAgentId,
+        senderTitle: this.sessionTitle,
+        event,
+        text,
+      });
+    } catch (error) {
+      this.logger.warn(
+        { err: error, event },
+        "Failed to relay a session update to the voice agent",
+      );
+    }
+  }
+
+  private onSessionEvent(event: AgentStreamEvent): void {
+    switch (event.type) {
+      case "turn_started":
+        this.lastProgressAt = this.now();
+        return;
+      case "turn_completed":
+        void this.relayFinish();
+        return;
+      case "turn_failed":
+        this.notify("errored", `The session agent's turn failed: ${event.error}`);
+        return;
+      case "turn_canceled":
+        if (this.stopRequested) {
+          this.stopRequested = false;
+          return;
+        }
+        this.notify("message", "The session agent's turn was stopped (not by you).");
+        return;
+      case "permission_requested":
+        this.notify("permission-required", describePermissionRequest(event.request));
+        return;
+      case "timeline":
+        if (event.item.type === "assistant_message") this.maybeRelayProgress();
+        return;
+      default:
+        return;
+    }
+  }
+
+  private async relayFinish(): Promise<void> {
+    const reply = await this.host.getLastAssistantMessage(this.sessionAgentId).catch(() => null);
+    this.lastProgressText = null;
+    this.notify(
+      "finished",
+      reply
+        ? `The session agent finished its turn. Its reply:\n<reply>\n${clip(reply, REPLY_LIMIT)}\n</reply>`
+        : "The session agent finished its turn without a reply.",
+    );
+  }
+
+  private maybeRelayProgress(): void {
+    const interval = this.settings.progressUpdateMs;
+    if (interval <= 0 || this.now() - this.lastProgressAt < interval) return;
+    this.lastProgressAt = this.now();
+    void this.relayProgress().catch(() => undefined);
+  }
+
+  private async relayProgress(): Promise<void> {
+    const text = await this.host.getLastAssistantMessage(this.sessionAgentId);
+    if (!text || text === this.lastProgressText) return;
+    this.lastProgressText = text;
+    this.notify(
+      "message",
+      `Progress from the session agent (still working):\n${clip(text, STATUS_REPLY_LIMIT)}`,
+    );
+  }
+
+  private onVoiceAgentEvent(event: AgentStreamEvent): void {
+    if (event.type !== "permission_requested") return;
+    const { request } = event;
+    const allowed = request.kind === "tool" && isVoiceAgentTool(request.name);
+    void this.host
+      .respondToPermission(
+        this.voiceAgentId,
+        request.id,
+        allowed
+          ? { behavior: "allow" }
+          : {
+              behavior: "deny",
+              message:
+                "The voice agent only talks. Forward the work to the session agent with tell_session.",
+            },
+      )
+      .catch((error) =>
+        this.logger.warn(
+          { err: error, requestId: request.id, tool: request.name },
+          "Failed to answer the voice agent's permission request",
+        ),
+      );
+  }
+}

@@ -1,5 +1,6 @@
 import { createRealpathAwarePathMatcher } from "../utils/path.js";
 import { unarchiveWorkspaceAgents } from "./workspace-archive-service.js";
+import type { VoiceAgentSettings } from "./session/voice/voice-agent.js";
 import { createRestartRecovery } from "./agent/restart-recovery/index.js";
 import { sendPromptToAgent, unarchiveAgentState } from "./agent/agent-prompt.js";
 import { createChangeRequestWatches } from "./agent/change-request-watches/index.js";
@@ -429,6 +430,7 @@ export interface PaseoDaemonConfig {
   voiceLlmProvider?: AgentProvider | null;
   voiceLlmProviderExplicit?: boolean;
   voiceLlmModel?: string | null;
+  voiceAgent?: VoiceAgentSettings;
   dictationFinalTimeoutMs?: number;
   downloadTokenTtlMs?: number;
   agentProviderSettings?: AgentProviderRuntimeSettingsMap;
@@ -2181,6 +2183,7 @@ async function assemblePaseoDaemon({
               tunnelManager,
               agentMessageQueueStore,
             );
+            if (config.voiceAgent) wsServer.setVoiceAgentSettings(config.voiceAgent);
             wsServer.setHostWakeHandler(
               (event, options) => pluginRuntime.hostRouteOffline(event, options),
               config.hostWakeTimeoutMs,
