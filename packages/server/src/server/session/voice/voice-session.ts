@@ -728,6 +728,7 @@ export class VoiceSession {
     const cut = this.speech.takeCut();
     const sessionUpdates = this.voiceAgentLink?.takeHeldNotifications();
     const unheardUpdates = this.voiceAgentLink?.takeUnheardRelays();
+    const sessionStatus = this.voiceAgentLink?.statusLine();
     const continuesPrevious = this.continuesEarlyEnd;
     this.continuesEarlyEnd = false;
     const sessionContext = await this.voiceAgentLink?.takeSessionContext().catch(() => undefined);
@@ -737,6 +738,7 @@ export class VoiceSession {
       ...(sessionUpdates ? { sessionUpdates } : {}),
       ...(continuesPrevious ? { continuesPrevious } : {}),
       ...(unheardUpdates ? { unheardUpdates } : {}),
+      ...(sessionStatus ? { sessionStatus } : {}),
     });
     this.latency.delivered();
   }

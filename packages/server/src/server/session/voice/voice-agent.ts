@@ -675,6 +675,21 @@ export class VoiceAgentLink {
     return "normal";
   }
 
+  /**
+   * The session's state in one line, sent with every spoken input (LiveKit study #15), so a
+   * status question needs no get_session_status round trip. Everything in it is in memory.
+   */
+  statusLine(): string {
+    const subject = this.host.describeAgent(this.sessionAgentId);
+    const parts = [`Session ${describeSubjectStatus(subject)}`];
+    const pending = this.host.getPendingPermissions(this.sessionAgentId).length;
+    if (pending) parts.push(`${pending} request${pending === 1 ? "" : "s"} waiting on the user`);
+    const result = this.lastResult;
+    if (result) parts.push(`last turn: ${result.verdict}, ${result.headline}`);
+    const line = parts.join("; ");
+    return /[.!?]$/.test(line) ? line : `${line}.`;
+  }
+
   /** Relays the user never heard, for the next spoken input; reporting them clears them. */
   takeUnheardRelays(): string | undefined {
     const relays = this.unheardRelays;

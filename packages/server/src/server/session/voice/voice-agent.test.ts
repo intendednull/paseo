@@ -597,6 +597,20 @@ describe("VoiceAgentLink", () => {
     expect(sent.map((message) => message.behavior)).toEqual(["queue", "steer"]);
   });
 
+  test("a one-line status goes with every spoken input", async () => {
+    const { link, emit, state } = await startLink();
+    state.running = true;
+    state.pending = [bash];
+    expect(link.statusLine()).toBe("Session working; 1 request waiting on the user.");
+    state.running = false;
+    state.pending = [];
+    state.lastReply = "Fixed the flaky test.";
+    emit(SESSION_ID, { type: "turn_started", provider: "claude" });
+    emit(SESSION_ID, { type: "turn_completed", provider: "claude" });
+    await settle();
+    expect(link.statusLine()).toBe("Session idle; last turn: done, Fixed the flaky test.");
+  });
+
   test("dispose stops relaying and removes the agent", async () => {
     const { link, emit, notifications, disposed, listeners } = await startLink();
     await link.dispose();
