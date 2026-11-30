@@ -18,6 +18,13 @@
 
 ### Queue (in order)
 
+0. **Mid-sentence stutter on the phone** (operator, 12:00Z, voiceagent3): fixed in the app, needs
+   an APK. Every chunk join starved the AudioTrack: chunk N+1 was written only after N's JS timer
+   (its length) fired, and the timers ran 20-70 ms late. Underruns were chunks - 1 on most replies
+   (4/5, 6/8, 5/8, 9/10, 8/9); JS gaps 0, every chunk arrived early, TTS RTF 0.29 (the Q8 TTS is
+   not the cause). Fix: the native engine resolves a chunk 250 ms before the written audio ends
+   (`PCM_HANDOFF_LEAD_MS`), tracking the end across writes, and defers the session release to
+   it. Check after the APK: `voice_playback.report` underruns 0.
 1. **Composer during voice mode: built** (operator). Realtime voice is a strip above the composer
    (`presentation.tsx` `above` slot), not an overlay; the input, paste and attachments stay live
    and send to the session as usual. The link records the session's `user_message` items (typed;

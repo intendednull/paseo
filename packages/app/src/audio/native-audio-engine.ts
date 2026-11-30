@@ -62,6 +62,15 @@ export interface NativeAudioEngineDeps {
 // cannot free the native engine another still uses (#4147).
 const leases = new WeakMap<TwoWayAudioModule, NativeEngineLease>();
 
+/**
+ * A PCM chunk's play() resolves this long before the audio written so far runs out, so the queue
+ * hands the next chunk to the native player while it still has audio. Resolving at the end (a JS
+ * timer of the chunk's length) let the player's minimal buffer run dry at every join: the timers
+ * fired 20-70 ms late, an AudioTrack underrun and an audible break about once a second (live
+ * playback journal, 2026-11-30). The web engine does the same (`PCM_HANDOFF_LEAD_SEC`).
+ */
+const PCM_HANDOFF_LEAD_MS = 250;
+
 function leaseFor(native: TwoWayAudioModule): NativeEngineLease {
   let lease = leases.get(native);
   if (!lease) {
@@ -85,13 +94,17 @@ export function createNativeAudioEngine(
     muted: boolean;
     destroyed: boolean;
     ducked: boolean;
+    /** When the PCM written to the native player so far should finish (ms since epoch). */
+    pcmEndsAt: number;
   } = {
     initialized: false,
     captureActive: false,
     muted: false,
     destroyed: false,
     ducked: false,
+    pcmEndsAt: 0,
   };
+  let releaseTimer: ReturnType<typeof setTimeout> | null = null;
 
   const microphoneSubscription = native.addExpoTwoWayAudioEventListener(
     "onMicrophoneData",
@@ -171,6 +184,16 @@ export function createNativeAudioEngine(
     if (refs.captureActive || playback.isPlaying()) {
       return;
     }
+    // play() resolves ahead of the audio's end; releasing now would cut its last moments.
+    const playingFor = refs.pcmEndsAt - Date.now();
+    if (playingFor > 0) {
+      if (releaseTimer) clearTimeout(releaseTimer);
+      releaseTimer = setTimeout(() => {
+        releaseTimer = null;
+        releaseSessionIfIdle();
+      }, playingFor);
+      return;
+    }
     // The wrapper no-ops on binaries whose native module predates this function.
     native.releaseAudioSession();
   }
@@ -201,6 +224,23 @@ export function createNativeAudioEngine(
     }
   }
 
+  /** Native queues writes in order: this chunk ends `duration` after everything written before. */
+  function schedulePcm(durationSeconds: number): number {
+    const now = Date.now();
+    refs.pcmEndsAt = Math.max(now, refs.pcmEndsAt) + durationSeconds * 1000;
+    return Math.max(0, refs.pcmEndsAt - now - PCM_HANDOFF_LEAD_MS);
+  }
+
+  const pcmOutput = {
+    resumePlayback: () => native.resumePlayback(),
+    playPCMData: (bytes: Uint8Array) => native.playPCMData(bytes),
+    stopPlayback: () => {
+      // Stopping flushes the player: nothing written is still to come.
+      refs.pcmEndsAt = 0;
+      native.stopPlayback();
+    },
+  };
+
   async function playAudio(audio: AudioPlaybackSource, signal: AbortSignal): Promise<number> {
     const bytes = new Uint8Array(await audio.arrayBuffer());
     if (signal.aborted) throw new Error("Playback stopped");
@@ -209,7 +249,7 @@ export function createNativeAudioEngine(
       if (signal.aborted) throw new Error("Playback stopped");
       // With native volume the duck is applied there, to audio already queued as well.
       const jsGain = !native.setPlaybackVolume && refs.ducked ? DUCKED_PLAYBACK_GAIN : 1;
-      return playPcm16(bytes, audio.type, signal, native, jsGain);
+      return playPcm16(bytes, audio.type, signal, pcmOutput, jsGain, schedulePcm);
     }
     return deps.playEncodedAudio(bytes, audio.type, signal, {
       isCaptureActive: () => refs.captureActive,
@@ -227,6 +267,8 @@ export function createNativeAudioEngine(
         return;
       }
       refs.destroyed = true;
+      if (releaseTimer) clearTimeout(releaseTimer);
+      releaseTimer = null;
       try {
         playback.destroy();
         if (refs.captureActive) {
