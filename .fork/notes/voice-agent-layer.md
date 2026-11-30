@@ -59,6 +59,10 @@ escalation, decider retune, agent-home.
   maxQuietTurnP, early), the data for the 600 vs 800 ms decision. A replayed live turn gave
   35 signals in 8.8 s, Namo 0.9999 at the end, SAVA turn 0.75: SAVA may be the usual blocker on
   phone audio.
+  **Operator, 12:40Z: leave it off for now** (turn-taking feels fine on the 1 s rule). Shipped
+  with `turnDecider.enabled` false by default; off, it runs in shadow and logs
+  `wouldEndAtQuietMs` and `shadowResumes` (the user spoke again after it would have ended the
+  turn) in `voice_turn.decider`. Opt in with `features.voiceMode.turnDecider.enabled: true`.
 
 ### Open decisions
 

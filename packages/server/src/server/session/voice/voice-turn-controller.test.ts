@@ -604,7 +604,7 @@ describe("voice turn controller", () => {
       logger: pino({ level: "silent" }),
       turnDetection: createFakeTurnDetectionProvider(detectorWithEnd),
       stt: createFakeSttProvider(sttSessions),
-      turnDecider: { ...DEFAULT_TURN_DECIDER_SETTINGS, minQuietMs: 0 },
+      turnDecider: { ...DEFAULT_TURN_DECIDER_SETTINGS, enabled: true, minQuietMs: 0 },
       callbacks: {
         onSpeechStarted: async () => {},
         onSpeechStopped: async (info) => {

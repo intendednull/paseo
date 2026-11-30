@@ -132,11 +132,13 @@ meant to the session agent, and that needs a strong model.
 
 ### End of turn
 
-By default a turn ends after 1 s of silence. With a streaming STT that sends end-of-turn signals,
-an audio model (SAVA) and a text model (Namo) can end it sooner. Both have to agree, and you have
-to have been quiet for 400 ms. If you carry on within 1.5 s, before the voice agent has said
-anything, your words join the same request. Without those signals, the 1 s rule applies.
-Tune it under `features.voiceMode.turnDecider`:
+A turn ends after 1 s of silence. With a streaming STT that sends end-of-turn signals, you can opt
+in to ending it sooner: an audio model (SAVA) and a text model (Namo) both have to agree, and you
+have to have been quiet for 600 ms. If you carry on within 1.5 s, before the voice agent has said
+anything, your words join the same request. It is off by default. While off it still logs, per
+turn, when it would have ended the turn (`voice_turn.decider` in the daemon log), so you can see
+how it would behave before turning it on. Turn it on and tune it under
+`features.voiceMode.turnDecider`:
 
 ```json
 {

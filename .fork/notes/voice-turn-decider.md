@@ -1,7 +1,10 @@
 # End-of-turn decider (design note, 2026-11-30)
 
-Status: daemon side built (2026-11-30), on by default and dormant until a streaming STT provides
-signals. See Results and Built. Builds on `feat/voice-agent`. Operator idea, 2026-11-30, relayed by the concierge.
+Status (2026-11-30, 12:40Z): built, off by default, running in shadow. Live it never fired
+before the steady-quiet re-check fix (voxswap sends signals only on change). The operator chose
+to stay on the 1 s rule for now; each turn logs `voice_turn.decider` with what it would have
+done. Opt in with `features.voiceMode.turnDecider.enabled: true`. See Results and Built.
+Operator idea, 2026-11-30, relayed by the concierge.
 
 ## Problem
 

@@ -30,13 +30,17 @@ export interface TurnDeciderSettings {
 }
 
 /**
+ * Off by default (operator, 2026-11-30: turn-taking feels fine on the 1 s rule; opt in with
+ * `features.voiceMode.turnDecider.enabled`). Off, it still runs in shadow: each turn logs what it
+ * would have done, so a later opt-in starts from the operator's own numbers.
+ *
  * Retuned toward waiting after a live mid-thought cut (operator, 2026-11-30: a cut-off is worse
  * than a few hundred ms). On 120 journal turns: 1 turn cut per 120 (it was 3), 49 of 117 ends
  * fast, mean wait 839 ms (it was 685; the 1 s rule is 1000). 800 ms of quiet gives no cuts but
  * a 918 ms mean.
  */
 export const DEFAULT_TURN_DECIDER_SETTINGS: TurnDeciderSettings = {
-  enabled: true,
+  enabled: false,
   audioThreshold: 0.95,
   textThreshold: 0.95,
   minQuietMs: 600,
@@ -71,6 +75,10 @@ export interface TurnDeciderSummary {
   quietMs: number;
   /** The highest SAVA turn probability during the final quiet. */
   maxQuietTurnP: number;
+  /** Disabled (shadow): the quiet at which it would have ended the turn, if it would have. */
+  wouldEndAtQuietMs: number | null;
+  /** Disabled (shadow): times the user spoke again after it would have ended the turn. */
+  shadowResumes: number;
 }
 
 export class TurnEndDecider {
@@ -83,6 +91,8 @@ export class TurnEndDecider {
   private scoredTexts = 0;
   private maxQuietTurnP = 0;
   private cancelRecheck: (() => void) | null = null;
+  private wouldEndAtQuietMs: number | null = null;
+  private shadowResumes = 0;
 
   /**
    * voxswap sends a signal only when the turn probability moves (by 0.05) or speech starts or
@@ -110,6 +120,8 @@ export class TurnEndDecider {
     this.signals = 0;
     this.scoredTexts = 0;
     this.maxQuietTurnP = 0;
+    this.wouldEndAtQuietMs = null;
+    this.shadowResumes = 0;
   }
 
   private clearRecheck(): void {
@@ -126,12 +138,18 @@ export class TurnEndDecider {
       textP: this.textProbability,
       quietMs: this.quietSince === null ? 0 : this.now() - this.quietSince,
       maxQuietTurnP: this.maxQuietTurnP,
+      wouldEndAtQuietMs: this.wouldEndAtQuietMs,
+      shadowResumes: this.shadowResumes,
     };
   }
 
   onSignal(signal: TurnSignal): void {
     this.signals += 1;
     if (signal.speech >= SPEECH_PROBABILITY) {
+      if (this.wouldEndAtQuietMs !== null) {
+        this.shadowResumes += 1;
+        this.wouldEndAtQuietMs = null;
+      }
       this.clearRecheck();
       this.quietSince = null;
       this.fired = false;
@@ -155,7 +173,7 @@ export class TurnEndDecider {
   }
 
   private consider(): void {
-    if (!this.settings.enabled || this.fired || this.quietSince === null) return;
+    if (this.fired || this.quietSince === null) return;
     if (!this.words || this.textProbability === null) return; // an empty turn never ends early
     if (this.turnProbability < this.settings.audioThreshold) return;
     if (this.textProbability < this.settings.textThreshold) return;
@@ -170,6 +188,10 @@ export class TurnEndDecider {
     }
     this.clearRecheck();
     this.fired = true;
+    if (!this.settings.enabled) {
+      this.wouldEndAtQuietMs = this.now() - this.quietSince;
+      return;
+    }
     this.endTurn({
       turnP: this.turnProbability,
       textP: this.textProbability,
