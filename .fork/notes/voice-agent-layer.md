@@ -84,6 +84,14 @@ the voice agent's tools.
   - A false start after a commit re-queues the unheard rest of the cut utterance, so a wrong
     commit costs a gap, not the answer.
   - Old clients and old daemons keep the hard stop on `isSpeaking`.
+- Screen handoff (report rec 2): `show_on_screen {title?, content}` adds a `notification`
+  timeline item to the session agent's chat, with the new optional `title` and `markdown`
+  fields. It is a timeline record only, so the session agent's provider never sees it and no
+  turn starts. The app renders it as a titled Markdown card; old apps show the text plain.
+  Both prompts dropped "the user cannot see your chat messages". The voice agent uses
+  show_on_screen. Single-agent mode puts details in its chat messages, which do show.
+  Live: "put the readme text on screen" produced a "Voice: README.md" card and one spoken line.
+  The voice agent calls ToolSearch first, because Claude Code defers MCP tools, which costs a round trip.
 - What was heard: the TTS manager counts confirmed audio per chunk and maps played seconds to a
   word prefix. Replies are one TTS segment (up to 4000 chars), so segment-level counting would be
   too coarse. A worded transcript sends the cut as `<unheard-speech>` ("heard about: … but not:

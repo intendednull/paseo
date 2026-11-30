@@ -35,6 +35,7 @@ function createHost() {
     pending: [] as AgentPermissionRequest[],
     cancelled: false,
   };
+  const shown: Array<{ agentId: string; title: string; markdown: string }> = [];
   const host: VoiceAgentHost = {
     createAgent: async (agentId, config) => {
       created.push({ agentId, config });
@@ -67,9 +68,13 @@ function createHost() {
       state.cancelled = true;
       return true;
     },
+    showInChat: async (agentId, card) => {
+      shown.push({ agentId, ...card });
+    },
   };
   return {
     host,
+    shown,
     state,
     created,
     disposed,
@@ -131,6 +136,7 @@ describe("VoiceAgentLink", () => {
         "mcp__paseo__get_session_activity",
         "mcp__paseo__answer_permission",
         "mcp__paseo__stop_session",
+        "mcp__paseo__show_on_screen",
       ],
       disallowedTools: expect.arrayContaining(["Bash", "Edit", "Write"]),
     });
@@ -369,6 +375,17 @@ describe("VoiceAgentLink", () => {
     expect(sent).toEqual([
       { recipientId: SESSION_ID, text: "Also update the docs", behavior: "steer" },
     ]);
+  });
+
+  test("show_on_screen puts a card in the session's chat, not a message to it", async () => {
+    const { link, shown, sent } = await startLink();
+    await link.bridge.showOnScreen({ title: "Changed files", content: "- `src/a.ts`" });
+    await link.bridge.showOnScreen({ content: "```\nlog\n```" });
+    expect(shown).toEqual([
+      { agentId: SESSION_ID, title: "Voice: Changed files", markdown: "- `src/a.ts`" },
+      { agentId: SESSION_ID, title: "Voice", markdown: "```\nlog\n```" },
+    ]);
+    expect(sent).toEqual([]);
   });
 
   test("dispose stops relaying and removes the agent", async () => {

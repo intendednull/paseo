@@ -802,6 +802,10 @@ export interface NotificationItem {
   timestamp: Date;
   level: NotificationLevel;
   message: string;
+  /** A heading, such as "Voice: Changed files" for a card the voice agent put on screen. */
+  title?: string;
+  /** The message is Markdown. */
+  markdown?: boolean;
 }
 
 export interface CompactionItem {
@@ -1598,6 +1602,8 @@ function reduceTimelineEvent(
         timestamp,
         level: item.level,
         message: item.message,
+        ...(item.title ? { title: item.title } : {}),
+        ...(item.markdown ? { markdown: true } : {}),
       };
       return appendNotification(state, notification);
     }

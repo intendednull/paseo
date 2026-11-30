@@ -11,6 +11,7 @@ import {
   AttachmentThumbnail,
 } from "@/components/attachment-pill";
 import { MarkdownRenderer } from "@/components/markdown/renderer";
+import type { MarkdownImageContext } from "@/components/markdown/images";
 import { useRetainedPanelActive } from "@/components/retained-panel";
 import {
   isRewindableMessage,
@@ -1332,9 +1333,12 @@ export const SpeakMessage = memo(function SpeakMessage({
   );
 });
 
-interface NotificationProps {
+interface NotificationProps extends MarkdownImageContext {
   level: "info" | "warning" | "error";
   message: string;
+  title?: string;
+  /** Render the message as Markdown: code blocks, lists and links. */
+  markdown?: boolean;
   disableOuterSpacing?: boolean;
 }
 
@@ -1377,12 +1381,24 @@ const notificationStylesheet = StyleSheet.create((theme) => ({
     fontSize: theme.fontSize.base,
     lineHeight: 20,
   },
+  titleText: {
+    color: theme.colors.foreground,
+    fontSize: theme.fontSize.base,
+    fontWeight: theme.fontWeight.semibold,
+    lineHeight: 20,
+    marginBottom: theme.spacing[1],
+  },
 }));
 
 export const Notification = memo(function Notification({
   level,
   message,
+  title,
+  markdown,
   disableOuterSpacing,
+  client,
+  serverId,
+  workspaceRoot,
 }: NotificationProps) {
   const resolvedDisableOuterSpacing = useDisableOuterSpacing(disableOuterSpacing);
 
@@ -1423,9 +1439,20 @@ export const Notification = memo(function Notification({
             <IconComponent size={16} uniProps={config.iconColorMapping} />
           </View>
           <View style={notificationStylesheet.textContainer}>
-            <Text style={notificationStylesheet.messageText} selectable>
-              {message}
-            </Text>
+            {title ? <Text style={notificationStylesheet.titleText}>{title}</Text> : null}
+            {markdown ? (
+              <MarkdownRenderer
+                text={message}
+                selectable
+                client={client}
+                serverId={serverId}
+                workspaceRoot={workspaceRoot}
+              />
+            ) : (
+              <Text style={notificationStylesheet.messageText} selectable>
+                {message}
+              </Text>
+            )}
           </View>
         </View>
       </View>

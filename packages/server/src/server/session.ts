@@ -1923,6 +1923,15 @@ export class Session {
         const cancellation = await agentManager.cancelAgentRun(agentId);
         return cancellation.status === "settled";
       },
+      showInChat: async (agentId, card) => {
+        await agentManager.appendTimelineItem(agentId, {
+          type: "notification",
+          level: "info",
+          title: card.title,
+          message: card.markdown,
+          markdown: true,
+        });
+      },
     };
   }
 

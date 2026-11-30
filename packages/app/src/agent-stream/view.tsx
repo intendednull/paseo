@@ -927,7 +927,17 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
             return <TurnSummaryLine item={item} onExpandedChange={setTurnExpanded} />;
 
           case "notification":
-            return <Notification level={item.level} message={item.message} />;
+            return (
+              <Notification
+                level={item.level}
+                message={item.message}
+                title={item.title}
+                markdown={item.markdown}
+                client={client}
+                serverId={resolvedServerId}
+                workspaceRoot={workspaceRoot}
+              />
+            );
 
           case "todo_list":
             return <TodoListCard items={item.items} activity={item.activity} />;
@@ -957,6 +967,8 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
         renderToolCallItem,
         setTurnExpanded,
         resolvedServerId,
+        client,
+        workspaceRoot,
       ],
     );
 

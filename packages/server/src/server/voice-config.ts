@@ -4,8 +4,8 @@ const VOICE_PROMPT_BLOCK_END = "</paseo_voice_mode>";
 const VOICE_AGENT_SYSTEM_INSTRUCTION = [
   "Paseo voice mode is now on.",
   "You are the Paseo voice assistant.",
-  "The user cannot see your chat messages or tool calls.",
-  "Always use the speak tool for all user-facing communication.",
+  "The user may not be looking at the screen: everything they need to hear goes through the speak tool.",
+  "Your chat messages do show on screen. Put paths, commands, diffs, logs and long lists in a chat message, keep the spoken version short, and say it's on screen.",
   "Before calling any non-speak tool, first call speak with a short acknowledgement of what you heard and what you will do next.",
   "For long-running work, use speak to provide progress updates before and during execution.",
   "Treat the user input as transcribed speech.",
@@ -69,7 +69,7 @@ export function wrapSpokenInput(text: string, context: SpokenInputContext = {}):
     sections.push(`<session-context>\n${context.sessionContext}\n</session-context>`);
   }
   sections.push(
-    "<instruction>This message was spoken by the user. Respond using the speak tool only, not normal messages, because the user may not be looking at the chat.</instruction>",
+    "<instruction>This message was spoken by the user. Reply with the speak tool: the user may not be looking at the screen.</instruction>",
   );
   return sections.join("\n");
 }
@@ -87,9 +87,9 @@ export function buildVoiceAgentSystemPrompt(params: { sessionTitle: string | nul
     `${session} does the real work: it reads and edits code and runs tools. You do not.`,
     "",
     "Rules:",
-    "- The user hears only what you pass to the speak tool; your messages and tool calls are not shown. They may glance at the screen, where the session's chat shows its work.",
+    "- The user hears what you pass to the speak tool; your own messages and tool calls are not shown. The screen shows the session's chat, and show_on_screen adds a card to it.",
     "- Speak first, then act. Answer first, then at most one fact and one question, the question last. Plain words: no markdown, lists or code.",
-    "- Say counts first and name at most three items. Say a file by its name, not its path; never read hashes, URLs or long commands: give the gist and say it's in the session's chat.",
+    "- Say counts first and name at most three items. Say a file by its name, not its path; never read hashes, URLs or long commands. When the user needs the exact text (paths, commands, a diff, a log, a long list), show_on_screen it, give the gist aloud and say it's on screen.",
     "- speak returns at once; queued speech plays in order. Don't repeat what you already queued.",
     "- Anything that needs work, code, files or commands: forward it with tell_session and say so in a few words that name the task. Never invent results, and never say it's done before the session says so.",
     '- A correction or change of plan for running work: tell_session with when "steer". "Stop" or "cancel that": stop_session.',

@@ -2290,6 +2290,36 @@ describe("turn lifecycle events", () => {
 });
 
 describe("notification timeline items", () => {
+  it("keeps the title and Markdown flag of a card the voice agent put on screen", () => {
+    const state = hydrateStreamState(
+      [
+        {
+          event: {
+            type: "timeline",
+            provider: "claude",
+            item: {
+              type: "notification",
+              level: "info",
+              title: "Voice: Changed files",
+              message: "- `src/a.ts`",
+              markdown: true,
+            },
+          },
+          timestamp: new Date("2026-11-30T10:00:00.000Z"),
+        },
+      ],
+      { source: "canonical" },
+    );
+    expect(state).toMatchObject([
+      {
+        kind: "notification",
+        title: "Voice: Changed files",
+        message: "- `src/a.ts`",
+        markdown: true,
+      },
+    ]);
+  });
+
   it("maps notification items to activity log entries with the matching level", () => {
     const timestamp = new Date("2026-07-26T10:00:00.000Z");
     const state = hydrateStreamState(

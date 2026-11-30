@@ -6759,6 +6759,7 @@ describe("speak MCP tool", () => {
           getSessionActivity: async () => "",
           answerPermission: async () => ({ ok: true, message: "Approved." }),
           stopSession: async () => ({ stopped: false, message: "The session was not working." }),
+          showOnScreen: async () => ({ shown: true }),
         },
       }),
       logger,
@@ -6770,6 +6771,7 @@ describe("speak MCP tool", () => {
       "get_session_activity",
       "answer_permission",
       "stop_session",
+      "show_on_screen",
     ]) {
       expect(lookupTool(server, name), name).toBeDefined();
     }
