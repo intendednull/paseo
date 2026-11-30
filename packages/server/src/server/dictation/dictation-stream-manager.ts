@@ -223,8 +223,10 @@ export class DictationStreamManager {
     );
 
     const outputRate = stt.requiredSampleRate;
+    // A streaming session segments the audio itself (at pauses), so a blind cut every
+    // autoCommitSeconds would only split words; it is committed once, at the end.
     const autoCommitBytes =
-      this.autoCommitSeconds > 0
+      this.autoCommitSeconds > 0 && !stt.segmentsItself
         ? Math.max(1, Math.round(this.autoCommitSeconds * outputRate * 2))
         : 0;
 

@@ -39,8 +39,12 @@ function resolveStt(
   const confidenceThreshold = OptionalFiniteNumberSchema.parse(
     firstString(env.STT_CONFIDENCE_THRESHOLD) ?? config?.confidenceThreshold,
   );
+  const realtimeEnv = firstString(env.OPENAI_STT_REALTIME);
+  const realtime =
+    realtimeEnv !== undefined ? realtimeEnv === "1" || realtimeEnv === "true" : config?.realtime;
   return {
     apiKey,
+    ...(realtime ? { realtime: true } : {}),
     ...(baseUrl ? { baseUrl } : {}),
     ...(model ? { model } : {}),
     ...(confidenceThreshold !== undefined ? { confidenceThreshold } : {}),

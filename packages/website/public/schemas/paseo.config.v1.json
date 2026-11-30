@@ -781,6 +781,9 @@
                     },
                     "confidenceThreshold": {
                       "type": "number"
+                    },
+                    "realtime": {
+                      "type": "boolean"
                     }
                   },
                   "required": ["provider"],
@@ -909,6 +912,9 @@
                     },
                     "confidenceThreshold": {
                       "type": "number"
+                    },
+                    "realtime": {
+                      "type": "boolean"
                     }
                   },
                   "required": ["provider"],
