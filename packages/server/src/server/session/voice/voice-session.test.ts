@@ -389,6 +389,7 @@ describe("VoiceSession streaming transcription", () => {
 const SPOKEN_VOICE_AGENT_ID = "33333333-3333-4333-8333-333333333333";
 
 function createVoiceAgentHost(overrides: Partial<VoiceAgentHost> = {}) {
+  const sent: string[] = [];
   const created: string[] = [];
   const disposed: string[] = [];
   const notified: string[] = [];
@@ -404,7 +405,10 @@ function createVoiceAgentHost(overrides: Partial<VoiceAgentHost> = {}) {
     getPendingPermissions: () => [],
     getLastAssistantMessage: async () => "Working on the migration.",
     getActivity: async () => "",
-    sendAgentMessage: async () => "Queued.",
+    sendAgentMessage: async ({ text }) => {
+      sent.push(text);
+      return "Queued.";
+    },
     notify: ({ text }) => {
       notified.push(text);
     },
@@ -419,6 +423,7 @@ function createVoiceAgentHost(overrides: Partial<VoiceAgentHost> = {}) {
     created,
     disposed,
     notified,
+    sent,
     options: {
       host,
       settings: () => DEFAULT_VOICE_AGENT_SETTINGS,
@@ -781,5 +786,34 @@ describe("VoiceSession didn't catch that", () => {
   test("asks again after real speech with no words, but not after a short noise", async () => {
     expect(await emptyTurn(50)).toBe(0);
     expect(await emptyTurn(1800)).toBeGreaterThan(0);
+  });
+});
+
+describe("VoiceSession held session actions", () => {
+  test("a tell_session issued while the user talks waits, and goes with their words for review", async () => {
+    const voiceAgent = createVoiceAgentHost();
+    const { voiceSession, detector, sttSession, host, callerContexts } = createVoiceSession(
+      null,
+      voiceAgent.options,
+    );
+    await voiceSession.handleSetVoiceMode(true, VOICE_AGENT_ID, "req-1", { voiceAgent: true });
+    const bridge = callerContexts.get(SPOKEN_VOICE_AGENT_ID)!.voiceAgent!;
+
+    detector.emit("speech_started");
+    await settle();
+    const held = await bridge.tellSession("Deploy to staging.", "queue");
+    expect(held.guidance).toContain("Held");
+    detector.emit("speech_stopped");
+    await settle();
+    sttSession.emitCommitted({ segmentId: "s1", previousSegmentId: null });
+    sttSession.emitTranscript({
+      segmentId: "s1",
+      transcript: "Wait, not staging, prod.",
+      isFinal: true,
+    });
+    await vi.waitFor(() => expect(host.spokenInput).toHaveLength(1));
+    expect(host.spokenContexts[0]?.heldActions).toBe('- tell_session "Deploy to staging." (queue)');
+    expect(voiceAgent.sent).toEqual([]);
+    await voiceSession.cleanup();
   });
 });

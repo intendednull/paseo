@@ -247,6 +247,9 @@ export class VoiceSession {
   private readonly turnDeciderSettings: (() => TurnDeciderSettings) | undefined;
   /** When the decider last ended a turn early, and how many speak calls there had been. */
   private earlyEnd: { at: number; speakCount: number } | null = null;
+  /** The detector heard something it has not confirmed (or dropped) yet. */
+  private speechOnsetOpen = false;
+  private resumeWindowTimer: NodeJS.Timeout | null = null;
   private speakCount = 0;
   /** This speech picks up right after an early end: it continues the last input. */
   private continuesEarlyEnd = false;
@@ -671,6 +674,7 @@ export class VoiceSession {
       settings,
       sessionAgentId: agentId,
       voiceAgentId: options.createAgentId?.() ?? uuidv4(),
+      userTurnOpen: () => this.isUserTurnOpen(),
       speakUnspokenReply: (text) => {
         this.latency.spoke();
         this.speakCount += 1;
@@ -728,6 +732,7 @@ export class VoiceSession {
     const cut = this.speech.takeCut();
     const sessionUpdates = this.voiceAgentLink?.takeHeldNotifications();
     const unheardUpdates = this.voiceAgentLink?.takeUnheardRelays();
+    const heldActions = this.voiceAgentLink?.takeHeldActionsForReview();
     const sessionStatus = this.voiceAgentLink?.statusLine();
     const continuesPrevious = this.continuesEarlyEnd;
     this.continuesEarlyEnd = false;
@@ -738,6 +743,7 @@ export class VoiceSession {
       ...(sessionUpdates ? { sessionUpdates } : {}),
       ...(continuesPrevious ? { continuesPrevious } : {}),
       ...(unheardUpdates ? { unheardUpdates } : {}),
+      ...(heldActions ? { heldActions } : {}),
       ...(sessionStatus ? { sessionStatus } : {}),
     });
     this.latency.delivered();
@@ -850,7 +856,10 @@ export class VoiceSession {
           );
         },
         onSpeechStopped: async (info) => {
-          if (info?.early) this.earlyEnd = { at: Date.now(), speakCount: this.speakCount };
+          if (info?.early) {
+            this.earlyEnd = { at: Date.now(), speakCount: this.speakCount };
+            this.releaseHeldActionsAfterResumeWindow();
+          }
           this.handleVoiceSpeechStopped();
           this.setPhase("transcribing");
           this.emit({
@@ -966,6 +975,17 @@ export class VoiceSession {
     this.emitVoiceInputState("pending");
   }
 
+  /** After an early end, actions held in the resume window run if the user stays quiet. */
+  private releaseHeldActionsAfterResumeWindow(): void {
+    if (this.resumeWindowTimer) clearTimeout(this.resumeWindowTimer);
+    const window = this.turnDeciderSettings?.().resumeMergeMs ?? 0;
+    this.resumeWindowTimer = setTimeout(() => {
+      this.resumeWindowTimer = null;
+      if (!this.speechOnsetOpen && !this.speechInProgress)
+        this.voiceAgentLink?.releaseHeldActions();
+    }, window + 50);
+  }
+
   /**
    * Resume-merge: speech soon after the decider ended a turn early, before the voice agent has
    * said anything, is the same input continued. It is sent as such, and the voice agent's turn
@@ -980,14 +1000,28 @@ export class VoiceSession {
     );
   }
 
+  /**
+   * The user's turn is open: from the first detection until its transcript is handled, and for
+   * the resume-merge window after the decider ended it early. Session actions wait meanwhile.
+   */
+  private isUserTurnOpen(): boolean {
+    if (this.speechOnsetOpen || this.speechInProgress || this.pendingBargeIn) return true;
+    const early = this.earlyEnd;
+    const window = this.turnDeciderSettings?.().resumeMergeMs ?? 0;
+    return early !== null && Date.now() - early.at <= window;
+  }
+
   /** The detector's first, unconfirmed detection: duck at once rather than 800 ms later. */
   private handleVoiceSpeechOnset(): void {
+    this.speechOnsetOpen = true;
     if (!this.softBargeIn || this.speechInProgress || this.pendingBargeIn) return;
     if (this.speech.isIdle) return;
     this.startPendingBargeIn();
   }
 
   private handleVoiceSpeechOnsetDropped(): void {
+    this.speechOnsetOpen = false;
+    if (!this.speechInProgress) this.voiceAgentLink?.releaseHeldActions();
     if (this.speechInProgress || !this.pendingBargeIn) return;
     this.dismissBargeIn("speech never confirmed");
     this.voiceAgentLink?.releaseNotifications();
@@ -1276,6 +1310,7 @@ export class VoiceSession {
       this.clearSpeechInProgress("transcription error");
       this.dismissBargeIn("transcription error");
       this.voiceAgentLink?.releaseNotifications();
+      this.voiceAgentLink?.releaseHeldActions();
       this.speech.release();
       await this.flushPendingAudioSegments("transcription error");
       this.emit({
@@ -1327,6 +1362,7 @@ export class VoiceSession {
     this.speechStart = null;
     this.latency.discard();
     this.voiceAgentLink?.releaseNotifications();
+    this.voiceAgentLink?.releaseHeldActions();
     // A false barge-in: resume what was ducked, and play again what never got to start.
     this.dismissBargeIn(kind === "backchannel" ? "backchannel" : "empty transcript");
     this.speech.restoreCut();
@@ -1539,6 +1575,7 @@ export class VoiceSession {
 
     this.speechInProgress = true;
     this.userSpeaking = true;
+    this.speechOnsetOpen = false;
     this.latency.speechStarted();
     this.continuesEarlyEnd = this.resumesEarlyEnd();
     // Started over playback if it was ducked at onset, even if the utterance has ended since.
@@ -1721,6 +1758,7 @@ export class VoiceSession {
     if (this.closed) return;
     this.closed = true;
     this.speech.close();
+    if (this.resumeWindowTimer) clearTimeout(this.resumeWindowTimer);
     this.clearPendingBargeIn();
     this.clearBufferTimeout();
     this.pendingAudioSegments = [];

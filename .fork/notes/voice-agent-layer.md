@@ -142,6 +142,13 @@ the voice agent's tools.
   final after the turn ends; batch STT keeps 10 s, since a long clip takes seconds to transcribe.
   About 1.5 s of real speech that yields no words (not over playback) gets "Sorry, I didn't catch
   that." Shorter sounds are taken for noise.
+- Held session actions (operator, 2026-11-30): while the user's turn is open, `tell_session`,
+  `answer_permission` and `stop_session` are held in the link and answer "held" at once. The turn
+  is open from the first detection until the transcript is handled, plus the resume-merge window
+  after an early end. A turn that ends without words releases them as issued. One with words
+  runs none of them: they reach the voice agent as `<held-actions>` with the new words, and it
+  re-issues, changes or drops each ("yes… actually no" drops a held approval). Each step is
+  logged: `voice_agent.action_held`, `_released`, `_dropped_for_review`.
 - One `voice_turn.latency` log line per turn, back-dated to the true end of speech
   (`speech_stopped` minus the detector's 1 s window). Fields: endpointing, STT, deliver, agent
   (input to first speak), TTS (first speak to first audio, queue wait included) and end to end.

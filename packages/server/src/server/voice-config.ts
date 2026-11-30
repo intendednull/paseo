@@ -66,6 +66,8 @@ export interface SpokenInputContext {
   unheardUpdates?: string;
   /** The session's state now, in one line. */
   sessionStatus?: string;
+  /** Session actions the voice agent issued while the user was still talking, not yet done. */
+  heldActions?: string;
 }
 
 export function wrapSpokenInput(text: string, context: SpokenInputContext = {}): string {
@@ -79,6 +81,11 @@ export function wrapSpokenInput(text: string, context: SpokenInputContext = {}):
   }
   if (context.sessionContext) {
     sections.push(`<session-context>\n${context.sessionContext}\n</session-context>`);
+  }
+  if (context.heldActions) {
+    sections.push(
+      `<held-actions note="you issued these while the user was still talking, so none was done. Given everything they said, re-issue each that still stands (changed if their words change it), and drop the rest">\n${context.heldActions}\n</held-actions>`,
+    );
   }
   if (context.sessionStatus) {
     sections.push(`<session-status>${context.sessionStatus}</session-status>`);
