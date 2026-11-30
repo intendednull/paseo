@@ -20,10 +20,13 @@
    and send to the session as usual. The link records the session's `user_message` items (typed;
    the voice agent's forwards are agent messages, not user messages) and hands them to the voice
    agent once, as `<typed-to-session>` in the next spoken input or ahead of the next relay.
-   Next: a browser e2e spec that starts realtime voice with a fake daemon reply, types a message,
-   and captures phone and desktop widths.
-2. Check whether voxswap's realtime streams journal the full input audio (the streaming-STT
-   lead's code).
+   Pinned 63986e7b. Browser e2e `packages/app/e2e/browser/realtime-voice-composer.spec.ts`
+   (desktop and phone widths, stubbed `set_voice_mode`) passes. On fly-z13, run it with nixpkgs
+   Chromium: `PLAYWRIGHT_BROWSERS_PATH=/tmp/voice-work/pw-browsers` with `chromium-1208` and
+   `chromium_headless_shell-1208` symlinked to `nixpkgs#playwright-driver.browsers` (1217).
+2. **voxswap realtime journal: answered.** `RealtimeTap` (voxswap `front.py`) journals each
+   committed turn's whole buffer (pre-roll included) with its final transcript. Cleared audio
+   (noise, dropped false starts) and turns without `transcript.completed` are not journaled.
 3. LiveKit leftovers: #13 (sub-chunk heard position), #14 (away state), #19 (dynamic
    endpointing). The local Qwen voice agent is closed (operator: not as the voice agent).
 
