@@ -98,12 +98,21 @@ const variants = {
 
 const variant = variants[appVariant] ?? variants.production;
 const nativeReleaseVersion = getNativeReleaseVersion(pkg.version);
+// Fork sideload builds set these to update in place over an earlier fork APK
+// of the same upstream version (scripts/build-fork-apk.mjs).
+const forkVersionName = process.env.PASEO_FORK_VERSION_NAME || nativeReleaseVersion.appVersion;
+const forkVersionCode = process.env.PASEO_FORK_VERSION_CODE
+  ? Number(process.env.PASEO_FORK_VERSION_CODE)
+  : nativeReleaseVersion.androidVersionCode;
+if (!Number.isSafeInteger(forkVersionCode) || forkVersionCode <= 0) {
+  throw new Error(`Invalid PASEO_FORK_VERSION_CODE: ${process.env.PASEO_FORK_VERSION_CODE}`);
+}
 
 export default {
   expo: {
     name: variant.name,
     slug: "voice-mobile",
-    version: nativeReleaseVersion.appVersion,
+    version: forkVersionName,
     orientation: "default",
     icon: "./assets/images/icon.png",
     scheme: "paseo",
@@ -133,7 +142,7 @@ export default {
       usesCleartextTraffic: true,
       permissions: buildProfile.androidPermissions,
       package: variant.packageId,
-      versionCode: nativeReleaseVersion.androidVersionCode,
+      versionCode: forkVersionCode,
       ...(variant.googleServicesFile ? { googleServicesFile: variant.googleServicesFile } : {}),
     },
     web: {
