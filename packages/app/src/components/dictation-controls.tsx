@@ -152,7 +152,8 @@ export function DictationOverlay({
   onAcceptAndSend,
   onRetry,
   onDiscard,
-}: Omit<DictationControlsProps, "onStart" | "disabled" | "transcript"> & { errorText?: string }) {
+  transcript,
+}: Omit<DictationControlsProps, "onStart" | "disabled"> & { errorText?: string }) {
   const { theme } = useUnistyles();
   const { t } = useTranslation();
   const isFailed = status === "failed";
@@ -179,6 +180,16 @@ export function DictationOverlay({
     () => [overlayStyles.transcriptText, { color: theme.colors.accentForeground, opacity: 0.95 }],
     [theme.colors.accentForeground],
   );
+  // Live text from a streaming STT while the user talks: tentative until the final replaces it.
+  const overlayLiveTextStyle = useMemo(
+    () => [
+      overlayStyles.transcriptText,
+      overlayStyles.liveText,
+      { color: theme.colors.accentForeground },
+    ],
+    [theme.colors.accentForeground],
+  );
+  const liveText = transcript?.trim() ?? "";
   const overlayRetryButtonStyle = useMemo(
     () => [overlayStyles.actionButton, { backgroundColor: theme.colors.accentForeground }],
     [theme.colors.accentForeground],
@@ -212,6 +223,17 @@ export function DictationOverlay({
           />
           <Text style={overlayTimerTextStyle}>{formatDuration(duration)}</Text>
         </View>
+        {liveText && !isFailed && status !== "paused" ? (
+          <Text
+            numberOfLines={3}
+            ellipsizeMode="head"
+            style={overlayLiveTextStyle}
+            accessibilityLiveRegion="polite"
+            testID="dictation-live-text"
+          >
+            {liveText}
+          </Text>
+        ) : null}
         {status === "paused" ? (
           <Text numberOfLines={2} style={overlayTranscriptTextStyle}>
             {t("message.dictation.paused")}
@@ -384,6 +406,10 @@ const overlayStyles = StyleSheet.create((theme) => ({
     textAlign: "center",
     paddingHorizontal: theme.spacing[2],
     opacity: 0.9,
+  },
+  liveText: {
+    fontStyle: "italic",
+    opacity: 0.7,
   },
   actionButtonsContainer: {
     flexDirection: "row",

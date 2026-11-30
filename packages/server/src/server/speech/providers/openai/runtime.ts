@@ -8,6 +8,7 @@ import {
   type OpenAiSpeechProviderConfig,
   type OpenAiSttFeature,
 } from "./config.js";
+import { RealtimeSTT } from "./realtime-stt.js";
 import { OpenAISTT } from "./stt.js";
 import { OpenAITTS } from "./tts.js";
 
@@ -107,6 +108,9 @@ function createOpenAiStt(params: {
   const site =
     params.feature === "dictation" ? params.openaiConfig?.dictationStt : params.openaiConfig?.stt;
   const { apiKey: _sttApiKey, ...sttConfig } = site ?? {};
+  if (sttConfig.realtime) {
+    return new RealtimeSTT({ apiKey: params.apiKey, ...sttConfig }, params.logger);
+  }
   return new OpenAISTT({ apiKey: params.apiKey, ...sttConfig }, params.logger);
 }
 

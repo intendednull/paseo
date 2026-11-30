@@ -307,6 +307,43 @@ describe("DictationStreamManager (provider-agnostic provider)", () => {
     }
   });
 
+  it("never auto-commits a session that segments itself, and streams its partials", async () => {
+    const session = new FakeRealtimeSession();
+    (session as { segmentsItself?: boolean }).segmentsItself = true;
+    const emitted: Array<{ type: string; payload: unknown }> = [];
+    const manager = new DictationStreamManager({
+      logger: pino({ level: "silent" }),
+      emit: (message) => emitted.push(message),
+      sessionId: "s1",
+      stt: new FakeSttProvider(session),
+      autoCommitSeconds: 1,
+    });
+
+    await manager.handleStart("d-streaming", "audio/pcm;rate=24000;bits=16");
+    for (let seq = 0; seq < 3; seq += 1) {
+      await manager.handleChunk({
+        dictationId: "d-streaming",
+        seq,
+        audioBase64: buildPcmBase64(2000, 24000),
+        format: "audio/pcm;rate=24000;bits=16",
+      });
+    }
+    expect(session.commitCalls).toBe(0);
+    session.emitTranscript("seg-1", "hello wor", false);
+    await tick();
+    const partial = emitted.find((message) => message.type === "dictation_stream_partial");
+    expect((partial?.payload as { text?: string } | undefined)?.text).toBe("hello wor");
+
+    await manager.handleFinish("d-streaming", 2);
+    await tick();
+    expect(session.commitCalls).toBe(1);
+    session.emitCommitted("seg-1");
+    session.emitTranscript("seg-1", "Hello world.", true);
+    await tick();
+    const final = emitted.find((message) => message.type === "dictation_stream_final");
+    expect((final?.payload as { text?: string } | undefined)?.text).toBe("Hello world.");
+  });
+
   it("waits for an in-flight auto-commit before finalizing", async () => {
     const session = new FakeRealtimeSession();
     const emitted: Array<{ type: string; payload: unknown }> = [];

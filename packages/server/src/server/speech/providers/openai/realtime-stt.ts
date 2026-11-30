@@ -1,0 +1,311 @@
+import { EventEmitter } from "node:events";
+import type pino from "pino";
+import { v4 } from "uuid";
+import { WebSocket } from "ws";
+
+import type {
+  SpeechToTextProvider,
+  StreamingTranscriptionEvent,
+  StreamingTranscriptionSession,
+  StreamingTurnSignalEvent,
+} from "../../speech-provider.js";
+import type { STTConfig } from "./stt.js";
+
+/**
+ * Streaming STT over a voxswap-style realtime WebSocket (`GET <base>/realtime?model=<model>`).
+ *
+ * Audio goes out as it arrives (binary PCM16 frames at 16 kHz). The server answers while the
+ * user talks with `transcript.partial` events (whole `stable` + `unstable` strings), and right
+ * after `input_audio_buffer.commit` with `transcript.completed`. Partials become
+ * `isFinal: false` transcript events on the segment being spoken; the completion is the
+ * segment's `isFinal: true` transcript, so the turn controller and dictation work unchanged.
+ *
+ * Server item ids map to this session's segment ids in creation order: the server opens one
+ * item per committed segment, in the same order. `clear()` drops the open segment on both sides.
+ *
+ * Optional end-of-turn signals on the same socket (absent unless voxswap runs its turn model):
+ * `turn.signal {audio_ms, speech, turn}` becomes a `turn_signal` event, and
+ * `turn.text {item_id, rev, p_end_of_turn}` re-emits that partial with `pEndOfTurn`.
+ */
+
+export const REALTIME_SAMPLE_RATE = 16000;
+const CONNECT_TIMEOUT_MS = 60_000;
+
+interface ServerEvent {
+  type?: string;
+  item_id?: string;
+  transcript?: string;
+  stable?: string;
+  unstable?: string;
+  rev?: number;
+  error?: { message?: string };
+  audio_ms?: number;
+  speech?: number;
+  turn?: number;
+  p_end_of_turn?: number;
+  timings?: Record<string, number>;
+}
+
+const WS_PROTOCOL: Record<string, string> = { "https:": "wss:", "http:": "ws:" };
+
+export function realtimeUrl(baseUrl: string | undefined, model: string): string {
+  const base = (baseUrl ?? "http://127.0.0.1:8700/v1").replace(/\/+$/, "");
+  const url = new URL(`${base}/realtime`);
+  url.protocol = WS_PROTOCOL[url.protocol] ?? url.protocol;
+  url.searchParams.set("model", model);
+  return url.toString();
+}
+
+interface LocalSegment {
+  id: string;
+  itemId: string | null;
+  /** The latest partial, kept to attach a late `turn.text` score to it. */
+  lastPartial?: { rev: number; event: StreamingTranscriptionEvent };
+}
+
+type SocketFactory = (url: string) => WebSocket;
+
+class RealtimeSession {
+  readonly emitter = new EventEmitter();
+  private socket: WebSocket | null = null;
+  private open = false;
+  private closedByUs = false;
+  private readonly segments: LocalSegment[] = [{ id: v4(), itemId: null }];
+  private readonly byItem = new Map<string, LocalSegment>();
+  private previousCommitted: string | null = null;
+
+  constructor(
+    private readonly url: string,
+    private readonly makeSocket: SocketFactory,
+    private readonly logger: pino.Logger,
+    private readonly language: string | undefined,
+  ) {}
+
+  connect(): Promise<void> {
+    this.closedByUs = false;
+    return new Promise<void>((resolve, reject) => {
+      const ws = this.makeSocket(this.url);
+      this.socket = ws;
+      let settled = false;
+      const settle = (error?: Error) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        if (error) reject(error);
+        else resolve();
+      };
+      const timer = setTimeout(() => {
+        ws.terminate();
+        settle(new Error(`STT stream did not open within ${CONNECT_TIMEOUT_MS} ms`));
+      }, CONNECT_TIMEOUT_MS);
+      ws.on("message", (data, isBinary) => {
+        const ev = isBinary ? null : parseEvent(data.toString());
+        if (!ev) return;
+        if (ev.type === "session.created" && !this.open) {
+          this.open = true;
+          settle();
+          return;
+        }
+        this.handleEvent(ev);
+      });
+      ws.on("error", (err) => {
+        if (this.open) this.emitter.emit("error", err);
+        settle(err);
+      });
+      ws.on("close", (code) => {
+        const wasOpen = this.open;
+        this.open = false;
+        settle(new Error(`STT stream closed before it opened (${code})`));
+        if (wasOpen && !this.closedByUs) {
+          this.emitter.emit("error", new Error(`STT stream closed (${code})`));
+        }
+      });
+    });
+  }
+
+  appendPcm16(chunk: Buffer): void {
+    if (chunk.length > 0) this.send(chunk);
+  }
+
+  commit(): void {
+    const seg = this.current();
+    if (!this.send(JSON.stringify({ type: "input_audio_buffer.commit" }))) return;
+    const previousSegmentId = this.previousCommitted;
+    this.previousCommitted = seg.id;
+    this.segments.push({ id: v4(), itemId: null });
+    this.emitter.emit("committed", { segmentId: seg.id, previousSegmentId });
+  }
+
+  clear(): void {
+    const seg = this.current();
+    if (seg.itemId) this.byItem.delete(seg.itemId);
+    this.segments[this.segments.length - 1] = { id: v4(), itemId: null };
+    if (this.open) this.socket?.send(JSON.stringify({ type: "input_audio_buffer.clear" }));
+  }
+
+  close(): void {
+    this.closedByUs = true;
+    this.open = false;
+    this.socket?.close();
+    this.socket = null;
+  }
+
+  private current(): LocalSegment {
+    return this.segments[this.segments.length - 1]!;
+  }
+
+  private send(data: string | Buffer): boolean {
+    if (!this.socket || !this.open) {
+      this.emitter.emit("error", new Error("STT stream not connected"));
+      return false;
+    }
+    this.socket.send(data);
+    return true;
+  }
+
+  /** The segment of a server item; a new item belongs to the oldest segment without one. */
+  private segmentFor(itemId: string | undefined): LocalSegment | null {
+    if (!itemId) return null;
+    const known = this.byItem.get(itemId);
+    if (known) return known;
+    const next = this.segments.find((s) => s.itemId === null);
+    if (!next) return null;
+    next.itemId = itemId;
+    this.byItem.set(itemId, next);
+    return next;
+  }
+
+  private handleEvent(ev: ServerEvent): void {
+    switch (ev.type) {
+      case "transcript.partial":
+        return this.onPartial(ev);
+      case "transcript.completed":
+        return this.onCompleted(ev);
+      case "turn.text":
+        return this.onTurnText(ev);
+      case "turn.signal":
+        return this.onTurnSignal(ev);
+      case "input_audio_buffer.committed":
+        this.segmentFor(ev.item_id);
+        return;
+      case "error":
+        this.emitter.emit(
+          "error",
+          new Error(`STT stream: ${ev.error?.message ?? "unknown error"}`),
+        );
+        return;
+      default:
+        return;
+    }
+  }
+
+  private onPartial(ev: ServerEvent): void {
+    const seg = this.segmentFor(ev.item_id);
+    if (!seg) return;
+    const stable = ev.stable ?? "";
+    const unstable = ev.unstable ?? "";
+    const event: StreamingTranscriptionEvent = {
+      segmentId: seg.id,
+      transcript: [stable, unstable].filter(Boolean).join(" "),
+      isFinal: false,
+      stable,
+      unstable,
+      ...(this.language ? { language: this.language } : {}),
+    };
+    seg.lastPartial = { rev: ev.rev ?? 0, event };
+    this.emitter.emit("transcript", event);
+  }
+
+  private onCompleted(ev: ServerEvent): void {
+    const seg = this.segmentFor(ev.item_id);
+    if (!seg) return;
+    const transcript = ev.transcript ?? "";
+    this.logger.debug(
+      { segmentId: seg.id, timings: ev.timings, chars: transcript.length },
+      "Realtime transcription complete",
+    );
+    const event: StreamingTranscriptionEvent = {
+      segmentId: seg.id,
+      transcript,
+      isFinal: true,
+      ...(this.language ? { language: this.language } : {}),
+      isLowConfidence: !transcript.trim(),
+    };
+    this.emitter.emit("transcript", event);
+    const i = this.segments.indexOf(seg);
+    if (i >= 0 && i < this.segments.length - 1) this.segments.splice(i, 1);
+    if (seg.itemId) this.byItem.delete(seg.itemId);
+  }
+
+  private onTurnText(ev: ServerEvent): void {
+    const last = ev.item_id ? this.byItem.get(ev.item_id)?.lastPartial : undefined;
+    if (!last || last.rev !== ev.rev || typeof ev.p_end_of_turn !== "number") return;
+    this.emitter.emit("transcript", { ...last.event, pEndOfTurn: ev.p_end_of_turn });
+  }
+
+  private onTurnSignal(ev: ServerEvent): void {
+    if (typeof ev.speech !== "number" || typeof ev.turn !== "number") return;
+    const signal: StreamingTurnSignalEvent = {
+      speech: ev.speech,
+      turn: ev.turn,
+      atMs: ev.audio_ms ?? 0,
+    };
+    this.emitter.emit("turn_signal", signal);
+  }
+}
+
+function parseEvent(text: string): ServerEvent | null {
+  try {
+    const value: unknown = JSON.parse(text);
+    return typeof value === "object" && value !== null ? (value as ServerEvent) : null;
+  } catch {
+    return null;
+  }
+}
+
+export class RealtimeSTT implements SpeechToTextProvider {
+  public readonly id = "openai" as const;
+  private readonly logger: pino.Logger;
+
+  constructor(
+    private readonly config: STTConfig,
+    parentLogger: pino.Logger,
+    private readonly makeSocket: SocketFactory = (url) => new WebSocket(url),
+  ) {
+    this.logger = parentLogger.child({
+      module: "agent",
+      provider: "openai",
+      component: "stt-realtime",
+    });
+    this.logger.info(
+      { model: config.model, url: realtimeUrl(config.baseUrl, config.model ?? "") },
+      "STT (realtime stream) initialized",
+    );
+  }
+
+  public createSession(params: {
+    logger: pino.Logger;
+    language?: string;
+    prompt?: string;
+  }): StreamingTranscriptionSession {
+    const session = new RealtimeSession(
+      realtimeUrl(this.config.baseUrl, this.config.model ?? ""),
+      this.makeSocket,
+      params.logger.child({ provider: "openai", component: "stt-realtime-session" }),
+      params.language,
+    );
+    return {
+      requiredSampleRate: REALTIME_SAMPLE_RATE,
+      segmentsItself: true,
+      connect: () => session.connect(),
+      appendPcm16: (chunk: Buffer) => session.appendPcm16(chunk),
+      commit: () => session.commit(),
+      clear: () => session.clear(),
+      close: () => session.close(),
+      on(event: string, handler: (...args: never[]) => void) {
+        session.emitter.on(event, handler as (...args: unknown[]) => void);
+        return undefined;
+      },
+    };
+  }
+}
