@@ -50,6 +50,16 @@ Done today, in order: stutter (1.2 s prebuffer, `voice_tts.stream` timing, playb
 `voice_playback_report` to `$PASEO_HOME/voice-journal/playback/<date>.jsonl`), echo guard,
 escalation, decider retune, agent-home.
 
+- **Decider never fired live** (found 12:30Z): every turn showed `endpointingMs` 1000. voxswap
+  sends `turn.signal` only when the turn probability moves by 0.05 or speech crosses 0.5
+  (`voxswap/realtime.py` `TurnConnection`), so in steady quiet no event arrived to re-check the
+  600 ms floor; the offline eval fed every 40 ms frame and missed it. Fixed: a timer re-checks
+  once the quiet is long enough. Also: a partial re-sent with the same words keeps its Namo
+  score. Each turn now logs `voice_turn.decider` (signals, scored texts, turnP, textP, quietMs,
+  maxQuietTurnP, early), the data for the 600 vs 800 ms decision. A replayed live turn gave
+  35 signals in 8.8 s, Namo 0.9999 at the end, SAVA turn 0.75: SAVA may be the usual blocker on
+  phone audio.
+
 ### Open decisions
 
 - App prebuffer (1.2 s) once the TTS speed lead's audio.cpp Q8_0 talker goes live (staged by

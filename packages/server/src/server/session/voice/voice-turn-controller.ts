@@ -551,6 +551,7 @@ export function createVoiceTurnController(params: {
     const endedAt = Date.now();
     const early = endedEarly;
     endedEarly = false;
+    if (decider) params.logger.info({ ...decider.summary(), early }, "voice_turn.decider");
     decider?.reset();
 
     state = { status: "listening" };

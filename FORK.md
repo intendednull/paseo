@@ -100,6 +100,7 @@ The commit trailers are authoritative; this is the summary.
 | feat(voice): the composer stays usable in voice mode                       | upstream keeps the composer live in voice mode                        |
 | feat(voice): track what was heard within a playing chunk                   | upstream tracks heard speech below chunk granularity                  |
 | fix(app): hand the next voice chunk to native before the current ends      | upstream's native PCM playback has no join underruns                  |
+| fix(voice): the end-of-turn decider re-checks in steady quiet              | upstream's end-of-turn decider handles change-only signals            |
 
 ## Branches
 
