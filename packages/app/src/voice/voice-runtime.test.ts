@@ -75,6 +75,7 @@ function createServerInfo(): DaemonServerInfo {
 function createRuntime(options?: {
   engine?: AudioEngine;
   getServerInfo?: (serverId: string) => DaemonServerInfo | null;
+  playbackPrebufferSeconds?: number;
 }) {
   const engine = options?.engine ?? createAudioEngineMock();
   const deactivateKeepAwake = vi.fn().mockResolvedValue(undefined);
@@ -84,6 +85,7 @@ function createRuntime(options?: {
     activateKeepAwake: vi.fn().mockResolvedValue(undefined),
     deactivateKeepAwake,
     loadThinkingCue: loadPreloadedCue,
+    playbackPrebufferSeconds: options?.playbackPrebufferSeconds ?? 0,
   });
 
   return { runtime, engine, deactivateKeepAwake };
@@ -187,6 +189,31 @@ describe("voice runtime", () => {
     expect(engine.stop).toHaveBeenCalled();
     expect(engine.clearQueue).toHaveBeenCalled();
     expect(vi.mocked(engine.duck).mock.calls.at(-1)).toEqual([false]);
+  });
+
+  it("holds a reply until 1.2 s is buffered, so the slow start of synthesis can't underrun", async () => {
+    const adapter = createSessionAdapter();
+    const engine = createAudioEngineMock();
+    vi.mocked(engine.play).mockImplementation(() => new Promise<number>(() => {}));
+    const { runtime } = createRuntime({ engine, playbackPrebufferSeconds: 1.2 });
+    runtime.registerSession(adapter);
+    await runtime.startVoice("server-1", "agent-1");
+    vi.mocked(engine.play).mockClear();
+    const secondOfPcm = Buffer.alloc(48000).toString("base64"); // 1 s at 24 kHz
+    const chunk = (index: number) => ({
+      ...createAudioPayload({
+        id: `c${index}`,
+        groupId: "g",
+        chunkIndex: index,
+        isLastChunk: false,
+      }),
+      audio: index === 0 ? Buffer.alloc(38400).toString("base64") : secondOfPcm, // 0.8 s, then 1 s
+    });
+    runtime.handleAudioOutput("server-1", chunk(0));
+    await Promise.resolve();
+    expect(engine.play).not.toHaveBeenCalled();
+    runtime.handleAudioOutput("server-1", chunk(1));
+    await vi.waitFor(() => expect(engine.play).toHaveBeenCalledTimes(1));
   });
 
   it("starts playback on the first chunk before isLastChunk arrives", async () => {

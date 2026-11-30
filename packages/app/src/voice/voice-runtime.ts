@@ -15,6 +15,16 @@ const THINKING_TONE_REPEAT_GAP_MS = 350;
  * silence has outlasted those gaps.
  */
 const THINKING_TONE_MIN_SILENCE_MS = 1500;
+/**
+ * A reply starts playing once this much of it is buffered, or its last chunk has arrived. Qwen3-TTS
+ * makes the first half-second fast (RTF about 0.7) and the next one slower than real time (about
+ * 1.1) before it settles at about 0.85, so starting on the 0.8 s first chunk let the player run
+ * dry right after the first words: the stutter at the start of replies (measured 2026-11-30).
+ * It costs about 0.35 s before the first word; the operator prefers smooth.
+ */
+const PLAYBACK_PREBUFFER_SECONDS = 1.2;
+/** Start anyway this long after a reply's first chunk, so a stalled stream doesn't hold audio. */
+const PLAYBACK_PREBUFFER_MAX_WAIT_MS = 1500;
 const DISPLAY_VOLUME_PUBLISH_INTERVAL_MS = 120;
 const DISPLAY_VOLUME_CHANGE_EPSILON = 0.02;
 const DISPLAY_VOLUME_ATTACK = 0.35;
@@ -72,6 +82,8 @@ export interface VoiceRuntimeDeps {
   activateKeepAwake(tag: string): Promise<void>;
   deactivateKeepAwake(tag: string): Promise<void>;
   loadThinkingCue(): Promise<ThinkingCue>;
+  /** Override the reply prebuffer (seconds); tests use 0 to play on the first chunk. */
+  playbackPrebufferSeconds?: number;
 }
 
 interface RuntimeSessionState {
@@ -115,6 +127,9 @@ interface StreamingPlaybackGroup {
   finalChunkIndex: number | null;
   started: boolean;
   ackedChunkIds: Set<string>;
+  /** When the first chunk arrived, for the prebuffer's wait limit. */
+  firstChunkAt: number;
+  prebufferTimer: ReturnType<typeof setTimeout> | null;
 }
 
 interface RuntimePlaybackState {
@@ -313,6 +328,8 @@ export function createVoiceRuntime(deps: VoiceRuntimeDeps): VoiceRuntime {
   }
 
   function resetPlaybackState(): void {
+    for (const group of playback.groups.values())
+      if (group.prebufferTimer) clearTimeout(group.prebufferTimer);
     playback.generation += 1;
     playback.groups.clear();
     playback.orderedGroupIds = [];
@@ -361,6 +378,34 @@ export function createVoiceRuntime(deps: VoiceRuntimeDeps): VoiceRuntime {
     await activeSession.adapter.audioPlayed(chunkId);
   }
 
+  /**
+   * Whether a reply that hasn't started has enough buffered to play through the slow start of
+   * synthesis. Counts contiguous PCM from the next chunk; other formats arrive whole.
+   */
+  function prebufferReady(group: StreamingPlaybackGroup, serverId: string): boolean {
+    if (group.finalChunkIndex !== null) return true;
+    const waited = Date.now() - group.firstChunkAt;
+    if (waited >= PLAYBACK_PREBUFFER_MAX_WAIT_MS) return true;
+    let seconds = 0;
+    for (let index = group.nextChunkToPlay; ; index += 1) {
+      const chunk = group.chunks.get(index);
+      if (!chunk) break;
+      const rate = /audio\/pcm/.test(chunk.source.type)
+        ? Number(/rate=(\d+)/.exec(chunk.source.type)?.[1] ?? 24000)
+        : null;
+      if (rate === null) return true;
+      seconds += chunk.source.size / 2 / rate;
+    }
+    if (seconds >= (deps.playbackPrebufferSeconds ?? PLAYBACK_PREBUFFER_SECONDS)) return true;
+    if (!group.prebufferTimer) {
+      group.prebufferTimer = setTimeout(() => {
+        group.prebufferTimer = null;
+        void processPlaybackQueue(serverId);
+      }, PLAYBACK_PREBUFFER_MAX_WAIT_MS - waited);
+    }
+    return false;
+  }
+
   async function processPlaybackQueue(serverId: string): Promise<void> {
     if (playback.processing) {
       return;
@@ -392,6 +437,9 @@ export function createVoiceRuntime(deps: VoiceRuntimeDeps): VoiceRuntime {
           continue;
         }
 
+        if (group.shouldPlay && !group.started && !prebufferReady(group, serverId)) {
+          return;
+        }
         group.chunks.delete(group.nextChunkToPlay);
 
         if (group.shouldPlay && !group.started && group.isVoiceMode) {
@@ -715,6 +763,8 @@ export function createVoiceRuntime(deps: VoiceRuntimeDeps): VoiceRuntime {
           finalChunkIndex: null,
           started: false,
           ackedChunkIds: new Set(),
+          firstChunkAt: Date.now(),
+          prebufferTimer: null,
         };
         playback.groups.set(groupId, group);
         playback.orderedGroupIds.push(groupId);
