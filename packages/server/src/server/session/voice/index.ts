@@ -112,6 +112,7 @@ export class VoiceSessions {
         return voice.handleSetVoiceMode(message.enabled, message.agentId, message.requestId, {
           voiceAgent: message.voiceAgent === true,
           softBargeIn: message.softBargeIn === true,
+          partialCaptions: message.partialCaptions === true,
         });
       case "dictation_stream_start":
         return voice.handleDictationStreamStart(message);
@@ -135,6 +136,7 @@ function isVoiceOutput(message: SessionOutboundMessage): boolean {
     case "audio_output":
     case "transcription_result":
     case "voice_input_state":
+    case "voice_partial_transcript":
     case "set_voice_mode_response":
     case "dictation_stream_ack":
     case "dictation_stream_partial":

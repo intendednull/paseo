@@ -55,6 +55,8 @@ export interface VoiceRuntimeTelemetrySnapshot {
   volume: number;
   isSpeaking: boolean;
   segmentDuration: number;
+  /** The user's words so far, from a streaming STT; null when there is nothing live. */
+  caption: { stable: string; unstable: string } | null;
 }
 
 export interface VoiceSessionAdapter {
@@ -144,6 +146,7 @@ const INITIAL_TELEMETRY: VoiceRuntimeTelemetrySnapshot = {
   volume: 0,
   isSpeaking: false,
   segmentDuration: 0,
+  caption: null,
 };
 
 let nextVoiceRuntimeInstanceId = 1;
@@ -167,7 +170,9 @@ function telemetryEqual(
   return (
     left.volume === right.volume &&
     left.isSpeaking === right.isSpeaking &&
-    left.segmentDuration === right.segmentDuration
+    left.segmentDuration === right.segmentDuration &&
+    left.caption?.stable === right.caption?.stable &&
+    left.caption?.unstable === right.caption?.unstable
   );
 }
 
@@ -190,6 +195,8 @@ export interface VoiceRuntime {
   onAssistantAudioStarted(serverId: string): void;
   onAssistantAudioFinished(serverId: string): void;
   onTranscriptionResult(serverId: string, text: string): void;
+  /** Live words from a streaming STT while the user talks; the transcription result clears it. */
+  onPartialCaption(serverId: string, caption: { stable: string; unstable: string }): void;
   /**
    * `bargeIn` comes from a daemon that honours soft barge-in: "pending" ducks playback, then
    * "committed" stops it or "dismissed" restores it. Without it, speech stops playback at once.
@@ -908,10 +915,17 @@ export function createVoiceRuntime(deps: VoiceRuntimeDeps): VoiceRuntime {
       reconcileCue();
     },
 
+    onPartialCaption(serverId, caption) {
+      if (serverId !== state.snapshot.activeServerId || !state.snapshot.isVoiceMode) return;
+      const live = caption.stable || caption.unstable ? caption : null;
+      patchTelemetry((prev) => ({ ...prev, caption: live }));
+    },
+
     onTranscriptionResult(serverId, text) {
       if (serverId !== state.snapshot.activeServerId || !state.snapshot.isVoiceMode) {
         return;
       }
+      patchTelemetry((prev) => ({ ...prev, caption: null }));
 
       if (text.trim()) {
         // The voice agent answers in speech; nothing waits on a turn.

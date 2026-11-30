@@ -725,3 +725,39 @@ describe("VoiceSession end-of-turn decider", () => {
     await voiceSession.cleanup();
   });
 });
+
+describe("VoiceSession live caption", () => {
+  test("streams the turn's words to a client that asked, and only to it", async () => {
+    const run = async (partialCaptions: boolean) => {
+      const { voiceSession, detector, sttSession, host } = createVoiceSession();
+      await voiceSession.handleSetVoiceMode(true, VOICE_AGENT_ID, undefined, { partialCaptions });
+      detector.emit("speech_started");
+      await settle();
+      sttSession.emitTranscript({
+        segmentId: "a",
+        transcript: "Push the branch",
+        isFinal: false,
+        stable: "Push the",
+        unstable: "branch",
+      } as never);
+      sttSession.emitTranscript({ segmentId: "a", transcript: "Push the branch.", isFinal: true });
+      sttSession.emitTranscript({
+        segmentId: "b",
+        transcript: "to origin",
+        isFinal: false,
+        stable: "to",
+        unstable: "origin",
+      } as never);
+      await voiceSession.cleanup();
+      return host.emitted.flatMap((message) =>
+        message.type === "voice_partial_transcript" ? [message.payload] : [],
+      );
+    };
+    expect(await run(false)).toEqual([]);
+    expect(await run(true)).toEqual([
+      { stable: "Push the", unstable: "branch" },
+      { stable: "Push the branch.", unstable: "" },
+      { stable: "Push the branch. to", unstable: "origin" },
+    ]);
+  });
+});

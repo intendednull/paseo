@@ -255,6 +255,8 @@ export class VoiceSession {
   private readonly latency: TurnLatencyRecorder;
   /** The client ducks on speech over playback and waits for us to commit or dismiss. */
   private softBargeIn = false;
+  /** The client shows a live caption of the user's words (streaming STT only). */
+  private partialCaptions = false;
   /** VAD: the user is speaking now (speechInProgress lasts until the transcript). */
   private userSpeaking = false;
   /** Speech started over playback; playback is ducked until it is committed or dismissed. */
@@ -448,6 +450,15 @@ export class VoiceSession {
     return null;
   }
 
+  /** What the client can do in voice mode; off when voice mode is. */
+  private applyClientVoiceOptions(
+    enabled: boolean,
+    options: { softBargeIn?: boolean; partialCaptions?: boolean },
+  ): void {
+    this.softBargeIn = enabled && options.softBargeIn === true;
+    this.partialCaptions = enabled && options.partialCaptions === true;
+  }
+
   /**
    * Handle voice mode toggle
    */
@@ -455,10 +466,10 @@ export class VoiceSession {
     enabled: boolean,
     agentId?: string,
     requestId?: string,
-    options: { voiceAgent?: boolean; softBargeIn?: boolean } = {},
+    options: { voiceAgent?: boolean; softBargeIn?: boolean; partialCaptions?: boolean } = {},
   ): Promise<void> {
     const wantsVoiceAgent = options.voiceAgent === true;
-    this.softBargeIn = enabled && options.softBargeIn === true;
+    this.applyClientVoiceOptions(enabled, options);
     const startedAt = Date.now();
     try {
       this.sessionLogger.info(
@@ -810,6 +821,10 @@ export class VoiceSession {
       ...(this.turnDeciderSettings ? { turnDecider: this.turnDeciderSettings() } : {}),
       callbacks: {
         onSpeechOnset: () => this.handleVoiceSpeechOnset(),
+        onCaption: (caption) => {
+          if (this.partialCaptions)
+            this.emit({ type: "voice_partial_transcript", payload: caption });
+        },
         onSpeechOnsetDropped: () => this.handleVoiceSpeechOnsetDropped(),
         onSpeechStarted: async () => {
           // Voice STT providers return final transcripts only. Use the detector's

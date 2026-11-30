@@ -319,6 +319,7 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
         const response = await client.setVoiceMode(enabled, agentId, {
           voiceAgent: enabled,
           softBargeIn: enabled,
+          partialCaptions: enabled,
         });
         return response.voiceAgentId ? { voiceAgentId: response.voiceAgentId } : undefined;
       },
@@ -652,6 +653,11 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
       );
     });
 
+    const unsubVoicePartial = client.on("voice_partial_transcript", (message) => {
+      if (message.type !== "voice_partial_transcript") return;
+      voiceRuntime?.onPartialCaption(serverId, message.payload);
+    });
+
     const unsubTerminalAttention = onFeed("terminal_attention_required", (message) => {
       if (message.type !== "terminal_attention_required") {
         return;
@@ -687,6 +693,7 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
       unsubActivity();
       unsubTranscription();
       unsubVoiceInputState();
+      unsubVoicePartial();
       unsubTerminalAttention();
     };
   }, [

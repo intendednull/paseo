@@ -1,7 +1,7 @@
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
-import { Pressable, View } from "react-native";
+import { Pressable, Text, View } from "react-native";
 import { StyleSheet, useUnistyles } from "react-native-unistyles";
 import { Mic, MicOff, Square } from "lucide-react-native";
 import { FOOTER_HEIGHT } from "@/constants/layout";
@@ -26,7 +26,7 @@ export function RealtimeVoiceOverlay({
 }: RealtimeVoiceOverlayProps) {
   const { theme } = useUnistyles();
   const { t } = useTranslation();
-  const { volume, isSpeaking } = useVoiceTelemetry();
+  const { volume, isSpeaking, caption } = useVoiceTelemetry();
   const muteButtonStyle = useMemo(
     () => [
       styles.actionButton,
@@ -43,12 +43,31 @@ export function RealtimeVoiceOverlay({
   return (
     <View style={styles.container}>
       <View style={styles.meterContainer}>
-        <VolumeMeter
-          volume={volume}
-          isMuted={isMuted}
-          isSpeaking={isSpeaking}
-          orientation="horizontal"
-        />
+        {caption ? (
+          // The user's words as a streaming STT hears them; the dim tail may still change.
+          <Text
+            numberOfLines={2}
+            ellipsizeMode="head"
+            style={styles.caption}
+            accessibilityLiveRegion="polite"
+            testID="voice-live-caption"
+          >
+            {caption.stable}
+            {caption.unstable ? (
+              <Text style={styles.captionUnstable}>
+                {caption.stable ? " " : ""}
+                {caption.unstable}
+              </Text>
+            ) : null}
+          </Text>
+        ) : (
+          <VolumeMeter
+            volume={volume}
+            isMuted={isMuted}
+            isSpeaking={isSpeaking}
+            orientation="horizontal"
+          />
+        )}
       </View>
 
       <View style={styles.actionsContainer}>
@@ -109,6 +128,15 @@ const styles = StyleSheet.create((theme) => ({
     flex: 1,
     alignItems: "center",
     justifyContent: "center",
+  },
+  caption: {
+    color: theme.colors.foreground,
+    fontSize: theme.fontSize.sm,
+    paddingHorizontal: theme.spacing[2],
+  },
+  captionUnstable: {
+    fontStyle: "italic",
+    opacity: 0.6,
   },
   actionsContainer: {
     flexDirection: "row",

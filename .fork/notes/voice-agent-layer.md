@@ -120,6 +120,11 @@ the voice agent's tools.
   - **Live:** about 1 s a check once warm, 3 s cold. The first prompt flagged answers given from
     the session's report and from the voice agent's own reads, so both are now in the prompt; the
     remaining borderline case (an offer to ask the session) is a rule too.
+- Live caption: with a streaming STT, the controller joins the turn's finals with the current
+  partial (`onCaption`), and the daemon sends `voice_partial_transcript {stable, unstable}` to
+  clients that set `set_voice_mode.partialCaptions`. The voice overlay shows it in place of the
+  volume meter, the unstable tail dim and italic, until the final arrives. Partials never reach
+  the voice agent as messages: a message would start a Claude turn while the user is still talking.
 - One `voice_turn.latency` log line per turn, back-dated to the true end of speech
   (`speech_stopped` minus the detector's 1 s window). Fields: endpointing, STT, deliver, agent
   (input to first speak), TTS (first speak to first audio, queue wait included) and end to end.

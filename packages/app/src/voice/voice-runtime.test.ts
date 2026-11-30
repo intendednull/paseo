@@ -139,6 +139,20 @@ describe("voice runtime", () => {
     expect(adapter.setAssistantAudioPlaying).toHaveBeenCalledWith(true);
   });
 
+  it("shows a live caption until the transcript arrives", async () => {
+    const adapter = createSessionAdapter();
+    const { runtime } = createRuntime();
+    runtime.registerSession(adapter);
+    await runtime.startVoice("server-1", "agent-1");
+    runtime.onPartialCaption("server-1", { stable: "Push the", unstable: "branch" });
+    expect(runtime.getTelemetrySnapshot().caption).toEqual({
+      stable: "Push the",
+      unstable: "branch",
+    });
+    runtime.onTranscriptionResult("server-1", "Push the branch.");
+    expect(runtime.getTelemetrySnapshot().caption).toBeNull();
+  });
+
   it("ducks on a pending barge-in and stops only when the daemon commits it", async () => {
     const adapter = createSessionAdapter();
     const engine = createAudioEngineMock();

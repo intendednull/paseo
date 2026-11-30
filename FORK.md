@@ -85,6 +85,7 @@ The commit trailers are authoritative; this is the summary.
 | feat(voice): tell the voice agent which relays the user never heard        | upstream tracks undelivered voice relays                       |
 | feat(voice): check replies that passed nothing to the session              | upstream checks its voice agent's missed delegations           |
 | fix(app): duck native voice playback within a second                       | upstream's native engine has output volume or short chunks     |
+| feat(voice): a live caption of the user's words in voice mode              | upstream shows streaming partials in voice mode                |
 
 ## Branches
 

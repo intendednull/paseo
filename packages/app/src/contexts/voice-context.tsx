@@ -39,6 +39,7 @@ const EMPTY_TELEMETRY: VoiceRuntimeTelemetrySnapshot = {
   volume: 0,
   isSpeaking: false,
   segmentDuration: 0,
+  caption: null,
 };
 
 const VoiceRuntimeContext = createContext<VoiceRuntime | null>(null);
