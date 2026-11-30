@@ -9,6 +9,7 @@ import Check from "lucide-react-native/icons/check";
 import Mic from "lucide-react-native/icons/mic";
 import Pencil from "lucide-react-native/icons/pencil";
 import { useTranslation } from "react-i18next";
+import { LiveCaption } from "@/components/live-caption";
 import { VolumeMeter } from "./volume-meter";
 import { FOOTER_HEIGHT } from "@/constants/layout";
 import type { DictationStatus } from "@/hooks/use-dictation";
@@ -185,15 +186,6 @@ export function DictationOverlay({
     () => [overlayStyles.transcriptText, { color: theme.colors.accentForeground, opacity: 0.95 }],
     [theme.colors.accentForeground],
   );
-  // Live text from a streaming STT while the user talks: tentative until the final replaces it.
-  const overlayLiveTextStyle = useMemo(
-    () => [
-      overlayStyles.transcriptText,
-      overlayStyles.liveText,
-      { color: theme.colors.accentForeground },
-    ],
-    [theme.colors.accentForeground],
-  );
   const liveText = transcript?.trim() ?? "";
   const overlayRetryButtonStyle = useMemo(
     () => [overlayStyles.actionButton, { backgroundColor: theme.colors.accentForeground }],
@@ -205,94 +197,89 @@ export function DictationOverlay({
     return null;
   }
 
+  const showLiveText = Boolean(liveText) && !isFailed && status !== "paused";
   return (
-    <View style={containerStyle}>
-      <Pressable
-        onPress={handleCancel}
-        disabled={actionsDisabled && !isFailed}
-        accessibilityRole="button"
-        accessibilityLabel={t("message.dictation.cancel")}
-        style={overlayCancelButtonStyle}
-      >
-        <X size={theme.iconSize.lg} color={theme.colors.accentForeground} strokeWidth={2.5} />
-      </Pressable>
+    <View style={overlayStyles.stack}>
+      {showLiveText ? (
+        <LiveCaption stable="" unstable={liveText} testID="dictation-live-text" />
+      ) : null}
+      <View style={containerStyle}>
+        <Pressable
+          onPress={handleCancel}
+          disabled={actionsDisabled && !isFailed}
+          accessibilityRole="button"
+          accessibilityLabel={t("message.dictation.cancel")}
+          style={overlayCancelButtonStyle}
+        >
+          <X size={theme.iconSize.lg} color={theme.colors.accentForeground} strokeWidth={2.5} />
+        </Pressable>
 
-      <View style={overlayStyles.centerContainer}>
-        <View style={overlayStyles.meterRow}>
-          <VolumeMeter
-            volume={volume}
-            isMuted={false}
-            isSpeaking={false}
-            orientation="horizontal"
-            color={theme.colors.accentForeground}
-          />
-          <Text style={overlayTimerTextStyle}>{formatDuration(duration)}</Text>
-        </View>
-        {liveText && !isFailed && status !== "paused" ? (
-          <Text
-            numberOfLines={3}
-            ellipsizeMode="head"
-            style={overlayLiveTextStyle}
-            accessibilityLiveRegion="polite"
-            testID="dictation-live-text"
-          >
-            {liveText}
-          </Text>
-        ) : null}
-        {status === "paused" ? (
-          <Text numberOfLines={2} style={overlayTranscriptTextStyle}>
-            {t("message.dictation.paused")}
-          </Text>
-        ) : null}
-        {isFailed ? (
-          <Text numberOfLines={2} style={overlayTranscriptTextStyle}>
-            {errorText
-              ? t("message.dictation.failed", { error: errorText })
-              : t("message.dictation.failedRetry")}
-          </Text>
-        ) : null}
-      </View>
-
-      <View style={overlayStyles.actionButtonsContainer}>
-        {actionsDisabled ? (
-          <View style={overlayStyles.loadingContainer}>
-            <LoadingSpinner size="small" color={theme.colors.accentForeground} />
+        <View style={overlayStyles.centerContainer}>
+          <View style={overlayStyles.meterRow}>
+            <VolumeMeter
+              volume={volume}
+              isMuted={false}
+              isSpeaking={false}
+              orientation="horizontal"
+              color={theme.colors.accentForeground}
+            />
+            <Text style={overlayTimerTextStyle}>{formatDuration(duration)}</Text>
           </View>
-        ) : null}
-        {!actionsDisabled && isFailed ? (
-          <Pressable
-            onPress={onRetry}
-            accessibilityRole="button"
-            accessibilityLabel={t("message.dictation.retry")}
-            style={overlayRetryButtonStyle}
-          >
-            <RefreshCcw size={theme.iconSize.lg} color={theme.colors.accent} strokeWidth={2.5} />
-          </Pressable>
-        ) : null}
-        {!actionsDisabled && !isFailed ? (
-          <>
+          {status === "paused" ? (
+            <Text numberOfLines={2} style={overlayTranscriptTextStyle}>
+              {t("message.dictation.paused")}
+            </Text>
+          ) : null}
+          {isFailed ? (
+            <Text numberOfLines={2} style={overlayTranscriptTextStyle}>
+              {errorText
+                ? t("message.dictation.failed", { error: errorText })
+                : t("message.dictation.failedRetry")}
+            </Text>
+          ) : null}
+        </View>
+
+        <View style={overlayStyles.actionButtonsContainer}>
+          {actionsDisabled ? (
+            <View style={overlayStyles.loadingContainer}>
+              <LoadingSpinner size="small" color={theme.colors.accentForeground} />
+            </View>
+          ) : null}
+          {!actionsDisabled && isFailed ? (
             <Pressable
-              onPress={onAccept}
+              onPress={onRetry}
               accessibilityRole="button"
-              accessibilityLabel={t("message.dictation.insert")}
-              style={[overlayStyles.actionButton, OVERLAY_ACCEPT_BUTTON_BG]}
+              accessibilityLabel={t("message.dictation.retry")}
+              style={overlayRetryButtonStyle}
             >
-              <Pencil
-                size={theme.iconSize.lg}
-                color={theme.colors.accentForeground}
-                strokeWidth={2.5}
-              />
+              <RefreshCcw size={theme.iconSize.lg} color={theme.colors.accent} strokeWidth={2.5} />
             </Pressable>
-            <Pressable
-              onPress={onAcceptAndSend}
-              accessibilityRole="button"
-              accessibilityLabel={t("message.dictation.insertAndSend")}
-              style={overlayConfirmButtonStyle}
-            >
-              <ArrowUp size={theme.iconSize.lg} color={theme.colors.accent} strokeWidth={2.5} />
-            </Pressable>
-          </>
-        ) : null}
+          ) : null}
+          {!actionsDisabled && !isFailed ? (
+            <>
+              <Pressable
+                onPress={onAccept}
+                accessibilityRole="button"
+                accessibilityLabel={t("message.dictation.insert")}
+                style={[overlayStyles.actionButton, OVERLAY_ACCEPT_BUTTON_BG]}
+              >
+                <Pencil
+                  size={theme.iconSize.lg}
+                  color={theme.colors.accentForeground}
+                  strokeWidth={2.5}
+                />
+              </Pressable>
+              <Pressable
+                onPress={onAcceptAndSend}
+                accessibilityRole="button"
+                accessibilityLabel={t("message.dictation.insertAndSend")}
+                style={overlayConfirmButtonStyle}
+              >
+                <ArrowUp size={theme.iconSize.lg} color={theme.colors.accent} strokeWidth={2.5} />
+              </Pressable>
+            </>
+          ) : null}
+        </View>
       </View>
     </View>
   );
@@ -369,6 +356,10 @@ const OVERLAY_BUTTON_SIZE = 44;
 const OVERLAY_VERTICAL_PADDING = (FOOTER_HEIGHT - OVERLAY_BUTTON_SIZE) / 2;
 
 const overlayStyles = StyleSheet.create((theme) => ({
+  stack: {
+    width: "100%",
+    gap: theme.spacing[2],
+  },
   container: {
     flexDirection: "row",
     alignItems: "center",
@@ -411,10 +402,6 @@ const overlayStyles = StyleSheet.create((theme) => ({
     textAlign: "center",
     paddingHorizontal: theme.spacing[2],
     opacity: 0.9,
-  },
-  liveText: {
-    fontStyle: "italic",
-    opacity: 0.7,
   },
   actionButtonsContainer: {
     flexDirection: "row",
