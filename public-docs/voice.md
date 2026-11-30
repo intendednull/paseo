@@ -139,17 +139,20 @@ Tune it under `features.voiceMode.turnDecider`:
     "voiceMode": {
       "turnDecider": {
         "enabled": true,
-        "audioThreshold": 0.9,
-        "textThreshold": 0.9,
-        "minQuietMs": 400,
-        "resumeMergeSeconds": 1.5
+        "audioThreshold": 0.95,
+        "textThreshold": 0.95,
+        "minQuietMs": 600,
+        "resumeMergeSeconds": 1.5,
+        "bargeInCancelSeconds": 2
       }
     }
   }
 }
 ```
 
-Lower thresholds or a shorter `minQuietMs` end turns sooner and cut you off more often.
+Lower thresholds or a shorter `minQuietMs` end turns sooner and cut you off more often. `bargeInCancelSeconds` is how long you can talk over the voice agent before it stops its reply
+and its turn (it ducks at once either way). Its own voice heard back through the speaker is
+recognised and ignored.
 
 ## OpenAI Voice Option
 

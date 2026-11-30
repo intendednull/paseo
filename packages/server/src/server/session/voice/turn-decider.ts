@@ -22,15 +22,34 @@ export interface TurnDeciderSettings {
   minQuietMs: number;
   /** Speech this soon after an early end continues the same input. */
   resumeMergeMs: number;
+  /**
+   * Sustained speech over the voice agent's playback this long cancels its turn and speech,
+   * before the transcript (operator, 2026-11-30). It needs a streaming partial that isn't echo.
+   */
+  bargeInCancelMs: number;
 }
 
+/**
+ * Retuned toward waiting after a live mid-thought cut (operator, 2026-11-30: a cut-off is worse
+ * than a few hundred ms). On 120 journal turns: 1 turn cut per 120 (it was 3), 49 of 117 ends
+ * fast, mean wait 839 ms (it was 685; the 1 s rule is 1000). 800 ms of quiet gives no cuts but
+ * a 918 ms mean.
+ */
 export const DEFAULT_TURN_DECIDER_SETTINGS: TurnDeciderSettings = {
   enabled: true,
-  audioThreshold: 0.9,
-  textThreshold: 0.9,
-  minQuietMs: 400,
+  audioThreshold: 0.95,
+  textThreshold: 0.95,
+  minQuietMs: 600,
   resumeMergeMs: 1500,
+  bargeInCancelMs: 2000,
 };
+
+/** What the decider saw when it ended a turn, for the log. */
+export interface TurnEndEvidence {
+  turnP: number;
+  textP: number;
+  quietMs: number;
+}
 
 export interface TurnSignal {
   /** P(the frame holds speech). */
@@ -50,7 +69,7 @@ export class TurnEndDecider {
 
   constructor(
     private readonly settings: TurnDeciderSettings,
-    private readonly endTurn: () => void,
+    private readonly endTurn: (evidence: TurnEndEvidence) => void,
     private readonly now: () => number = Date.now,
   ) {}
 
@@ -88,6 +107,10 @@ export class TurnEndDecider {
     if (this.turnProbability < this.settings.audioThreshold) return;
     if (this.textProbability < this.settings.textThreshold) return;
     this.fired = true;
-    this.endTurn();
+    this.endTurn({
+      turnP: this.turnProbability,
+      textP: this.textProbability,
+      quietMs: this.now() - this.quietSince,
+    });
   }
 }

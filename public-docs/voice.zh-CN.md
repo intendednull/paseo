@@ -110,7 +110,7 @@ Haiku 5.5 `low` 更快：在这台笔记本上约 1 秒开口，Opus 5.5 `low` �
 
 ### 轮次结束
 
-默认情况下，静音 1 秒后轮次结束。如果流式 STT 提供轮次结束信号，音频模型（SAVA）和文本模型（Namo）可以更早结束轮次：两者都要同意，并且你已经安静了 400 毫秒。如果你在 1.5 秒内、语音 Agent 还没开口时接着说，你的话会并入同一个请求。没有这些信号时，仍按 1 秒规则。在 `features.voiceMode.turnDecider` 下调整：
+默认情况下，静音 1 秒后轮次结束。如果流式 STT 提供轮次结束信号，音频模型（SAVA）和文本模型（Namo）可以更早结束轮次：两者都要同意，并且你已经安静了 600 毫秒。如果你在 1.5 秒内、语音 Agent 还没开口时接着说，你的话会并入同一个请求。没有这些信号时，仍按 1 秒规则。在 `features.voiceMode.turnDecider` 下调整：
 
 ```json
 {
@@ -119,17 +119,18 @@ Haiku 5.5 `low` 更快：在这台笔记本上约 1 秒开口，Opus 5.5 `low` �
     "voiceMode": {
       "turnDecider": {
         "enabled": true,
-        "audioThreshold": 0.9,
-        "textThreshold": 0.9,
-        "minQuietMs": 400,
-        "resumeMergeSeconds": 1.5
+        "audioThreshold": 0.95,
+        "textThreshold": 0.95,
+        "minQuietMs": 600,
+        "resumeMergeSeconds": 1.5,
+        "bargeInCancelSeconds": 2
       }
     }
   }
 }
 ```
 
-阈值越低、`minQuietMs` 越短，轮次结束得越早，你被打断的次数也越多。
+阈值越低、`minQuietMs` 越短，轮次结束得越早，你被打断的次数也越多。`bargeInCancelSeconds` 是你压过语音 Agent 说话多久后，它会停止回复并结束它的轮次（无论如何它都会立即压低音量）。从扬声器传回的它自己的声音会被识别并忽略。
 
 ## OpenAI 语音选项 {#openai-voice-option}
 
