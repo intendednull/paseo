@@ -1,11 +1,12 @@
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
-import { Pressable, Text, View } from "react-native";
+import { Pressable, View } from "react-native";
 import { StyleSheet, useUnistyles } from "react-native-unistyles";
 import { Mic, MicOff, Square } from "lucide-react-native";
 import { FOOTER_HEIGHT } from "@/constants/layout";
 import { useVoiceTelemetry } from "@/contexts/voice-context";
+import { LiveCaption } from "./live-caption";
 import { VolumeMeter } from "./volume-meter";
 
 interface RealtimeVoiceOverlayProps {
@@ -41,70 +42,64 @@ export function RealtimeVoiceOverlay({
     [isSwitching],
   );
   return (
-    <View style={styles.container}>
-      <View style={styles.meterContainer}>
-        {caption ? (
-          // The user's words as a streaming STT hears them; the dim tail may still change.
-          <Text
-            numberOfLines={2}
-            ellipsizeMode="head"
-            style={styles.caption}
-            accessibilityLiveRegion="polite"
-            testID="voice-live-caption"
-          >
-            {caption.stable}
-            {caption.unstable ? (
-              <Text style={styles.captionUnstable}>
-                {caption.stable ? " " : ""}
-                {caption.unstable}
-              </Text>
-            ) : null}
-          </Text>
-        ) : (
+    <View style={styles.stack}>
+      {caption ? (
+        <LiveCaption
+          stable={caption.stable}
+          unstable={caption.unstable}
+          testID="voice-live-caption"
+        />
+      ) : null}
+      <View style={styles.container}>
+        <View style={styles.meterContainer}>
           <VolumeMeter
             volume={volume}
             isMuted={isMuted}
             isSpeaking={isSpeaking}
             orientation="horizontal"
           />
-        )}
-      </View>
+        </View>
 
-      <View style={styles.actionsContainer}>
-        <Pressable
-          onPress={onToggleMute}
-          disabled={isSwitching}
-          accessibilityRole="button"
-          accessibilityLabel={
-            isMuted ? t("realtimeVoice.actions.unmute") : t("realtimeVoice.actions.mute")
-          }
-          style={muteButtonStyle}
-        >
-          {isMuted ? (
-            <MicOff size={theme.iconSize.lg} color={theme.colors.palette.white} strokeWidth={2.5} />
-          ) : (
-            <Mic size={theme.iconSize.lg} color={theme.colors.foreground} strokeWidth={2.5} />
-          )}
-        </Pressable>
+        <View style={styles.actionsContainer}>
+          <Pressable
+            onPress={onToggleMute}
+            disabled={isSwitching}
+            accessibilityRole="button"
+            accessibilityLabel={
+              isMuted ? t("realtimeVoice.actions.unmute") : t("realtimeVoice.actions.mute")
+            }
+            style={muteButtonStyle}
+          >
+            {isMuted ? (
+              <MicOff
+                size={theme.iconSize.lg}
+                color={theme.colors.palette.white}
+                strokeWidth={2.5}
+              />
+            ) : (
+              <Mic size={theme.iconSize.lg} color={theme.colors.foreground} strokeWidth={2.5} />
+            )}
+          </Pressable>
 
-        <Pressable
-          onPress={onStop}
-          disabled={isSwitching}
-          accessibilityRole="button"
-          accessibilityLabel={t("realtimeVoice.actions.stop")}
-          style={stopButtonStyle}
-        >
-          {isSwitching ? (
-            <LoadingSpinner size="small" color={theme.colors.palette.white} />
-          ) : (
-            <Square
-              size={theme.iconSize.lg}
-              color={theme.colors.palette.white}
-              fill={theme.colors.palette.white}
-              strokeWidth={2.5}
-            />
-          )}
-        </Pressable>
+          <Pressable
+            onPress={onStop}
+            disabled={isSwitching}
+            accessibilityRole="button"
+            accessibilityLabel={t("realtimeVoice.actions.stop")}
+            style={stopButtonStyle}
+          >
+            {isSwitching ? (
+              <LoadingSpinner size="small" color={theme.colors.palette.white} />
+            ) : (
+              <Square
+                size={theme.iconSize.lg}
+                color={theme.colors.palette.white}
+                fill={theme.colors.palette.white}
+                strokeWidth={2.5}
+              />
+            )}
+          </Pressable>
+        </View>
       </View>
     </View>
   );
@@ -129,14 +124,9 @@ const styles = StyleSheet.create((theme) => ({
     alignItems: "center",
     justifyContent: "center",
   },
-  caption: {
-    color: theme.colors.foreground,
-    fontSize: theme.fontSize.sm,
-    paddingHorizontal: theme.spacing[2],
-  },
-  captionUnstable: {
-    fontStyle: "italic",
-    opacity: 0.6,
+  stack: {
+    width: "100%",
+    gap: theme.spacing[2],
   },
   actionsContainer: {
     flexDirection: "row",

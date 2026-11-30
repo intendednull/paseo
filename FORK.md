@@ -87,6 +87,7 @@ The commit trailers are authoritative; this is the summary.
 | fix(app): duck native voice playback within a second                       | upstream's native engine has output volume or short chunks      |
 | feat(voice): a live caption of the user's words in voice mode              | upstream shows streaming partials in voice mode                 |
 | feat(voice): short wait for streaming finals; "didn't catch that"          | upstream bounds the final wait and reprompts on wordless speech |
+| fix(app): live text in a caption box that follows the latest words         | upstream shows streaming partials in a caption box              |
 
 ## Branches
 
