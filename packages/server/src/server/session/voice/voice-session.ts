@@ -860,7 +860,9 @@ export class VoiceSession {
             this.earlyEnd = { at: Date.now(), speakCount: this.speakCount };
             this.releaseHeldActionsAfterResumeWindow();
           }
-          this.handleVoiceSpeechStopped();
+          this.handleVoiceSpeechStopped(
+            info?.early ? this.turnDeciderSettings?.().minQuietMs : undefined,
+          );
           this.setPhase("transcribing");
           this.emit({
             type: "activity_log",
@@ -928,10 +930,10 @@ export class VoiceSession {
     await controller.stop();
   }
 
-  private handleVoiceSpeechStopped(): void {
+  private handleVoiceSpeechStopped(earlyQuietMs?: number): void {
     this.userSpeaking = false;
     this.lastSpeechSpanMs = this.speechStart ? Date.now() - this.speechStart.at : 0;
-    this.latency.speechStopped();
+    this.latency.speechStopped(earlyQuietMs);
     this.sessionLogger.info("voice_input_state emitting isSpeaking=false");
     this.emitVoiceInputState();
     const pending = this.pendingBargeIn;
