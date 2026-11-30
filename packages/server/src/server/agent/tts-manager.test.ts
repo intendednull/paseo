@@ -324,6 +324,40 @@ describe("TTSManager", () => {
     }
   });
 
+  it("the heard position moves within a chunk the client has not confirmed yet", async () => {
+    vi.useFakeTimers();
+    try {
+      const twoSeconds: TextToSpeechProvider = {
+        async synthesizeSpeech() {
+          return { stream: Readable.from([Buffer.alloc(96_000)]), format: "pcm;rate=24000" };
+        },
+      };
+      const manager = new TTSManager("s1", pino({ level: "silent" }), twoSeconds);
+      const abort = new AbortController();
+      const heard: string[] = [];
+      const text = "one two three four five six seven eight nine ten";
+      const chunks: string[] = [];
+      const task = manager.generateAndWaitForPlayback(
+        text,
+        (msg) => {
+          if (msg.type === "audio_output") chunks.push(msg.payload.id);
+        },
+        abort.signal,
+        true,
+        (prefix) => heard.push(prefix),
+      );
+      await vi.waitFor(() => expect(chunks.length).toBeGreaterThan(1));
+      // Two seconds of audio, all sent: playback starts now. 1 s in, the first 0.8 s chunk has
+      // played, though the client has not confirmed it yet.
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(heard.at(-1)).toBe("one two three four");
+      abort.abort();
+      await task;
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("ignores late confirmations for recently closed audio IDs", async () => {
     const logger = pino({ level: "silent" });
     const warnSpy = vi.spyOn(logger, "warn");

@@ -4,6 +4,7 @@ import { v4 as uuidv4 } from "uuid";
 import type { TextToSpeechProvider } from "../speech/speech-provider.js";
 import { toResolver, type Resolvable } from "../speech/provider-resolver.js";
 import type { SessionOutboundMessage } from "../messages.js";
+import { PlaybackClock } from "./playback-clock.js";
 
 interface PendingPlayback {
   resolve: () => void;
@@ -14,8 +15,13 @@ interface PendingPlayback {
   chunkSeconds: Map<string, number>;
   emittedSeconds: number;
   playedSeconds: number;
-  onChunkPlayed?: (playedSeconds: number, totalSeconds: number | null) => void;
+  /** Between confirmations, where the client probably is (sub-chunk heard position). */
+  clock: PlaybackClock;
+  onPlayedSeconds?: (playedSeconds: number, totalSeconds: number | null) => void;
 }
+
+/** How often the heard position is re-estimated between chunk confirmations. */
+const HEARD_TICK_MS = 250;
 
 /** Bytes per second of 16-bit mono PCM in `format` ("pcm;rate=24000"), or null if not PCM. */
 function pcmBytesPerSecond(format: string): number | null {
@@ -27,7 +33,30 @@ function pcmBytesPerSecond(format: string): number | null {
 // Conversational TTS runs about 2.5 words a second; used until the stream's full length is known.
 const SPOKEN_WORDS_PER_SECOND = 2.5;
 
-/** How many of a segment's words played, from the audio time the client confirmed. */
+/** Confirmed audio plus the estimated position in the chunk playing now (the oldest unconfirmed). */
+function reportPlayed(pending: PendingPlayback): void {
+  if (!pending.onPlayedSeconds) return;
+  const playing = pending.chunkSeconds.values().next();
+  const played = pending.clock.estimate(pending.playedSeconds, playing.done ? 0 : playing.value);
+  pending.onPlayedSeconds(played, pending.streamEnded ? pending.emittedSeconds : null);
+}
+
+/** Re-estimates the heard position on a timer while a playback's chunks are out. */
+function createHeardTicker(pending: PendingPlayback): { start(): void; stop(): void } {
+  let timer: ReturnType<typeof setInterval> | null = null;
+  return {
+    start() {
+      if (!timer && pending.onPlayedSeconds)
+        timer = setInterval(() => reportPlayed(pending), HEARD_TICK_MS);
+    },
+    stop() {
+      if (timer) clearInterval(timer);
+      timer = null;
+    },
+  };
+}
+
+/** How many of a segment's words played, from the audio time the client played. */
 function estimateHeardWords(wordCount: number, playedSeconds: number, totalSeconds: number | null) {
   if (totalSeconds && totalSeconds > 0) return (wordCount * playedSeconds) / totalSeconds;
   return playedSeconds * SPOKEN_WORDS_PER_SECOND;
@@ -264,6 +293,7 @@ export class TTSManager {
     const inflight = new Map<number, Promise<PreparedSegmentResult>>();
     let nextSegmentToSchedule = 0;
     const heardBefore: string[] = [];
+    let lastHeard: string | null = null;
     const reportHeard = (segmentText: string, played: number, total: number | null) => {
       if (!onHeard) return;
       const words = segmentText.split(" ");
@@ -271,7 +301,10 @@ export class TTSManager {
         words.length,
         Math.round(estimateHeardWords(words.length, played, total)),
       );
-      onHeard([...heardBefore, ...words.slice(0, count)].join(" "));
+      const heard = [...heardBefore, ...words.slice(0, count)].join(" ");
+      if (heard === lastHeard) return;
+      lastHeard = heard;
+      onHeard(heard);
     };
 
     const scheduleNextSegments = () => {
@@ -323,7 +356,7 @@ export class TTSManager {
           emitMessage,
           abortSignal,
           isVoiceMode,
-          onChunkPlayed: (played, total) => reportHeard(segment.text, played, total),
+          onPlayedSeconds: (played, total) => reportHeard(segment.text, played, total),
         });
         if (abortSignal.aborted) return;
         heardBefore.push(segment.text);
@@ -454,9 +487,9 @@ export class TTSManager {
     emitMessage: (msg: SessionOutboundMessage) => void;
     abortSignal: AbortSignal;
     isVoiceMode: boolean;
-    onChunkPlayed?: (playedSeconds: number, totalSeconds: number | null) => void;
+    onPlayedSeconds?: (playedSeconds: number, totalSeconds: number | null) => void;
   }): Promise<void> {
-    const { prepared, emitMessage, abortSignal, isVoiceMode, onChunkPlayed } = params;
+    const { prepared, emitMessage, abortSignal, isVoiceMode, onPlayedSeconds } = params;
     const { stream, format, text } = prepared;
 
     const audioId = uuidv4();
@@ -476,8 +509,10 @@ export class TTSManager {
       chunkSeconds: new Map(),
       emittedSeconds: 0,
       playedSeconds: 0,
-      onChunkPlayed,
+      clock: new PlaybackClock(),
+      onPlayedSeconds,
     };
+    const heardTicker = createHeardTicker(pendingPlayback);
     const bytesPerSecond = pcmBytesPerSecond(format);
 
     this.pendingPlaybacks.set(audioId, pendingPlayback);
@@ -504,6 +539,8 @@ export class TTSManager {
         const seconds = bytesPerSecond ? audio.length / bytesPerSecond : 1;
         pendingPlayback.chunkSeconds.set(`${audioId}:${chunkIndex}`, seconds);
         pendingPlayback.emittedSeconds += seconds;
+        pendingPlayback.clock.emitted(seconds, isLastChunk);
+        heardTicker.start();
         emitMessage({
           type: "audio_output",
           payload: {
@@ -582,6 +619,7 @@ export class TTSManager {
         throw error;
       }
     } finally {
+      heardTicker.stop();
       if (onAbort) {
         abortSignal.removeEventListener("abort", onAbort);
       }
@@ -618,10 +656,8 @@ export class TTSManager {
     pending.pendingChunks = Math.max(0, pending.pendingChunks - 1);
     pending.playedSeconds += pending.chunkSeconds.get(chunkId) ?? 0;
     pending.chunkSeconds.delete(chunkId);
-    pending.onChunkPlayed?.(
-      pending.playedSeconds,
-      pending.streamEnded ? pending.emittedSeconds : null,
-    );
+    pending.clock.confirmed();
+    reportPlayed(pending);
 
     if (pending.pendingChunks === 0 && pending.streamEnded) {
       pending.resolve();

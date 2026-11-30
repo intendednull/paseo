@@ -164,7 +164,9 @@ export class SpeechQueue {
           utterance.text,
           signal,
           (heardPrefix) => {
-            if (!signal.aborted && this.current === utterance) this.currentHeard = heardPrefix;
+            // Held means the user is talking over it: what plays now counts as not heard.
+            if (!signal.aborted && this.current === utterance && !this.held)
+              this.currentHeard = heardPrefix;
           },
           utterance.style,
         );
