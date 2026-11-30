@@ -45,6 +45,13 @@ escalation, decider retune, agent-home.
 
 ### Open decisions
 
+- App prebuffer (1.2 s) once the TTS speed lead's audio.cpp Q8_0 talker goes live (staged by
+  9ca9b57, the concierge times it): first audio 0.06 s, RTF 0.35, and no start buffer needed
+  (voxswap `notes/2026-11-30-tts-speed.md`). Batched by the concierge in
+  `stage/batch-20261130c`. Measured at the server, starting at the first byte needs about 0 s of
+  buffer (0.48 s worst with STT decoding nonstop). The 1.2 s then only covers network jitter. Check the
+  live `voice_playback.report` start delays and underruns before lowering it; the operator
+  prefers smooth over fast.
 - Decider quiet floor: 600 ms (default, 1 journal cut per 120, mean 839 ms) or 800 ms (0 cuts,
   918 ms mean). Check live with the new `voice_turn.ended_early` scores (turnP/textP/quietMs).
 - Echo guard thresholds: 70% content-word overlap, at least 3 words, a 10 s window. Native AEC is
