@@ -220,6 +220,28 @@ describe("VoiceAgentLink", () => {
     expect(notifications[2]!.text).toContain("in plain words");
   });
 
+  test("what the user typed to the session reaches the voice agent once, with the next update", async () => {
+    const { emit, notifications, state, link } = await startLink();
+    const typed = (text: string): AgentStreamEvent => ({
+      type: "timeline",
+      provider: "claude",
+      item: { type: "user_message", text },
+    });
+    emit(SESSION_ID, typed("Also bump the version."));
+    emit(SESSION_ID, typed("   "));
+    expect(link.takeTypedMessages()).toBe("- Also bump the version.");
+    expect(link.takeTypedMessages()).toBeUndefined();
+
+    emit(SESSION_ID, typed("Use the staging config."));
+    state.lastReply = "Done.";
+    emit(SESSION_ID, { type: "turn_started", provider: "claude" });
+    emit(SESSION_ID, { type: "turn_completed", provider: "claude" });
+    await settle();
+    expect(notifications[0]!.text).toContain("<typed-to-session");
+    expect(notifications[0]!.text).toContain("- Use the staging config.");
+    expect(link.takeTypedMessages()).toBeUndefined();
+  });
+
   test("a finished turn comes with a structured result to speak from", async () => {
     const { emit, notifications, state, link } = await startLink();
     state.lastReply = "Fixed the flaky test. Want me to open a PR?";

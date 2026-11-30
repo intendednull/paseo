@@ -43,6 +43,7 @@ export function ComposerInputPresentation({
   showFullscreenButton,
   onEnter,
   overlay,
+  above,
 }: {
   fullscreen: boolean;
   /** The sizing the toolbar's stylesheet resolves to; see `resolveControlSizing`. */
@@ -59,6 +60,8 @@ export function ComposerInputPresentation({
   showFullscreenButton: boolean;
   onEnter: () => void;
   overlay: ReactNode;
+  /** Sits above the editing surface without covering it (the realtime voice strip). */
+  above?: ReactNode;
 }) {
   const { t } = useTranslation();
   // A retained tab keeps its fullscreen editor mounted while hidden; the global exit
@@ -103,6 +106,7 @@ export function ComposerInputPresentation({
           </Button>
         </View>
       ) : null}
+      {above ? <View style={styles.above}>{above}</View> : null}
       <ComposerFullscreenBody fullscreen={fullscreen}>
         <View
           ref={inputWrapperRef}
@@ -146,6 +150,7 @@ export function ComposerInputPresentation({
 
 const styles = StyleSheet.create((theme) => ({
   inline: { flexShrink: 1, position: "relative" },
+  above: { flexShrink: 0, marginBottom: theme.spacing[2] },
   inlineTextSurface: { flexShrink: 1, position: "relative" },
   iconButton: {
     width: TOOLBAR_CONTROL_HEIGHT,
