@@ -104,7 +104,7 @@ Paseo 对语音提供一流的支持，可用于口述输入，以及与编程�
 
 `thinking` 是 Provider 的思考选项 ID。`progressUpdateSeconds` 大于 0 时，会话工作期间最多每隔这么多秒播报一次进展。设置 `enabled: false` 则由会话 Agent 自己说话，与以前相同。早于语音 Agent 的客户端，以及语音 Agent 启动失败的主机，也使用这种模式。
 
-`provider` 可以是继承 `claude` 的[自定义 Provider](/docs/custom-providers)，例如通过 llama.cpp 的 Anthropic 兼容 API（`ANTHROPIC_BASE_URL`）运行的本地模型。如果模型用普通文本回复而不调用 `speak`，回复仍会被读出来。在这台笔记本上实测：Haiku 5.5 low 约 1 秒开口，Opus 5.5 low 约 2.5 秒，本地 Qwen3.6-35B-A3B 在提示缓存之后约 1.5–3 秒。
+Haiku 5.5 `low` 更快：在这台笔记本上约 1 秒开口，Opus 5.5 `low` 约 2.5 秒。`provider` 也可以是继承 `claude` 的[自定义 Provider](/docs/custom-providers)，例如通过 llama.cpp 的 Anthropic 兼容 API（`ANTHROPIC_BASE_URL`）运行的本地模型。如果模型用普通文本回复而不调用 `speak`，回复仍会被读出来。不建议用本地模型做语音 Agent：它要把你的意图准确转达给会话 Agent，这需要足够强的模型。
 
 ### 轮次结束
 
