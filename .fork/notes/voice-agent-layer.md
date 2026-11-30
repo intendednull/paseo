@@ -7,9 +7,12 @@
 - **Live** (09:59Z, concierge): fly-dev-machine main f4c6179 = Paseo `pin/2026-11-30-4cdd5d68`,
   plus voxswap streaming with turn signals. APK 0.17.4-voiceagent from 4cdd5d68; a later APK from
   `pin/2026-11-30-6ab19728` (native stutter fix, caption tail-follow).
-- **Staged, not live:** the newest green pin on fly-dev-machine `feat/paseo-voice-agent` (branch
-  restaged on main for each pin). Pins since 4cdd5d68: 6ab19728, 2f750119, c1355c1d, 0fa8f6f3
-  (prebuffer and playback timeline; app halves need an APK from it).
+- **Restart pending** (concierge, about 12:00Z): fly-dev-machine `feat/paseo-voice-agent`
+  373a474 = `pin/2026-11-30-63986e7b`. APK voiceagent3 (17007) is built from 63986e7b.
+- **Pushed, not staged:** `pin/2026-11-30-5c024994` (sub-chunk heard position, server only;
+  composer e2e). Restage fly-dev-machine only after the concierge says the restart is done.
+- **After the restart:** check the live log for `voice_echo.dropped`, `voice_tts.stream`,
+  `voice_playback.report` and `ended_early` scores once the operator uses voice, and report.
 - The concierge times the daemon restart and APKs. Push only with `&&` after a gate that exited 0
   (memory "gate-before-push").
 
@@ -32,8 +35,9 @@
    wall clock every 250 ms, capped at the end of the chunk playing now. The first chunk is
    anchored to the app's prebuffer rule. While a barge-in is pending the heard position freezes,
    so a cut counts only what played before the user started talking.
-4. LiveKit leftovers: #14 (away state), #19 (dynamic endpointing). The local Qwen voice agent
-   is closed (operator: not as the voice agent).
+4. LiveKit leftovers: #19 (dynamic endpointing) waits for a day of live decider data (it learns
+   from false early ends); #14 (away state) recommended skipped (silence often means
+   listening). The local Qwen voice agent is closed (operator: not as the voice agent).
 
 Done today, in order: stutter (1.2 s prebuffer, `voice_tts.stream` timing, playback timeline
 `voice_playback_report` to `$PASEO_HOME/voice-journal/playback/<date>.jsonl`), echo guard,
