@@ -58,6 +58,8 @@ export interface SpokenInputContext {
   unheardSpeech?: string;
   /** The session agent's state, for a voice agent's first turn. */
   sessionContext?: string;
+  /** Session updates that arrived while the user was speaking. */
+  sessionUpdates?: string;
 }
 
 export function wrapSpokenInput(text: string, context: SpokenInputContext = {}): string {
@@ -67,6 +69,11 @@ export function wrapSpokenInput(text: string, context: SpokenInputContext = {}):
   }
   if (context.sessionContext) {
     sections.push(`<session-context>\n${context.sessionContext}\n</session-context>`);
+  }
+  if (context.sessionUpdates) {
+    sections.push(
+      `<session-updates note="arrived while the user was speaking; answer the user first, then mention what still matters">\n${context.sessionUpdates}\n</session-updates>`,
+    );
   }
   sections.push(
     "<instruction>This message was spoken by the user. Reply with the speak tool: the user may not be looking at the screen.</instruction>",

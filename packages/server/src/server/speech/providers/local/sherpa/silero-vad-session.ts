@@ -204,6 +204,7 @@ export class SherpaSileroVadSession extends EventEmitter implements TurnDetectio
         if (detected) {
           this.logger.debug({ now }, "[VAD] idle → confirming (detection started)");
           this.phase = { state: "confirming", startedAt: now };
+          this.emit("speech_onset");
         }
         break;
       }
@@ -216,6 +217,7 @@ export class SherpaSileroVadSession extends EventEmitter implements TurnDetectio
             "[VAD] confirming → idle (detection dropped before confirmation)",
           );
           this.phase = { state: "idle" };
+          this.emit("speech_onset_dropped");
           break;
         }
         const elapsed = now - this.phase.startedAt;

@@ -13,6 +13,11 @@ export interface TurnDetectionSession {
   reset(): void;
   close(): void;
 
+  /**
+   * Optional: the first detection, before speech is confirmed (Silero confirms after 800 ms).
+   * Lets playback duck at once; "speech_onset_dropped" follows if it never confirms.
+   */
+  on(event: "speech_onset" | "speech_onset_dropped", handler: () => void): unknown;
   on(event: "speech_started", handler: () => void): unknown;
   on(event: "speech_stopped", handler: () => void): unknown;
   on(event: "error", handler: (err: unknown) => void): unknown;

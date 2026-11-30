@@ -96,6 +96,10 @@ export type LocalSpeechWorkerEvent =
       payload: StreamingTranscriptionEvent;
     }
   | {
+      type: "session.speech_onset" | "session.speech_onset_dropped";
+      sessionId: string;
+    }
+  | {
       type: "session.speech_started";
       sessionId: string;
     }

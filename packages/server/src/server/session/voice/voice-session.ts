@@ -24,8 +24,9 @@ import {
   type SpokenInputContext,
 } from "../../voice-config.js";
 import type { VoiceCallerContext, VoiceSpeakHandler } from "../../voice-types.js";
-import { SpeechQueue, describeSpeechCut } from "./speech-queue.js";
+import { SpeechQueue, describeSpeechCut, unheardRest } from "./speech-queue.js";
 import { isBackchannel } from "./spoken-consent.js";
+import { TurnLatencyRecorder } from "./turn-latency.js";
 import { VoiceAgentLink, type VoiceAgentHost, type VoiceAgentSettings } from "./voice-agent.js";
 import type { ManagedAgent } from "../../agent/agent-manager.js";
 import type { AgentSessionConfig } from "../../agent/agent-sdk-types.js";
@@ -42,10 +43,12 @@ const MIN_STREAMING_SEGMENT_BYTES = Math.round(
   PCM_BYTES_PER_MS * MIN_STREAMING_SEGMENT_DURATION_MS,
 );
 const AgentIdSchema = z.guid();
-/** Speech over playback this long is a barge-in, whatever its words turn out to be. */
-const BARGE_IN_COMMIT_MS = 500;
-/** After short speech over playback, how long ducked playback waits for a transcript. */
+/** After speech over playback stops, how long ducked playback waits for a transcript. */
 const BARGE_IN_RESUME_MS = 2000;
+/** Speech that starts within this many words of an utterance's end is a reply to it. */
+const REPLY_WINDOW_WORDS = 3;
+/** The local detector's silence window (Silero's DEFAULT_SILENCE_MS): how late speech_stopped is. */
+const DETECTOR_SILENCE_MS = 1000;
 
 type ProcessingPhase = "idle" | "transcribing";
 
@@ -233,15 +236,22 @@ export class VoiceSession {
   private readonly voiceAgentOptions: VoiceSessionOptions["voiceAgent"];
   private voiceAgentLink: VoiceAgentLink | null = null;
   /** The current user turn's start, and whether it began over the agent's speech. */
-  private speechStart: { at: number; overSpeech: boolean } | null = null;
+  private speechStart: {
+    at: number;
+    overSpeech: boolean;
+    /** What was playing when the user started: to tell a reply from a backchannel. */
+    utterance: { id: string; text: string } | null;
+  } | null = null;
+  private lastPlayedUtteranceId: string | null = null;
+  private readonly latency: TurnLatencyRecorder;
   /** The client ducks on speech over playback and waits for us to commit or dismiss. */
   private softBargeIn = false;
   /** VAD: the user is speaking now (speechInProgress lasts until the transcript). */
   private userSpeaking = false;
   /** Speech started over playback; playback is ducked until it is committed or dismissed. */
   private pendingBargeIn: {
-    commitTimer: NodeJS.Timeout | null;
     resumeTimer: NodeJS.Timeout | null;
+    utterance: { id: string; text: string } | null;
   } | null = null;
 
   constructor(options: VoiceSessionOptions) {
@@ -261,17 +271,25 @@ export class VoiceSession {
     this.getSpeechReadiness = dictation?.getSpeechReadiness;
 
     this.ttsManager = new TTSManager(this.sessionId, this.sessionLogger, tts);
+    this.latency = new TurnLatencyRecorder(
+      (fields) => this.sessionLogger.info(fields, "voice_turn.latency"),
+      DETECTOR_SILENCE_MS,
+    );
     this.voiceAgentOptions = options.voiceAgent;
     this.speech = new SpeechQueue({
       play: (text, signal, onHeard) =>
         this.ttsManager.generateAndWaitForPlayback(
           text,
-          (msg) => this.emit(msg),
+          (msg) => {
+            if (msg.type === "audio_output") this.latency.audioSent();
+            this.emit(msg);
+          },
           signal,
           true,
           onHeard,
         ),
       onPlayed: (utterance) => {
+        this.lastPlayedUtteranceId = utterance.id;
         this.sessionLogger.info({ textLength: utterance.text.length }, "Voice speech played");
         this.voiceAgentLink?.notePlayed();
         this.emit({
@@ -624,6 +642,7 @@ export class VoiceSession {
       sessionAgentId: agentId,
       voiceAgentId: options.createAgentId?.() ?? uuidv4(),
       speakUnspokenReply: (text) => {
+        this.latency.spoke();
         this.speech.enqueue(text);
       },
     });
@@ -667,6 +686,7 @@ export class VoiceSession {
 
   /** Hand a transcript to the listening agent, with what it needs to know about its speech. */
   private async deliverSpokenInput(agentId: string, text: string): Promise<void> {
+    this.latency.transcribed();
     const start = this.speechStart;
     this.speechStart = null;
     this.voiceAgentLink?.noteUserTurn({
@@ -675,11 +695,14 @@ export class VoiceSession {
       overSpeech: start?.overSpeech ?? false,
     });
     const cut = this.speech.takeCut();
+    const sessionUpdates = this.voiceAgentLink?.takeHeldNotifications();
     const sessionContext = await this.voiceAgentLink?.takeSessionContext().catch(() => undefined);
     await this.host.sendSpokenInput(agentId, text, {
       ...(cut ? { unheardSpeech: describeSpeechCut(cut) } : {}),
       ...(sessionContext ? { sessionContext } : {}),
+      ...(sessionUpdates ? { sessionUpdates } : {}),
     });
+    this.latency.delivered();
   }
 
   /** The agent that hears the user: the voice agent when there is one. */
@@ -769,6 +792,8 @@ export class VoiceSession {
       stt,
       sttLanguage: this.sttLanguage,
       callbacks: {
+        onSpeechOnset: () => this.handleVoiceSpeechOnset(),
+        onSpeechOnsetDropped: () => this.handleVoiceSpeechOnsetDropped(),
         onSpeechStarted: async () => {
           // Voice STT providers return final transcripts only. Use the detector's
           // confirmed speech event so interruption does not wait for transcription.
@@ -852,13 +877,13 @@ export class VoiceSession {
 
   private handleVoiceSpeechStopped(): void {
     this.userSpeaking = false;
+    this.latency.speechStopped();
     this.sessionLogger.info("voice_input_state emitting isSpeaking=false");
     this.emitVoiceInputState();
     const pending = this.pendingBargeIn;
     if (pending) {
-      // Short speech over playback: wait for the transcript, but not for long.
-      if (pending.commitTimer) clearTimeout(pending.commitTimer);
-      pending.commitTimer = null;
+      // Speech over playback ended: wait for its transcript, but not for long.
+      if (pending.resumeTimer) clearTimeout(pending.resumeTimer);
       pending.resumeTimer = setTimeout(
         () => this.dismissBargeIn("no transcript in time"),
         BARGE_IN_RESUME_MS,
@@ -877,9 +902,36 @@ export class VoiceSession {
     const pending = this.pendingBargeIn;
     if (!pending) return false;
     this.pendingBargeIn = null;
-    if (pending.commitTimer) clearTimeout(pending.commitTimer);
     if (pending.resumeTimer) clearTimeout(pending.resumeTimer);
     return true;
+  }
+
+  /**
+   * Speech over playback ducks it and holds the queue, as LiveKit pauses: it never commits by
+   * time. Only a worded, non-backchannel transcript takes the turn; anything else resumes.
+   */
+  private startPendingBargeIn(): void {
+    const playing = this.speech.playing;
+    this.speech.hold();
+    this.pendingBargeIn = {
+      resumeTimer: null,
+      utterance: playing ? { id: playing.id, text: playing.text } : null,
+    };
+    this.voiceAgentLink?.holdNotifications();
+    this.emitVoiceInputState("pending");
+  }
+
+  /** The detector's first, unconfirmed detection: duck at once rather than 800 ms later. */
+  private handleVoiceSpeechOnset(): void {
+    if (!this.softBargeIn || this.speechInProgress || this.pendingBargeIn) return;
+    if (this.speech.isIdle) return;
+    this.startPendingBargeIn();
+  }
+
+  private handleVoiceSpeechOnsetDropped(): void {
+    if (this.speechInProgress || !this.pendingBargeIn) return;
+    this.dismissBargeIn("speech never confirmed");
+    this.voiceAgentLink?.releaseNotifications();
   }
 
   /** The user took the turn: stop speech, and tell a soft client to stop and drop its queue. */
@@ -1163,6 +1215,8 @@ export class VoiceSession {
     } catch (error) {
       this.setPhase("idle");
       this.clearSpeechInProgress("transcription error");
+      this.dismissBargeIn("transcription error");
+      this.voiceAgentLink?.releaseNotifications();
       this.speech.release();
       await this.flushPendingAudioSegments("transcription error");
       this.emit({
@@ -1182,7 +1236,24 @@ export class VoiceSession {
   private falseStartKind(transcriptText: string): "empty" | "backchannel" | null {
     if (!transcriptText || isFillerOnlyTranscript(transcriptText)) return "empty";
     const overPlayback = this.softBargeIn && this.speechStart?.overSpeech === true;
-    return overPlayback && isBackchannel(transcriptText) ? "backchannel" : null;
+    if (!overPlayback || this.isReplyMoment()) return null;
+    return isBackchannel(transcriptText) ? "backchannel" : null;
+  }
+
+  /**
+   * Whether speech over playback answers it, so a "yes" or "okay" is a reply and not a
+   * backchannel: a request is waiting on the user, the utterance asked a question, or the
+   * user came in on its last words (LiveKit's end window).
+   */
+  private isReplyMoment(): boolean {
+    if (this.voiceAgentLink?.hasPendingRequest()) return true;
+    const utterance = this.speechStart?.utterance;
+    if (!utterance) return false;
+    if (/\?\s*$/.test(utterance.text)) return true;
+    if (this.lastPlayedUtteranceId === utterance.id) return true;
+    const playing = this.speech.playing;
+    if (playing?.id !== utterance.id) return false;
+    return unheardRest(playing).split(/\s+/).filter(Boolean).length <= REPLY_WINDOW_WORDS;
   }
 
   private async resumeAfterFalseStart(
@@ -1194,6 +1265,8 @@ export class VoiceSession {
       "Empty, filler or backchannel transcription, agent run left running",
     );
     this.speechStart = null;
+    this.latency.discard();
+    this.voiceAgentLink?.releaseNotifications();
     // A false barge-in: resume what was ducked, and play again what never got to start.
     this.dismissBargeIn(kind === "backchannel" ? "backchannel" : "empty transcript");
     this.speech.restoreCut();
@@ -1313,6 +1386,7 @@ export class VoiceSession {
         },
         "Voice speak tool call received by session handler",
       );
+      this.latency.spoke();
       return this.speech.enqueue(text);
     });
 
@@ -1377,6 +1451,10 @@ export class VoiceSession {
    */
   private async handleVoiceSpeechStart(): Promise<void> {
     if (this.speechInProgress) {
+      // More speech before the last transcript: the turn goes on, so don't resume yet.
+      const pending = this.pendingBargeIn;
+      if (pending?.resumeTimer) clearTimeout(pending.resumeTimer);
+      if (pending) pending.resumeTimer = null;
       return;
     }
 
@@ -1386,8 +1464,17 @@ export class VoiceSession {
 
     this.speechInProgress = true;
     this.userSpeaking = true;
-    const overSpeech = !this.speech.isIdle;
-    this.speechStart = { at: Date.now(), overSpeech };
+    this.latency.speechStarted();
+    // Started over playback if it was ducked at onset, even if the utterance has ended since.
+    const overSpeech = !this.speech.isIdle || this.pendingBargeIn !== null;
+    const playing = this.speech.playing;
+    this.speechStart = {
+      at: Date.now(),
+      overSpeech,
+      utterance:
+        this.pendingBargeIn?.utterance ?? (playing ? { id: playing.id, text: playing.text } : null),
+    };
+    this.voiceAgentLink?.holdNotifications();
     this.sessionLogger.debug("Voice speech detected");
 
     if (this.pendingAudioSegments.length > 0) {
@@ -1411,17 +1498,10 @@ export class VoiceSession {
     this.clearBufferTimeout();
 
     // Speech over playback, with a client that can duck: hold the queue, keep the current
-    // utterance playing quietly, and commit only on sustained speech or a worded transcript.
+    // utterance playing quietly, and commit only on a worded, non-backchannel transcript.
     if (overSpeech && this.softBargeIn) {
-      this.speech.hold();
-      this.pendingBargeIn = {
-        commitTimer: setTimeout(
-          () => this.commitBargeIn("sustained speech over playback"),
-          BARGE_IN_COMMIT_MS,
-        ),
-        resumeTimer: null,
-      };
-      this.emitVoiceInputState("pending");
+      if (this.pendingBargeIn) this.emitVoiceInputState("pending");
+      else this.startPendingBargeIn();
       return;
     }
 

@@ -424,6 +424,12 @@ export class LocalSpeechWorkerClient {
       case "session.transcript":
         emitter.emit("transcript", message.payload);
         return;
+      case "session.speech_onset":
+        emitter.emit("speech_onset");
+        return;
+      case "session.speech_onset_dropped":
+        emitter.emit("speech_onset_dropped");
+        return;
       case "session.speech_started":
         emitter.emit("speech_started");
         return;

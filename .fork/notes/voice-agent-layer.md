@@ -73,67 +73,35 @@ the voice agent's tools.
 
 - `speak` queues (`speech-queue.ts`) and returns `{utteranceId, queuedAhead}` at once, in both
   modes.
-- Barge-in (report rec 1), for clients that send `set_voice_mode.softBargeIn`:
-  - Speech over playback holds the queue and sends `voice_input_state.bargeIn: "pending"`, and the
-    client ducks to 0.25. The web engine uses a gain node. Native scales PCM in JS, because the
-    Expo module has no volume control, so the chunk already handed over plays at full level.
-  - It commits (stop, and the client drops its queue) after 500 ms of speech or on a worded
-    transcript. "no", "wait" and "stop" always commit.
+- Barge-in (report rec 1; LiveKit's model since 2026-11-30), for clients that send
+  `set_voice_mode.softBargeIn`:
+  - The detector's first, unconfirmed detection (`speech_onset`, before Silero's 800 ms confirm)
+    holds the queue and sends `voice_input_state.bargeIn: "pending"`, and the client ducks to 0.25.
+    The web engine uses a gain node. Native scales PCM in JS, because the Expo module has no volume
+    control, so the chunk already handed over plays at full level. `speech_onset_dropped` resumes.
+  - Nothing commits by time. Only a worded transcript commits (stop, and the client drops its
+    queue), and only if it is not a backchannel. "no", "wait" and "stop" always commit.
   - It is dismissed (playback restored) on an empty transcript, a backchannel (`isBackchannel`:
-    at most 3 listener words) or no transcript within 2 s.
-  - A false start after a commit re-queues the unheard rest of the cut utterance, so a wrong
-    commit costs a gap, not the answer.
+    at most 3 listener words), or no transcript within 2 s of the speech ending.
+  - A reply moment is never a backchannel, so "yes", "okay" and "sure" there count as answers:
+    - a permission request or question is pending;
+    - the utterance ends in "?";
+    - the user came in on its last 3 words, or it finished while they spoke.
+  - A false start re-queues the unheard rest of a cut utterance.
   - Old clients and old daemons keep the hard stop on `isSpeaking`.
-- Screen handoff (report rec 2): `show_on_screen {title?, content}` adds a `notification`
-  timeline item to the session agent's chat, with the new optional `title` and `markdown`
-  fields. It is a timeline record only, so the session agent's provider never sees it and no
-  turn starts. The app renders it as a titled Markdown card; old apps show the text plain.
-  Both prompts dropped "the user cannot see your chat messages". The voice agent uses
-  show_on_screen. Single-agent mode puts details in its chat messages, which do show.
-  Live: "put the readme text on screen" produced a "Voice: README.md" card and one spoken line.
-- No ToolSearch: Claude Code defers MCP tools behind a ToolSearch call, a model round trip
-  before each first use (first speak, first tell_session). The voice agent sets
-  `eagerPaseoTools`, which marks its injected Paseo MCP server `alwaysLoad`, a per-server option
-  the bundled Claude Code (SDK 0.3.326) supports. Other agents keep deferral.
-  Measured, Opus 5.5 low, transcript to speak, turns 1 / 2 / 3:
-
-  | run    | turn 1 | turn 2 | turn 3 | ToolSearch calls |
-  | ------ | ------ | ------ | ------ | ---------------- |
-  | before | 6.07 s | 7.64 s | 2.79 s | -                |
-  | before | 4.21 s | 5.65 s | 2.36 s | 2                |
-  | after  | 2.31 s | 2.84 s | 2.19 s | 0                |
-  | after  | 2.71 s | 2.99 s | 2.10 s | 0                |
-
-- Structured results (report rec 4): `session-result.ts` records the turn's tool calls and builds
-  `<session-result>` by fixed rules, not a model call, on finish, failure and an outside stop:
-  - verdict: done, needs_you (the reply ends on a question), failed or stopped;
-  - headline: the reply's first sentence;
-  - at most 3 facts: last check passed or failed, files changed, commands run or failed;
-  - decision: the closing question;
-  - artifacts: changed files and links, for show_on_screen.
-    The full reply follows, marked for detail only, and `get_session_status` carries `lastResult`.
-    Live: "add a hello line to the readme and cat it" was relayed as "Done. The session added a Hello
-    line to the README and cat confirms it…".
-- Model choice, measured 2026-11-30 after the tool preload (transcript to speech, turns 1 / 2 / 3;
-  turn 2 forwards to the session):
-
-  | voice agent                       | turn 1  | turn 2  | turn 3  | notes                                                           |
-  | --------------------------------- | ------- | ------- | ------- | --------------------------------------------------------------- |
-  | Opus 5.5 low (default)            | 2.3-2.7 | 2.8-3.0 | 2.1-2.2 |                                                                 |
-  | Haiku 5.5 low                     | 1.15    | 2.00    | 1.01    |                                                                 |
-  | Qwen3.6-35B-A3B local (llama.cpp) | 2.77    | 6.59    | 1.36    | 17 s cold prefill (10.5k tokens) once; never calls speak itself |
-
-  Qwen runs as a provider that extends claude with `ANTHROPIC_BASE_URL` pointing at llama-server
-  (its Anthropic `/v1/messages` API). The link now resolves the provider's adapter, so a
-  Claude-derived provider gets the same tool limits. Qwen answered well but wrote plain messages
-  instead of calling speak. A voice-agent turn that ends without speak now has its reply spoken
-  (`speakUnspokenReply`), which also guards a rare Claude slip. The warm-up's "ready" is never
-  spoken.
-  Test-harness gotcha: a daemon started from inside a Claude session inherits
-  `CLAUDE_ACCOUNT_ROUTER_ACTIVE`, and the operator's `claude` wrapper then unsets
-  `ANTHROPIC_BASE_URL`, provider overrides included. Start test daemons without the session's
-  `CLAUDE_*` and `ANTHROPIC_BASE_URL` variables.
-
+  - Live: "Mm-hm" over a long answer ducked 0.5 s in, the STT heard "Uh huh", and it was
+    dismissed. "Wait, stop…" committed when its transcript arrived.
+- STT pre-roll: between turns the controller keeps only the last 1.5 s of STT audio (the 800 ms
+  confirm plus 0.5 s). Before, STT got every second since the last commit; the journal has a clip
+  with 88 s of leading silence.
+- Session updates (finish, failure, permission, question) are held while the user speaks. They
+  ride along with the user's turn as `<session-updates>`, merged; a false start sends them as
+  one merged update instead.
+- One `voice_turn.latency` log line per turn, back-dated to the true end of speech
+  (`speech_stopped` minus the detector's 1 s window). Fields: endpointing, STT, deliver, agent
+  (input to first speak), TTS (first speak to first audio, queue wait included) and end to end.
+  Live, Haiku: STT 0.6 s, agent 2.1-2.4 s, TTS 1.9 s (4.1 s behind queued speech), end to end
+  5.6 s.
 - What was heard: the TTS manager counts confirmed audio per chunk and maps played seconds to a
   word prefix. Replies are one TTS segment (up to 4000 chars), so segment-level counting would be
   too coarse. A worded transcript sends the cut as `<unheard-speech>` ("heard about: … but not:

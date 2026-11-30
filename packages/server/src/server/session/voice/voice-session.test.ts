@@ -575,6 +575,10 @@ function bargeInStates(host: FakeVoiceHost): string[] {
   );
 }
 
+function spokenTexts(host: FakeVoiceHost): string[] {
+  return host.spokenInput.map((input) => input.text);
+}
+
 function isSpokenActivity(message: SessionOutboundMessage): boolean {
   return message.type === "activity_log" && message.payload.type === "assistant";
 }
@@ -632,27 +636,40 @@ describe("VoiceSession soft barge-in", () => {
     await voiceSession.cleanup();
   });
 
-  test("speech that runs on over playback commits before the transcript", async () => {
-    const { voiceSession, detector, sttSession, host } = await startSoftPlayback();
-    voiceSession.handleAudioPlayed(audioIds(host)[0]!);
+  test("speech over playback never commits by time; with no transcript it resumes after 2 s", async () => {
+    const { voiceSession, detector, host } = await startSoftPlayback();
     detector.emit("speech_started");
-    await vi.waitFor(() => expect(bargeInStates(host)).toEqual(["pending", "committed"]), {
-      timeout: 2000,
-    });
-
-    // It was noise after all: the rest of the reply plays again.
-    const before = audioIds(host).length;
-    detector.emit("speech_stopped");
     await settle();
-    sttSession.emitCommitted({ segmentId: "noise", previousSegmentId: null });
-    sttSession.emitTranscript({
-      segmentId: "noise",
-      transcript: "",
-      isFinal: true,
-      isLowConfidence: false,
+    await new Promise((resolve) => setTimeout(resolve, 700));
+    expect(bargeInStates(host)).toEqual(["pending"]);
+    detector.emit("speech_stopped");
+    await vi.waitFor(() => expect(bargeInStates(host)).toEqual(["pending", "dismissed"]), {
+      timeout: 3000,
     });
-    await vi.waitFor(() => expect(audioIds(host).length).toBeGreaterThan(before));
     expect(host.spokenInput).toHaveLength(0);
+    await voiceSession.cleanup();
+  });
+
+  test("ducks at the detector's first onset, and resumes if speech never confirms", async () => {
+    const { voiceSession, detector, host } = await startSoftPlayback();
+    detector.emit("speech_onset");
+    await settle();
+    expect(bargeInStates(host)).toEqual(["pending"]);
+    detector.emit("speech_onset_dropped");
+    await settle();
+    expect(bargeInStates(host)).toEqual(["pending", "dismissed"]);
+    await voiceSession.cleanup();
+  });
+
+  test("a yes over a question is a reply, not a backchannel", async () => {
+    const setup = createVoiceSession(streamingTts);
+    const { voiceSession, detector, sttSession, host, speak } = setup;
+    await voiceSession.handleSetVoiceMode(true, VOICE_AGENT_ID, undefined, { softBargeIn: true });
+    await speak({ text: "It wants to clean the build folder, OK?", callerAgentId: VOICE_AGENT_ID });
+    await vi.waitFor(() => expect(audioIds(host).length).toBeGreaterThan(0));
+    await speakTranscript(detector, sttSession, "Yeah.");
+    await vi.waitFor(() => expect(spokenTexts(host)).toEqual(["Yeah."]));
+    expect(bargeInStates(host)).toEqual(["pending", "committed"]);
     await voiceSession.cleanup();
   });
 

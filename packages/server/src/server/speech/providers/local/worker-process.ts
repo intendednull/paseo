@@ -175,6 +175,12 @@ function trackTranscriptionSession(
 }
 
 function trackTurnDetectionSession(sessionId: string, session: TurnDetectionSession): void {
+  session.on("speech_onset", () => {
+    sendToParent({ type: "session.speech_onset", sessionId });
+  });
+  session.on("speech_onset_dropped", () => {
+    sendToParent({ type: "session.speech_onset_dropped", sessionId });
+  });
   session.on("speech_started", () => {
     sendToParent({ type: "session.speech_started", sessionId });
   });

@@ -83,8 +83,10 @@ whose chat you are in, does the work. You never wait for the session's turn to e
   logs, it puts on screen as a "Voice" card in the session's chat. The session agent never sees
   these cards.
 - Saying "stop" stops the session's turn. Turning voice mode off leaves the session running.
-- Talking over it lowers its voice instead of cutting it off. "Mm-hm" or "okay" lets it carry on;
-  anything longer, or "no", "wait" or "stop", takes the turn, and it knows how much you heard.
+- Talking over it lowers its voice at once instead of cutting it off. "Mm-hm" or "okay" lets it
+  carry on. Words, including "no", "wait" or "stop", take the turn, and it knows how much you
+  heard. A "yes" right after it asks something counts as your answer.
+- Updates from the session wait while you are talking, then arrive together.
 
 The voice agent is internal: it has no chat of its own and starts fresh each time voice mode turns
 on. Configure it under `features.voiceMode.agent`; these are the defaults:
