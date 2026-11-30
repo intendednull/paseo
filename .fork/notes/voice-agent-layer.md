@@ -4,8 +4,8 @@
 
 ### Pins and activation
 
-- **Paused (13:05Z, concierge):** operator asleep, Claude account near its weekly limit. No live
-  watch or gates until the concierge prompts.
+- **Folded into `sync/v0.17.4`** (23:57Z, operator: merge, apply, push): the branch the flakes
+  pin, per FORK.md. Live since 23:53Z: fdm main 6be37af = `pin/2026-11-30-59b2e6b4`.
 - **Live** (11:59Z): fdm main 439b544 = Paseo `pin/2026-11-30-5c024994` + TTS Q8/cuda_perf.
   APK voiceagent4 (17008) from `pin/2026-11-30-c8b2db10`: chunk-join stutter fixed, verified live
   (9 replies in a row, 0 underruns; voiceagent3 had chunks - 1).

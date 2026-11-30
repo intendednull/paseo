@@ -108,6 +108,9 @@ The commit trailers are authoritative; this is the summary.
   upstream tag gets a new `sync/<tag>` branch; existing ones are never rewritten.
 - `nixos`: the queue on v0.17.0-beta.1, from before `sync/*`. Kept as history.
 - `patch/<slug>`: one change, cut from the current `sync/<tag>`.
+- `feat/<slug>`: a stack of related patches under development on top of the queue (for
+  example `feat/voice-agent`). When it is done, `sync/<tag>` is fast-forwarded to it; the
+  `feat/` branch stays as history.
 - `pin/<date>-<short8>` tags: every pinned rev. Never moved or deleted.
 
 ## Remotes
