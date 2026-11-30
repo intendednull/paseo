@@ -112,6 +112,8 @@ export const SpeechSttConfigSchema = z.discriminatedUnion("provider", [
       model: SpeechModelSchema,
       language: z.string().trim().min(1).optional(),
       confidenceThreshold: z.number().optional(),
+      /** Stream audio to `<baseUrl>/realtime` (voxswap) for partials and a fast final. */
+      realtime: z.boolean().optional(),
     })
     .strict(),
 ]);
@@ -556,6 +558,7 @@ function normalizeSpeechSite(
       : (site.provider ?? "local");
   if (kind === "stt" && site.provider === "local") {
     delete site.confidenceThreshold;
+    delete site.realtime;
   }
   if (kind === "tts") {
     if (site.provider === "local") delete site.voice;

@@ -20,6 +20,8 @@ export interface STTConfig {
   baseUrl?: string;
   model?: "whisper-1" | "gpt-4o-transcribe" | "gpt-4o-mini-transcribe" | (string & {});
   confidenceThreshold?: number; // Default: -3.0
+  /** Stream over `<baseUrl>/realtime` instead of one request per commit (realtime-stt.ts). */
+  realtime?: boolean;
 }
 
 function isObject(value: unknown): value is { [key: string]: unknown } {

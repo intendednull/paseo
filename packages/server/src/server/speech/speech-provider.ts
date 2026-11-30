@@ -29,6 +29,25 @@ export interface StreamingTranscriptionEvent {
   logprobs?: LogprobToken[];
   avgLogprob?: number;
   isLowConfidence?: boolean;
+  /** Streaming partials: the leading text later partials keep, and the tail that may change. */
+  stable?: string;
+  unstable?: string;
+  /** Streaming partials: P(the user's turn is over) for the words so far, if the stream scores it. */
+  pEndOfTurn?: number;
+}
+
+/**
+ * Per-frame end-of-turn signal from an audio model, emitted as an optional `turn_signal`
+ * session event by streams that provide one (not part of the session interface, so other
+ * providers need not declare it; consumers subscribe through a cast, see turn-decider.ts).
+ */
+export interface StreamingTurnSignalEvent {
+  /** P(the frame holds speech). */
+  speech: number;
+  /** P(the speaker's turn is over). */
+  turn: number;
+  /** Position on the session's audio timeline, ms. */
+  atMs: number;
 }
 
 export interface StreamingTranscriptionSession {
@@ -37,6 +56,11 @@ export interface StreamingTranscriptionSession {
    * Callers are responsible for resampling before appending.
    */
   requiredSampleRate: number;
+  /**
+   * True when the provider streams audio and commits its own segments at pauses (it returns
+   * partials as the user talks). Callers then need not commit on a timer.
+   */
+  segmentsItself?: boolean;
 
   connect(): Promise<void>;
   appendPcm16(pcm16le: Buffer): void;
