@@ -35,6 +35,13 @@ export interface VoiceAgentToolBridge {
   answerPermission(answer: VoiceAgentPermissionAnswer): Promise<{ ok: boolean; message: string }>;
   stopSession(): Promise<{ stopped: boolean; message: string }>;
   showOnScreen(card: { title?: string; content: string }): Promise<{ shown: boolean }>;
+  /** The voice agent's own notes directory (preferences, memory); text files only. */
+  homeList(
+    path?: string,
+  ): Promise<{ entries: Array<{ path: string; bytes: number; dir: boolean }> }>;
+  homeRead(path: string): Promise<{ content: string }>;
+  homeWrite(path: string, content: string): Promise<{ bytes: number }>;
+  homeDelete(path: string): Promise<{ deleted: boolean }>;
 }
 
 export interface VoiceCallerContext {

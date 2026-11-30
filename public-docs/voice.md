@@ -88,6 +88,10 @@ whose chat you are in, does the work. You never wait for the session's turn to e
   heard. A "yes" right after it asks something counts as your answer.
 - Updates from the session wait while you are talking, then arrive together.
 - If you spoke for a moment and it heard no words, it says "Sorry, I didn't catch that."
+- It keeps its own notes across sessions in `~/.paseo/voice/agent-home/` (private to you):
+  `preferences.md` for how you want it to talk, and memory notes. Tell it "shorter" or "don't read
+  paths" and it updates them; the change applies from your next sentence. You can edit the files
+  too; earlier versions are kept in `.history/`.
 - If it answers a request itself that only the session can handle, a quick check (Haiku) points
   that out to it, and it decides whether to pass the request on. Turn the check off with
   `"delegationCheck": false` under `features.voiceMode.agent`.

@@ -10,6 +10,10 @@ export const VOICE_AGENT_TOOL_NAMES = [
   "answer_permission",
   "stop_session",
   "show_on_screen",
+  "home_list",
+  "home_read",
+  "home_write",
+  "home_delete",
 ] as const;
 
 type RegisterTool = (
@@ -24,6 +28,7 @@ function result(structuredContent: Record<string, unknown>): PaseoToolResult {
 }
 
 export function registerVoiceAgentTools(registerTool: RegisterTool, bridge: VoiceAgentToolBridge) {
+  registerHomeTools(registerTool, bridge);
   registerTool(
     "show_on_screen",
     {
@@ -114,5 +119,53 @@ export function registerVoiceAgentTools(registerTool: RegisterTool, bridge: Voic
       outputSchema: { stopped: z.boolean(), message: z.string() },
     },
     async () => result(await bridge.stopSession()),
+  );
+}
+
+/**
+ * Your own directory of text notes, kept across sessions: preferences.md (how the operator wants
+ * you to talk) and INDEX.md come with every spoken input; memory/ and the rest you read when needed.
+ */
+function registerHomeTools(registerTool: RegisterTool, bridge: VoiceAgentToolBridge) {
+  const path = z.string().trim().min(1).max(200);
+  registerTool(
+    "home_list",
+    {
+      title: "List your notes",
+      description: "List files and folders in your notes directory, or in one of its folders.",
+      inputSchema: { path: path.optional() },
+    },
+    async ({ path: dir }) => result(await bridge.homeList(dir)),
+  );
+  registerTool(
+    "home_read",
+    {
+      title: "Read a note",
+      description: "Read one of your notes (a .md or .txt file in your notes directory).",
+      inputSchema: { path },
+      outputSchema: { content: z.string() },
+    },
+    async ({ path: file }) => result(await bridge.homeRead(file)),
+  );
+  registerTool(
+    "home_write",
+    {
+      title: "Write a note",
+      description:
+        "Create or replace a .md or .txt note in your notes directory (16 KB at most). Use it to keep the operator's stated preferences in preferences.md, notes in memory/, and a short INDEX.md of what is where. Say briefly what you changed.",
+      inputSchema: { path, content: z.string().max(16 * 1024) },
+      outputSchema: { bytes: z.number() },
+    },
+    async ({ path: file, content }) => result(await bridge.homeWrite(file, content)),
+  );
+  registerTool(
+    "home_delete",
+    {
+      title: "Delete a note",
+      description: "Delete one of your notes. A copy is kept in the directory's history.",
+      inputSchema: { path },
+      outputSchema: { deleted: z.boolean() },
+    },
+    async ({ path: file }) => result(await bridge.homeDelete(file)),
   );
 }
