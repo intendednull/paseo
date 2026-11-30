@@ -113,11 +113,12 @@ progress line at most that often while the session works. Set `enabled: false` t
 session agent speak for itself, as before. Clients that predate the voice agent, and hosts where it
 fails to start, also get that mode.
 
-`provider` can be a [custom provider](/docs/custom-providers) that extends `claude`, for example a local
-model behind llama.cpp's Anthropic-compatible API (`ANTHROPIC_BASE_URL`). If the model replies in
-plain text instead of calling `speak`, the reply is spoken anyway. Measured on this laptop: Haiku 5.5
-low speaks first in about 1 s, Opus 5.5 low in about 2.5 s, and a local Qwen3.6-35B-A3B in about 1.5-3 s
-once its prompt is cached.
+Haiku 5.5 at `low` is the faster choice: on this laptop it speaks first in about 1 s, against
+about 2.5 s for Opus 5.5 `low`. `provider` can also be a [custom provider](/docs/custom-providers)
+that extends `claude`, such as a local model behind llama.cpp's Anthropic-compatible API
+(`ANTHROPIC_BASE_URL`). If the model replies in plain text instead of calling `speak`, the reply
+is spoken anyway. A local model isn't recommended as the voice agent: it has to pass on what you
+meant to the session agent, and that needs a strong model.
 
 ### End of turn
 
