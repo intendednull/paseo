@@ -468,6 +468,8 @@ export type AgentTimelineItem =
       type: "notification";
       level: "info" | "warning" | "error";
       message: string;
+      title?: string;
+      markdown?: boolean;
     }
   | CompactionTimelineItem
   | PluginTimelineItem

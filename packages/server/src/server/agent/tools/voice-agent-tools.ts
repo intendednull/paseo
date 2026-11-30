@@ -9,6 +9,7 @@ export const VOICE_AGENT_TOOL_NAMES = [
   "get_session_activity",
   "answer_permission",
   "stop_session",
+  "show_on_screen",
 ] as const;
 
 type RegisterTool = (
@@ -23,6 +24,21 @@ function result(structuredContent: Record<string, unknown>): PaseoToolResult {
 }
 
 export function registerVoiceAgentTools(registerTool: RegisterTool, bridge: VoiceAgentToolBridge) {
+  registerTool(
+    "show_on_screen",
+    {
+      title: "Show on screen",
+      description:
+        "Put something to read in the session's chat, as a card the session agent never sees: paths, commands, diffs, logs, lists, numbers, anything too long or exact to say. Markdown; use code blocks for code, diffs and logs. Keep speech short and say it's on screen.",
+      inputSchema: {
+        title: z.string().trim().max(80).optional().describe("A few words, e.g. 'Changed files'."),
+        content: z.string().trim().min(1).max(20000),
+      },
+      outputSchema: { shown: z.boolean() },
+    },
+    async ({ title, content }) => result(await bridge.showOnScreen({ title, content })),
+  );
+
   registerTool(
     "tell_session",
     {

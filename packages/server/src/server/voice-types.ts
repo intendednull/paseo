@@ -32,6 +32,7 @@ export interface VoiceAgentToolBridge {
   getSessionActivity(limit?: number): Promise<string>;
   answerPermission(answer: VoiceAgentPermissionAnswer): Promise<{ ok: boolean; message: string }>;
   stopSession(): Promise<{ stopped: boolean; message: string }>;
+  showOnScreen(card: { title?: string; content: string }): Promise<{ shown: boolean }>;
 }
 
 export interface VoiceCallerContext {

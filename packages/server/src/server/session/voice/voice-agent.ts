@@ -75,6 +75,8 @@ export interface VoiceAgentHost {
   ): Promise<void>;
   /** Resolves true when a running turn was stopped. */
   cancelRun(agentId: string): Promise<boolean>;
+  /** Add a card to an agent's chat; it never reaches the agent itself. */
+  showInChat(agentId: string, card: { title: string; markdown: string }): Promise<void>;
 }
 
 const PASEO_MCP_SERVER = "paseo";
@@ -283,6 +285,13 @@ export class VoiceAgentLink {
         stopped,
         message: stopped ? "Stopped the session's running turn." : "The session was not working.",
       };
+    },
+    showOnScreen: async ({ title, content }) => {
+      await this.host.showInChat(this.sessionAgentId, {
+        title: title ? `Voice: ${title}` : "Voice",
+        markdown: content,
+      });
+      return { shown: true };
     },
   };
 

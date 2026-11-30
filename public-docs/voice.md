@@ -79,6 +79,9 @@ whose chat you are in, does the work. You never wait for the session's turn to e
 - It tells you when the session finishes, fails, needs permission or asks a question, and nothing
   more unless you ask ("how's it going?", "what exactly did it change?").
 - It reads permission requests and questions to you and passes on your spoken answer.
+- It keeps speech short. Anything you need to read exactly, such as paths, commands, diffs or
+  logs, it puts on screen as a "Voice" card in the session's chat. The session agent never sees
+  these cards.
 - Saying "stop" stops the session's turn. Turning voice mode off leaves the session running.
 - Talking over it lowers its voice instead of cutting it off. "Mm-hm" or "okay" lets it carry on;
   anything longer, or "no", "wait" or "stop", takes the turn, and it knows how much you heard.
