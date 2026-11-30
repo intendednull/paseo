@@ -60,6 +60,7 @@ export function withRuntimePaseoMcpServer(params: {
         ...(params.mcpAuthToken
           ? { headers: { Authorization: `Bearer ${params.mcpAuthToken}` } }
           : {}),
+        ...(storedConfig.eagerPaseoTools ? { alwaysLoad: true } : {}),
       },
       ...storedConfig.mcpServers,
     },

@@ -312,6 +312,8 @@ export class VoiceAgentLink {
       title: "Voice",
       internal: true,
       systemPrompt: buildVoiceAgentSystemPrompt({ sessionTitle: subject.title }),
+      // Its tools are few and always needed: no ToolSearch round trip before the first speak.
+      eagerPaseoTools: true,
       ...(this.settings.model ? { model: this.settings.model } : {}),
       ...(this.settings.thinkingOptionId
         ? { thinkingOptionId: this.settings.thinkingOptionId }
