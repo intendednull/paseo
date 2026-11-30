@@ -103,34 +103,61 @@ interface PcmOutput {
   stopPlayback(): void;
 }
 
-/** Keep voice output on the native communication engine and its echo reference. */
+/** Audio handed to the native player at a time: a duck reaches what plays within this long. */
+const PIECE_SECONDS = 0.5;
+/** How far ahead of the playhead the next piece goes in, so playback stays gapless. */
+const HANDOFF_LEAD_SECONDS = 0.3;
+
+/**
+ * Keep voice output on the native communication engine and its echo reference.
+ *
+ * A chunk goes to the native player in 0.5 s pieces, each a little before the last runs out, and
+ * each scaled by `gain()` as it is handed over. A duck (barge-in) then takes effect within about
+ * 0.8 s; when a whole chunk went at once (up to 4 s), it only reached the next chunk. The native
+ * module has no volume control.
+ */
 export function playPcm16(
   bytes: Uint8Array,
   mimeType: string,
   signal: AbortSignal,
   output: PcmOutput,
-  gain = 1,
+  gain: number | (() => number) = 1,
 ): Promise<number> {
   if (signal.aborted) return Promise.reject(new Error("Playback stopped"));
-  const pcm = scalePcm16(resamplePcm16(bytes, parsePcmSampleRate(mimeType) ?? 24000, 16000), gain);
+  const pcm = resamplePcm16(bytes, parsePcmSampleRate(mimeType) ?? 24000, 16000);
   const duration = pcm.length / 2 / 16000;
+  const gainNow = typeof gain === "function" ? gain : () => gain;
+  const pieceBytes = Math.round(PIECE_SECONDS * 16000) * 2;
   return new Promise((resolve, reject) => {
-    let timeout: ReturnType<typeof setTimeout> | undefined;
+    const timers: ReturnType<typeof setTimeout>[] = [];
+    const clear = () => {
+      for (const timer of timers) clearTimeout(timer);
+      signal.removeEventListener("abort", abort);
+    };
     const abort = () => {
-      clearTimeout(timeout);
+      clear();
       output.stopPlayback();
       reject(new Error("Playback stopped"));
     };
     signal.addEventListener("abort", abort, { once: true });
+    const handOff = (offset: number) => {
+      output.playPCMData(scalePcm16(pcm.subarray(offset, offset + pieceBytes), gainNow()));
+    };
     try {
       output.resumePlayback();
-      output.playPCMData(pcm);
-      timeout = setTimeout(() => {
-        signal.removeEventListener("abort", abort);
-        resolve(duration);
-      }, duration * 1000);
+      handOff(0);
+      for (let offset = pieceBytes; offset < pcm.length; offset += pieceBytes) {
+        const at = offset / 2 / 16000 - HANDOFF_LEAD_SECONDS;
+        timers.push(setTimeout(() => handOff(offset), Math.max(0, at * 1000)));
+      }
+      timers.push(
+        setTimeout(() => {
+          clear();
+          resolve(duration);
+        }, duration * 1000),
+      );
     } catch (error) {
-      signal.removeEventListener("abort", abort);
+      clear();
       reject(error);
     }
   });
