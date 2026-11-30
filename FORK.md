@@ -98,6 +98,7 @@ The commit trailers are authoritative; this is the summary.
 | fix(app): prebuffer a reply's start so it plays smoothly                   | upstream prebuffers streamed TTS before playback                      |
 | feat(voice): journal what the client played for each reply                 | upstream records client playback timelines                            |
 | feat(voice): the composer stays usable in voice mode                       | upstream keeps the composer live in voice mode                        |
+| feat(voice): track what was heard within a playing chunk                   | upstream tracks heard speech below chunk granularity                  |
 
 ## Branches
 

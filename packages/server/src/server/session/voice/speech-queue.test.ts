@@ -89,6 +89,16 @@ describe("SpeechQueue", () => {
     await vi.waitFor(() => expect(texts(playing)).toContain("and the deploy is next."));
   });
 
+  test("speech played while the user talks over it does not count as heard", async () => {
+    const { queue, playing } = createQueue();
+    queue.enqueue("The build passed and the deploy is next.");
+    await vi.waitFor(() => expect(playing).toHaveLength(1));
+    playing[0]!.heard("The build passed");
+    queue.hold();
+    playing[0]!.heard("The build passed and the deploy");
+    expect(queue.stop().interrupted[0]?.heard).toBe("The build passed");
+  });
+
   test("a failed utterance is reported and the queue moves on", async () => {
     const errors: unknown[] = [];
     const played: string[] = [];

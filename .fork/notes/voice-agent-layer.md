@@ -27,8 +27,13 @@
 2. **voxswap realtime journal: answered.** `RealtimeTap` (voxswap `front.py`) journals each
    committed turn's whole buffer (pre-roll included) with its final transcript. Cleared audio
    (noise, dropped false starts) and turns without `transcript.completed` are not journaled.
-3. LiveKit leftovers: #13 (sub-chunk heard position), #14 (away state), #19 (dynamic
-   endpointing). The local Qwen voice agent is closed (operator: not as the voice agent).
+3. **LiveKit #13, sub-chunk heard position: built** (server only, no APK). Between chunk
+   confirmations `PlaybackClock` (`agent/playback-clock.ts`) advances the heard position on the
+   wall clock every 250 ms, capped at the end of the chunk playing now. The first chunk is
+   anchored to the app's prebuffer rule. While a barge-in is pending the heard position freezes,
+   so a cut counts only what played before the user started talking.
+4. LiveKit leftovers: #14 (away state), #19 (dynamic endpointing). The local Qwen voice agent
+   is closed (operator: not as the voice agent).
 
 Done today, in order: stutter (1.2 s prebuffer, `voice_tts.stream` timing, playback timeline
 `voice_playback_report` to `$PASEO_HOME/voice-journal/playback/<date>.jsonl`), echo guard,
