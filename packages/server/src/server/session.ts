@@ -1850,7 +1850,13 @@ export class Session {
   private createVoiceAgentOptions(
     settings: (() => VoiceAgentSettings) | undefined,
   ): VoiceSessionOptions["voiceAgent"] {
-    return settings ? { host: this.createVoiceAgentHost(), settings } : undefined;
+    return settings
+      ? {
+          host: this.createVoiceAgentHost(),
+          settings,
+          homeDir: join(this.paseoHome, "voice", "agent-home"),
+        }
+      : undefined;
   }
 
   /** The agent-manager operations a voice agent link uses, scoped to this session. */

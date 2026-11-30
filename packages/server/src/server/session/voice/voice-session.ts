@@ -188,6 +188,8 @@ export interface VoiceSessionOptions {
     host: VoiceAgentHost;
     settings: () => VoiceAgentSettings;
     createAgentId?: () => string;
+    /** The voice agent's notes directory. */
+    homeDir?: string;
   };
   /** End-of-turn decider settings; off when absent. */
   turnDecider?: () => TurnDeciderSettings;
@@ -687,6 +689,7 @@ export class VoiceSession {
       settings,
       sessionAgentId: agentId,
       voiceAgentId: options.createAgentId?.() ?? uuidv4(),
+      ...(options.homeDir ? { homeDir: options.homeDir } : {}),
       userTurnOpen: () => this.isUserTurnOpen(),
       speakUnspokenReply: (text) => {
         this.latency.spoke();
@@ -743,23 +746,35 @@ export class VoiceSession {
       overSpeech: start?.overSpeech ?? false,
     });
     const cut = this.speech.takeCut();
-    const sessionUpdates = this.voiceAgentLink?.takeHeldNotifications();
-    const unheardUpdates = this.voiceAgentLink?.takeUnheardRelays();
-    const heldActions = this.voiceAgentLink?.takeHeldActionsForReview();
-    const sessionStatus = this.voiceAgentLink?.statusLine();
     const continuesPrevious = this.continuesEarlyEnd;
     this.continuesEarlyEnd = false;
-    const sessionContext = await this.voiceAgentLink?.takeSessionContext().catch(() => undefined);
+    const link = this.voiceAgentLink;
+    const agentContext = link ? await this.voiceAgentInputContext(link) : {};
     await this.host.sendSpokenInput(agentId, text, {
       ...(cut ? { unheardSpeech: describeSpeechCut(cut) } : {}),
-      ...(sessionContext ? { sessionContext } : {}),
-      ...(sessionUpdates ? { sessionUpdates } : {}),
       ...(continuesPrevious ? { continuesPrevious } : {}),
-      ...(unheardUpdates ? { unheardUpdates } : {}),
-      ...(heldActions ? { heldActions } : {}),
-      ...(sessionStatus ? { sessionStatus } : {}),
+      ...agentContext,
     });
     this.latency.delivered();
+  }
+
+  /** What the voice agent gets with a spoken input, besides the words. */
+  private async voiceAgentInputContext(link: VoiceAgentLink): Promise<SpokenInputContext> {
+    const sessionUpdates = link.takeHeldNotifications();
+    const unheardUpdates = link.takeUnheardRelays();
+    const heldActions = link.takeHeldActionsForReview();
+    const sessionStatus = link.statusLine();
+    const home = await link.loadHome();
+    const sessionContext = await link.takeSessionContext().catch(() => undefined);
+    return {
+      ...(sessionContext ? { sessionContext } : {}),
+      ...(sessionUpdates ? { sessionUpdates } : {}),
+      ...(unheardUpdates ? { unheardUpdates } : {}),
+      ...(heldActions ? { heldActions } : {}),
+      ...(home?.preferences ? { voicePreferences: home.preferences } : {}),
+      ...(home?.index ? { voiceMemoryIndex: home.index } : {}),
+      ...(sessionStatus ? { sessionStatus } : {}),
+    };
   }
 
   /** The agent that hears the user: the voice agent when there is one. */

@@ -161,6 +161,10 @@ describe("VoiceAgentLink", () => {
         "mcp__paseo__answer_permission",
         "mcp__paseo__stop_session",
         "mcp__paseo__show_on_screen",
+        "mcp__paseo__home_list",
+        "mcp__paseo__home_read",
+        "mcp__paseo__home_write",
+        "mcp__paseo__home_delete",
       ],
       disallowedTools: expect.arrayContaining(["Bash", "Edit", "Write"]),
     });

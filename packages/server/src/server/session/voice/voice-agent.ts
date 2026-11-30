@@ -11,6 +11,7 @@ import { VOICE_AGENT_TOOL_NAMES } from "../../agent/tools/voice-agent-tools.js";
 import { buildVoiceAgentSystemPrompt } from "../../voice-config.js";
 import { classifySpokenConsent } from "./spoken-consent.js";
 import type { SpeechPriority } from "./speech-queue.js";
+import { VoiceAgentHome } from "./voice-agent-home.js";
 import { randomUUID } from "node:crypto";
 import {
   DELEGATION_CHECKER_SYSTEM_PROMPT,
@@ -341,6 +342,8 @@ interface VoiceAgentLinkOptions {
   speakUnspokenReply?: (text: string) => void;
   /** Whether the user's turn is open (speaking, or paused within it): session actions wait. */
   userTurnOpen?: () => boolean;
+  /** The voice agent's own notes directory (`$PASEO_HOME/voice/agent-home`). */
+  homeDir?: string;
   /** Scheduling seam for tests. */
   now?: () => number;
 }
@@ -373,6 +376,7 @@ export class VoiceAgentLink {
   private disposed = false;
   private readonly speakUnspokenReply: ((text: string) => void) | undefined;
   private readonly userTurnOpen: (() => boolean) | undefined;
+  private readonly home: VoiceAgentHome | null;
   /** Session actions issued while the user's turn was open. */
   private heldActions: Array<{ description: string; run: () => Promise<unknown> }> = [];
   /** The warm-up turn's "ready" is not for the user. */
@@ -404,6 +408,7 @@ export class VoiceAgentLink {
     this.voiceAgentId = options.voiceAgentId;
     this.speakUnspokenReply = options.speakUnspokenReply;
     this.userTurnOpen = options.userTurnOpen;
+    this.home = options.homeDir ? new VoiceAgentHome(options.homeDir) : null;
     this.now = options.now ?? Date.now;
     this.startedAt = this.now();
   }
@@ -459,7 +464,35 @@ export class VoiceAgentLink {
       });
       return { shown: true };
     },
+    homeList: async (path) => ({ entries: await this.requireHome().list(path) }),
+    homeRead: async (path) => ({ content: await this.requireHome().read(path) }),
+    homeWrite: async (path, content) => {
+      const written = await this.requireHome().write(path, content);
+      this.logger.info({ path, bytes: written.bytes }, "voice_agent.home_write");
+      return written;
+    },
+    homeDelete: async (path) => {
+      await this.requireHome().remove(path);
+      this.logger.info({ path }, "voice_agent.home_delete");
+      return { deleted: true };
+    },
   };
+
+  private requireHome(): VoiceAgentHome {
+    if (!this.home) throw new Error("No notes directory is configured for the voice agent");
+    return this.home;
+  }
+
+  /** Preferences and the memory index, read now, for the next input (no restart to change). */
+  async loadHome(): Promise<{ preferences: string; index: string } | undefined> {
+    if (!this.home) return undefined;
+    try {
+      return await this.home.loadForTurn();
+    } catch (error) {
+      this.logger.warn({ err: error }, "Could not read the voice agent's notes");
+      return undefined;
+    }
+  }
 
   /**
    * While the user's turn is open (speaking, or just paused), an action on the session waits: the
@@ -590,6 +623,12 @@ export class VoiceAgentLink {
    * state: a cold first turn measured about 2 s slower than a warm one (Claude, 2026-11-29).
    */
   private async warmUp(): Promise<void> {
+    await this.home
+      ?.ensure()
+      .catch((error) =>
+        this.logger.warn({ err: error }, "Could not create the voice agent's notes directory"),
+      );
+    const home = await this.loadHome();
     const context = await this.takeSessionContext();
     this.notify(
       "message",
@@ -597,6 +636,10 @@ export class VoiceAgentLink {
         "Voice mode is on and the user has not spoken yet. Do not call speak or any other tool;",
         "reply with the single word: ready.",
         `<session-context>\n${context ?? ""}\n</session-context>`,
+        ...(home?.preferences
+          ? [`<voice-preferences>\n${home.preferences}\n</voice-preferences>`]
+          : []),
+        ...(home?.index ? [`<voice-memory-index>\n${home.index}\n</voice-memory-index>`] : []),
       ].join("\n"),
       false,
     );
