@@ -180,6 +180,8 @@ function mergeNotifications(
 }
 
 const DELEGATION_CHECK_GRACE_MS = 500;
+const TYPED_MESSAGE_LIMIT = 500;
+const MAX_TYPED_MESSAGES = 5;
 const HELD_GUIDANCE =
   "Held, not done yet: the user is still talking. When they finish you'll get their words and this action, and decide again; if their speech was only noise it runs as issued. Don't tell the user it's done.";
 const PROGRESS_RELAY_LEAD = "Progress from the session agent (still working):";
@@ -397,6 +399,8 @@ export class VoiceAgentLink {
   private checker: { id: string; ready: Promise<void> } | null = null;
   /** Recent tell_session requests, normalized, and when they were sent. */
   private readonly recentTells = new Map<string, number>();
+  /** Messages the user typed to the session during voice mode, not yet told to the voice agent. */
+  private readonly typedToSession: string[] = [];
   private checking = false;
   private checkTimer: NodeJS.Timeout | null = null;
 
@@ -805,6 +809,12 @@ export class VoiceAgentLink {
     return /[.!?]$/.test(line) ? line : `${line}.`;
   }
 
+  /** What the user typed to the session since the voice agent last heard; taking clears it. */
+  takeTypedMessages(): string | undefined {
+    const typed = this.typedToSession.splice(0);
+    return typed.length ? typed.map((text) => `- ${text}`).join("\n") : undefined;
+  }
+
   /** Relays the user never heard, for the next spoken input; reporting them clears them. */
   takeUnheardRelays(): string | undefined {
     const relays = this.unheardRelays;
@@ -826,13 +836,17 @@ export class VoiceAgentLink {
       this.held.push({ event, text });
       return;
     }
+    const typed = this.takeTypedMessages();
+    const withTyped = typed
+      ? `<typed-to-session note="the user typed these straight to the session; it has them">\n${typed}\n</typed-to-session>\n${text}`
+      : text;
     try {
       this.host.notify({
         recipientId: this.voiceAgentId,
         senderId: this.sessionAgentId,
         senderTitle: this.sessionTitle,
         event,
-        text,
+        text: withTyped,
       });
       // Wall-clock, to compare with when the speech queue took the relay's speech.
       if (relay) this.unheardRelays.push({ sentAt: Date.now(), text });
@@ -876,6 +890,12 @@ export class VoiceAgentLink {
         return;
       case "timeline":
         if (event.item.type === "assistant_message") this.maybeRelayProgress();
+        // Typed in the composer straight to the session during voice mode (the voice agent's own
+        // forwards arrive there as agent messages, not user messages).
+        if (event.item.type === "user_message" && event.item.text.trim()) {
+          this.typedToSession.push(clip(event.item.text.trim(), TYPED_MESSAGE_LIMIT));
+          if (this.typedToSession.length > MAX_TYPED_MESSAGES) this.typedToSession.shift();
+        }
         return;
       default:
         return;

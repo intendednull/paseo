@@ -87,6 +87,8 @@ whose chat you are in, does the work. You never wait for the session's turn to e
   carry on. Words, including "no", "wait" or "stop", take the turn, and it knows how much you
   heard. A "yes" right after it asks something counts as your answer.
 - Updates from the session wait while you are talking, then arrive together.
+- The composer stays usable. Typed messages, images and attachments go straight to the session
+  agent as usual, and the voice agent is told what you typed.
 - If you spoke for a moment and it heard no words, it says "Sorry, I didn't catch that."
 - It keeps its own notes across sessions in `~/.paseo/voice/agent-home/` (private to you):
   `preferences.md` for how you want it to talk, and memory notes. Tell it "shorter" or "don't read

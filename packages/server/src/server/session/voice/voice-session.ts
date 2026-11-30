@@ -770,6 +770,7 @@ export class VoiceSession {
     const sessionUpdates = link.takeHeldNotifications();
     const unheardUpdates = link.takeUnheardRelays();
     const heldActions = link.takeHeldActionsForReview();
+    const typedToSession = link.takeTypedMessages();
     const sessionStatus = link.statusLine();
     const home = await link.loadHome();
     const sessionContext = await link.takeSessionContext().catch(() => undefined);
@@ -778,6 +779,7 @@ export class VoiceSession {
       ...(sessionUpdates ? { sessionUpdates } : {}),
       ...(unheardUpdates ? { unheardUpdates } : {}),
       ...(heldActions ? { heldActions } : {}),
+      ...(typedToSession ? { typedToSession } : {}),
       ...(home?.preferences ? { voicePreferences: home.preferences } : {}),
       ...(home?.index ? { voiceMemoryIndex: home.index } : {}),
       ...(sessionStatus ? { sessionStatus } : {}),

@@ -5,53 +5,31 @@
 ### Pins and activation
 
 - **Live** (09:59Z, concierge): fly-dev-machine main f4c6179 = Paseo `pin/2026-11-30-4cdd5d68`,
-  plus voxswap streaming with turn signals, `realtime: true` on both STT sites, and router
-  metrics. APK 0.17.4-voiceagent was built from 4cdd5d68.
-- **APK being rebuilt** from `pin/2026-11-30-6ab19728`: phone stutter fix (native module
-  `setPlaybackVolume`, one write per chunk, drain race) and the LiveCaption tail-follow box.
-- **Staged, not live:** `pin/2026-11-30-2f750119`, on fly-dev-machine `feat/paseo-voice-agent`
-  f0a9bbf (branch fast-forwarded to main, then the pin bump). Server-only, on 6ab19728: held
-  actions, the early-end latency back-dating fix, shorter casual prompt plus `speak` style.
-- **In the gate now** (`/tmp/voice-work/gate17.log`, then push only on `exit 0`, tag, restage the
-  branch, and send the concierge a pin note): 79bfda392 (echo guard, barge-in escalation, decider
-  retune to 0.95/0.95/600 ms with scores logged, "prefer to wait" prompt rule, the Datapacket
-  example) and the agent-home commit after it.
-- The concierge picks the daemon restart, likely once agent-home is in. App halves go in the next
-  APK. The rule is in the memory "gate-before-push": push only with `&&` after a gate that exited 0.
+  plus voxswap streaming with turn signals. APK 0.17.4-voiceagent from 4cdd5d68; a later APK from
+  `pin/2026-11-30-6ab19728` (native stutter fix, caption tail-follow).
+- **Staged, not live:** the newest green pin on fly-dev-machine `feat/paseo-voice-agent` (branch
+  restaged on main for each pin). Pins since 4cdd5d68: 6ab19728, 2f750119, c1355c1d, 0fa8f6f3
+  (prebuffer and playback timeline; app halves need an APK from it).
+- The concierge times the daemon restart and APKs. Push only with `&&` after a gate that exited 0
+  (memory "gate-before-push").
 
 ### Queue (in order)
 
-0. **Stutter at reply start** (operator, APK voiceagent2: better but still at the start). Measured:
-   Qwen3-TTS does the first 0.5 s at RTF 0.68, the next 0.5 s at about 1.14, then 0.82–0.88, so
-   starting on the 0.8 s first chunk could run dry. voxswap's single TTS worker also queues
-   requests (first byte 0.27–10.9 s). Script: `/tmp/voice-work/tts_rate.py`.
-   - Done (commit "prebuffer a reply's start"): the app starts a reply at 1.2 s buffered, or its
-     last chunk, or 1.5 s after the first chunk; the server logs `voice_tts.stream`
-     (firstAudioMs, rtf, chunks).
-   - Done: the playback timeline (`voice_playback_report`, see item 2). Gate both, then push. The
-     app halves need the APK; the server half needs the restart.
-
-1. Push and stage the gate17 batch, then the pin note: echo, escalation, retune, agent-home.
-2. **Playback timeline: built.** Per reply, the app sends `voice_playback_report` (chunk
-   arrival, start and end, Android underruns from the new native `getPlaybackStats`) to daemons
-   with `features.voicePlaybackReport`. The daemon logs `voice_playback.report` (gaps over 50 ms,
-   max gap, start delay, underruns) and appends to
-   `$PASEO_HOME/voice-journal/playback/<date>.jsonl`. Still to check: whether voxswap's realtime
-   streams journal the full input audio. The original plan follows.
-    The app records per-reply chunk
-   arrival, start and end, gaps and Android `AudioTrack.getUnderrunCount` (new native
-   `getPlaybackStats`), and sends an opt-in `voice_playback_report`. The daemon writes
-   `$PASEO_HOME/voice-journal/playback/<date>.jsonl` (0700/0600, 30-day pruning) and logs a
-   summary. Also check whether voxswap's realtime streams journal the full input audio (the
-   streaming-STT lead's code). The app half needs the APK.
-3. **Composer during voice mode** (operator): with a voice agent, keep the composer live. Typed text
-   and images go straight to the session; the voice strip and LiveCaption sit above the input
-   (`composer/input/input.tsx` `showOverlay`, `presentation.tsx`: add an above slot). On the
-   server, the link watches the session's `user_message` items (typed; the voice agent's forwards
-   are agent messages) and folds them into the next spoken input as `<typed-to-session>`, or
-   prefixes them to the next relay. Check phone and desktop layouts.
-4. Then LiveKit leftovers: #13 (sub-chunk heard position), #14 (away state), #19 (dynamic
+1. **Composer during voice mode: built** (operator). Realtime voice is a strip above the composer
+   (`presentation.tsx` `above` slot), not an overlay; the input, paste and attachments stay live
+   and send to the session as usual. The link records the session's `user_message` items (typed;
+   the voice agent's forwards are agent messages, not user messages) and hands them to the voice
+   agent once, as `<typed-to-session>` in the next spoken input or ahead of the next relay.
+   Next: a browser e2e spec that starts realtime voice with a fake daemon reply, types a message,
+   and captures phone and desktop widths.
+2. Check whether voxswap's realtime streams journal the full input audio (the streaming-STT
+   lead's code).
+3. LiveKit leftovers: #13 (sub-chunk heard position), #14 (away state), #19 (dynamic
    endpointing). The local Qwen voice agent is closed (operator: not as the voice agent).
+
+Done today, in order: stutter (1.2 s prebuffer, `voice_tts.stream` timing, playback timeline
+`voice_playback_report` to `$PASEO_HOME/voice-journal/playback/<date>.jsonl`), echo guard,
+escalation, decider retune, agent-home.
 
 ### Open decisions
 

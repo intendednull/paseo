@@ -10,6 +10,7 @@ import type { SpokenInputContext } from "../../voice-config.js";
 import { DEFAULT_VOICE_AGENT_SETTINGS, type VoiceAgentHost } from "./voice-agent.js";
 import { DEFAULT_TURN_DECIDER_SETTINGS } from "./turn-decider.js";
 import type { ManagedAgent } from "../../agent/agent-manager.js";
+import type { AgentStreamEvent } from "../../agent/agent-sdk-types.js";
 import type { SessionOutboundMessage } from "../../messages.js";
 import type {
   SpeechToTextProvider,
@@ -814,6 +815,40 @@ describe("VoiceSession held session actions", () => {
     await vi.waitFor(() => expect(host.spokenInput).toHaveLength(1));
     expect(host.spokenContexts[0]?.heldActions).toBe('- tell_session "Deploy to staging." (queue)');
     expect(voiceAgent.sent).toEqual([]);
+    await voiceSession.cleanup();
+  });
+
+  test("what the user typed to the session goes with their next spoken input", async () => {
+    const listeners = new Map<string, (event: AgentStreamEvent) => void>();
+    const voiceAgent = createVoiceAgentHost({
+      subscribe: (agentId, listener) => {
+        listeners.set(agentId, listener);
+        return () => listeners.delete(agentId);
+      },
+    });
+    const { voiceSession, detector, sttSession, host } = createVoiceSession(
+      null,
+      voiceAgent.options,
+    );
+    await voiceSession.handleSetVoiceMode(true, VOICE_AGENT_ID, "req-1", { voiceAgent: true });
+    listeners.get(VOICE_AGENT_ID)?.({
+      type: "timeline",
+      provider: "claude",
+      item: { type: "user_message", text: "Here's the failing log." },
+    });
+
+    detector.emit("speech_started");
+    await settle();
+    detector.emit("speech_stopped");
+    await settle();
+    sttSession.emitCommitted({ segmentId: "s1", previousSegmentId: null });
+    sttSession.emitTranscript({
+      segmentId: "s1",
+      transcript: "What do you make of it?",
+      isFinal: true,
+    });
+    await vi.waitFor(() => expect(host.spokenInput).toHaveLength(1));
+    expect(host.spokenContexts[0]?.typedToSession).toBe("- Here's the failing log.");
     await voiceSession.cleanup();
   });
 });

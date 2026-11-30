@@ -68,6 +68,8 @@ export interface SpokenInputContext {
   sessionStatus?: string;
   /** Session actions the voice agent issued while the user was still talking, not yet done. */
   heldActions?: string;
+  /** What the user typed straight to the session during voice mode (it already has them). */
+  typedToSession?: string;
   /** The voice agent's preferences file and memory index, read for this input. */
   voicePreferences?: string;
   voiceMemoryIndex?: string;
@@ -84,6 +86,11 @@ export function wrapSpokenInput(text: string, context: SpokenInputContext = {}):
   }
   if (context.sessionContext) {
     sections.push(`<session-context>\n${context.sessionContext}\n</session-context>`);
+  }
+  if (context.typedToSession) {
+    sections.push(
+      `<typed-to-session note="the user typed these in the composer straight to the session agent, which has them; don't forward them again">\n${context.typedToSession}\n</typed-to-session>`,
+    );
   }
   if (context.voicePreferences) {
     sections.push(`<voice-preferences>\n${context.voicePreferences}\n</voice-preferences>`);
