@@ -1,25 +1,30 @@
 # Voice agent layer (design note, 2026-11-29)
 
-## Status: gated and pinned 2026-11-29; activation waits on the operator
+## Status (2026-11-30): staged, activation waits on the operator
 
-- **Built**, on branch `feat/voice-agent` (on `feat/offline-finish` 2ef5b63a4):
-  - the voice agent layer: server, protocol, client and app;
-  - non-blocking speak in both modes;
-  - no thinking cue with a voice agent;
-  - a warm-up turn;
-  - after the voice UX report, a deterministic consent gate (`spoken-consent.ts`) plus prompt rules for readback and speech shape.
-- **Tested.**
-  - `.fork/gate` passes on 491e6836e (this commit changes only this note).
-  - Live, against an isolated daemon on :6791 with voxswap: Q&A, finish relay, and a permission readback approved by voice through the gate (file created). Latency is in the table below.
-- **Pushed:** `feat/voice-agent` and its `pin/2026-11-29-*` tag. The fly-dev-machine pin branch is staged on top of `feat/paseo-offline-finish`, not merged.
-- **Activation** needs a daemon restart and a rebuilt desktop app (the operator's call). An Android APK rebuild is needed for the layer on the phone; old apps get single-agent mode.
-- **Open issues and deferrals.**
-  - Report rec 1: pause or duck on VAD, and resume. The app still stops playback on `speech_started`; the server re-queues only the utterances that never started.
-  - Report rec 4/5: no structured session result yet, and no `show_on_screen`.
-  - Voice agent history can't be trimmed to what was heard (Claude Code owns it); it gets `<unheard-speech>` instead.
-  - The local Qwen model was not measured.
-  - Opus speaks 1.9–4.4 s after the transcript; Haiku 0.9–2.2 s.
-  - The first PCM chunk of 0.8 s adds to time-to-audio.
+- **Branch:** `feat/voice-agent` on `feat/offline-finish` (2ef5b63a4). Each item was gated, then
+  pushed with a `pin/2026-11-30-*` tag; fly-dev-machine `feat/paseo-voice-agent` carries the
+  latest pin (not merged, not switched).
+- **Built since the first pin:**
+  - LiveKit-style barge-in: duck at onset, commit on words; reply moments are not backchannels.
+  - Non-blocking speak; what was heard is tracked per audio chunk.
+  - `show_on_screen` cards in the session's chat.
+  - Structured session results.
+  - Tool preload (no ToolSearch round trip).
+  - Claude-derived voice-agent providers, and spoken plain replies.
+  - STT pre-roll; session updates held while the user speaks; per-turn latency records.
+  - The end-of-turn decider: daemon side, dormant until streaming STT sends signals. Design
+    and results are in `voice-turn-decider.md`.
+- **Defaults:** voice agent Opus 5.5 low (operator); Haiku 5.5 low is the measured faster option.
+  No local model as the voice agent.
+- **Activation:** an HM switch (which restarts the daemon), a rebuilt desktop app, and an Android
+  APK (JS-only changes; old apps keep single-agent voice).
+- **Open:**
+  - the streaming-STT signal contract, proposed to agent 7a9e84e2, with no answer yet;
+  - native duck lag (a chunk already handed over plays at full level);
+  - tracking relays the user never heard (LiveKit study #9);
+  - delegation recovery (after the decider);
+  - the first PCM chunk of 0.8 s.
 
 Branch `feat/voice-agent`, cut from `feat/offline-finish` (2ef5b63a4, the staged bundle).
 Plan and prior art: ~/concierge/notes/2026-11-28-paseo-voice-fork-plan.md. User docs:
@@ -102,6 +107,59 @@ the voice agent's tools.
   (input to first speak), TTS (first speak to first audio, queue wait included) and end to end.
   Live, Haiku: STT 0.6 s, agent 2.1-2.4 s, TTS 1.9 s (4.1 s behind queued speech), end to end
   5.6 s.
+- Screen handoff (report rec 2): `show_on_screen {title?, content}` adds a `notification`
+  timeline item to the session agent's chat, with the new optional `title` and `markdown`
+  fields. It is a timeline record only, so the session agent's provider never sees it and no
+  turn starts. The app renders it as a titled Markdown card; old apps show the text plain.
+  Both prompts dropped "the user cannot see your chat messages". The voice agent uses
+  show_on_screen. Single-agent mode puts details in its chat messages, which do show.
+  Live: "put the readme text on screen" produced a "Voice: README.md" card and one spoken line.
+- No ToolSearch: Claude Code defers MCP tools behind a ToolSearch call, a model round trip
+  before each first use (first speak, first tell_session). The voice agent sets
+  `eagerPaseoTools`, which marks its injected Paseo MCP server `alwaysLoad`, a per-server option
+  the bundled Claude Code (SDK 0.3.326) supports. Other agents keep deferral.
+  Measured, Opus 5.5 low, transcript to speak, turns 1 / 2 / 3:
+
+  | run    | turn 1 | turn 2 | turn 3 | ToolSearch calls |
+  | ------ | ------ | ------ | ------ | ---------------- |
+  | before | 6.07 s | 7.64 s | 2.79 s | -                |
+  | before | 4.21 s | 5.65 s | 2.36 s | 2                |
+  | after  | 2.31 s | 2.84 s | 2.19 s | 0                |
+  | after  | 2.71 s | 2.99 s | 2.10 s | 0                |
+
+- Structured results (report rec 4): `session-result.ts` records the turn's tool calls and builds
+  `<session-result>` by fixed rules, not a model call, on finish, failure and an outside stop:
+  - verdict: done, needs_you (the reply ends on a question), failed or stopped;
+  - headline: the reply's first sentence;
+  - at most 3 facts: last check passed or failed, files changed, commands run or failed;
+  - decision: the closing question;
+  - artifacts: changed files and links, for show_on_screen.
+    The full reply follows, marked for detail only, and `get_session_status` carries `lastResult`.
+    Live: "add a hello line to the readme and cat it" was relayed as "Done. The session added a Hello
+    line to the README and cat confirms it…".
+- Model choice, measured 2026-11-30 after the tool preload (transcript to speech, turns 1 / 2 / 3;
+  turn 2 forwards to the session):
+
+  | voice agent                       | turn 1  | turn 2  | turn 3  | notes                                                           |
+  | --------------------------------- | ------- | ------- | ------- | --------------------------------------------------------------- |
+  | Opus 5.5 low (default)            | 2.3-2.7 | 2.8-3.0 | 2.1-2.2 |                                                                 |
+  | Haiku 5.5 low                     | 1.15    | 2.00    | 1.01    |                                                                 |
+  | Qwen3.6-35B-A3B local (llama.cpp) | 2.77    | 6.59    | 1.36    | 17 s cold prefill (10.5k tokens) once; never calls speak itself |
+
+  Operator decision (2026-11-30): no local model as the voice agent, since delegating intent needs
+  a strong model. Qwen stays a documented, non-default option, with no more tuning. Local models are
+  fine for measured mechanical decisions (turn decider, backchannel, normalisation).
+  Qwen runs as a provider that extends claude with `ANTHROPIC_BASE_URL` pointing at llama-server
+  (its Anthropic `/v1/messages` API). The link now resolves the provider's adapter, so a
+  Claude-derived provider gets the same tool limits. Qwen answered well but wrote plain messages
+  instead of calling speak. A voice-agent turn that ends without speak now has its reply spoken
+  (`speakUnspokenReply`), which also guards a rare Claude slip. The warm-up's "ready" is never
+  spoken.
+  Test-harness gotcha: a daemon started from inside a Claude session inherits
+  `CLAUDE_ACCOUNT_ROUTER_ACTIVE`, and the operator's `claude` wrapper then unsets
+  `ANTHROPIC_BASE_URL`, provider overrides included. Start test daemons without the session's
+  `CLAUDE_*` and `ANTHROPIC_BASE_URL` variables.
+
 - What was heard: the TTS manager counts confirmed audio per chunk and maps played seconds to a
   word prefix. Replies are one TTS segment (up to 4000 chars), so segment-level counting would be
   too coarse. A worded transcript sends the cut as `<unheard-speech>` ("heard about: … but not:
