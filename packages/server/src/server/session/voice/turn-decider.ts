@@ -60,34 +60,85 @@ export interface TurnSignal {
 
 const SPEECH_PROBABILITY = 0.5;
 
+/** What the decider saw over one turn, logged at its end whether or not it ended it early. */
+export interface TurnDeciderSummary {
+  signals: number;
+  scoredTexts: number;
+  /** SAVA's turn probability and Namo's score at the end. */
+  turnP: number;
+  textP: number | null;
+  /** Quiet (SAVA speech below 0.5) at the end. */
+  quietMs: number;
+  /** The highest SAVA turn probability during the final quiet. */
+  maxQuietTurnP: number;
+}
+
 export class TurnEndDecider {
   private quietSince: number | null = null;
   private turnProbability = 0;
   private words = "";
   private textProbability: number | null = null;
   private fired = false;
+  private signals = 0;
+  private scoredTexts = 0;
+  private maxQuietTurnP = 0;
+  private cancelRecheck: (() => void) | null = null;
 
+  /**
+   * voxswap sends a signal only when the turn probability moves (by 0.05) or speech starts or
+   * stops, so in steady quiet nothing arrives to re-check on. A timer re-checks once the quiet is
+   * long enough; without it the decider never fired live (2026-11-30).
+   */
   constructor(
     private readonly settings: TurnDeciderSettings,
     private readonly endTurn: (evidence: TurnEndEvidence) => void,
     private readonly now: () => number = Date.now,
+    private readonly schedule: (recheck: () => void, ms: number) => () => void = (recheck, ms) => {
+      const timer = setTimeout(recheck, ms);
+      return () => clearTimeout(timer);
+    },
   ) {}
 
   /** A new turn (or the detector ended one): forget the last one's signals. */
   reset(): void {
+    this.clearRecheck();
     this.quietSince = null;
     this.turnProbability = 0;
     this.words = "";
     this.textProbability = null;
     this.fired = false;
+    this.signals = 0;
+    this.scoredTexts = 0;
+    this.maxQuietTurnP = 0;
+  }
+
+  private clearRecheck(): void {
+    this.cancelRecheck?.();
+    this.cancelRecheck = null;
+  }
+
+  /** The turn so far, for the log: why it did or did not end early. */
+  summary(): TurnDeciderSummary {
+    return {
+      signals: this.signals,
+      scoredTexts: this.scoredTexts,
+      turnP: this.turnProbability,
+      textP: this.textProbability,
+      quietMs: this.quietSince === null ? 0 : this.now() - this.quietSince,
+      maxQuietTurnP: this.maxQuietTurnP,
+    };
   }
 
   onSignal(signal: TurnSignal): void {
+    this.signals += 1;
     if (signal.speech >= SPEECH_PROBABILITY) {
+      this.clearRecheck();
       this.quietSince = null;
       this.fired = false;
+      this.maxQuietTurnP = 0;
     } else {
       this.quietSince ??= this.now();
+      this.maxQuietTurnP = Math.max(this.maxQuietTurnP, signal.turn);
     }
     this.turnProbability = signal.turn;
     this.consider();
@@ -95,17 +146,29 @@ export class TurnEndDecider {
 
   /** The words so far, with the text model's end-of-turn probability when there is one. */
   onTranscript(transcript: string, pEndOfTurn: number | undefined): void {
-    this.words = transcript.trim();
-    this.textProbability = pEndOfTurn ?? null;
+    const words = transcript.trim();
+    // The same words re-sent without a score keep the score they had.
+    if (pEndOfTurn !== undefined || words !== this.words) this.textProbability = pEndOfTurn ?? null;
+    if (pEndOfTurn !== undefined) this.scoredTexts += 1;
+    this.words = words;
     this.consider();
   }
 
   private consider(): void {
     if (!this.settings.enabled || this.fired || this.quietSince === null) return;
     if (!this.words || this.textProbability === null) return; // an empty turn never ends early
-    if (this.now() - this.quietSince < this.settings.minQuietMs) return;
     if (this.turnProbability < this.settings.audioThreshold) return;
     if (this.textProbability < this.settings.textThreshold) return;
+    const wait = this.settings.minQuietMs - (this.now() - this.quietSince);
+    if (wait > 0) {
+      this.clearRecheck();
+      this.cancelRecheck = this.schedule(() => {
+        this.cancelRecheck = null;
+        this.consider();
+      }, wait);
+      return;
+    }
+    this.clearRecheck();
     this.fired = true;
     this.endTurn({
       turnP: this.turnProbability,

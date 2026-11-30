@@ -12,14 +12,27 @@ const TEST_SETTINGS = {
 function harness(settings = TEST_SETTINGS) {
   let now = 0;
   let ended = 0;
+  const timers: Array<{ at: number; run: () => void; cancelled: boolean }> = [];
   const decider = new TurnEndDecider(
     settings,
     () => (ended += 1),
     () => now,
+    (run, ms) => {
+      const timer = { at: now + ms, run, cancelled: false };
+      timers.push(timer);
+      return () => (timer.cancelled = true);
+    },
   );
   return {
     decider,
-    at: (ms: number) => (now = ms),
+    /** Move the clock, firing any re-check that falls due. */
+    at: (ms: number) => {
+      now = ms;
+      for (const timer of timers.splice(0))
+        if (timer.cancelled) continue;
+        else if (timer.at <= now) timer.run();
+        else timers.push(timer);
+    },
     ended: () => ended,
   };
 }
@@ -89,5 +102,53 @@ describe("TurnEndDecider", () => {
     at(950);
     decider.onSignal({ speech: 0.1, turn: 0.95 });
     expect(ended()).toBe(1);
+  });
+
+  test("the same words re-sent without a score keep their score; new words drop it", () => {
+    const { decider, at, ended } = harness();
+    decider.onTranscript("Push the branch.", 0.97);
+    decider.onTranscript("Push the branch.", undefined);
+    at(0);
+    decider.onSignal({ speech: 0.1, turn: 0.95 });
+    at(500);
+    decider.onSignal({ speech: 0.1, turn: 0.95 });
+    expect(ended()).toBe(1);
+    expect(decider.summary()).toMatchObject({ signals: 2, scoredTexts: 1, textP: 0.97 });
+
+    const changed = harness();
+    changed.decider.onTranscript("Push the branch", 0.97);
+    changed.decider.onTranscript("Push the branch to", undefined);
+    changed.at(0);
+    changed.decider.onSignal({ speech: 0.1, turn: 0.95 });
+    changed.at(500);
+    changed.decider.onSignal({ speech: 0.1, turn: 0.95 });
+    expect(changed.ended()).toBe(0);
+    expect(changed.decider.summary()).toMatchObject({
+      textP: null,
+      quietMs: 500,
+      maxQuietTurnP: 0.95,
+    });
+  });
+
+  test("ends in steady quiet with no further signals (voxswap sends only changes)", () => {
+    const { decider, at, ended } = harness();
+    decider.onTranscript("Push the branch to origin.", 0.99);
+    at(0);
+    decider.onSignal({ speech: 0.1, turn: 0.97 }); // the last signal: nothing changes after it
+    at(399);
+    expect(ended()).toBe(0);
+    at(400);
+    expect(ended()).toBe(1);
+  });
+
+  test("speech before the re-check cancels it", () => {
+    const { decider, at, ended } = harness();
+    decider.onTranscript("Push the branch to origin.", 0.99);
+    at(0);
+    decider.onSignal({ speech: 0.1, turn: 0.97 });
+    at(200);
+    decider.onSignal({ speech: 0.9, turn: 0.2 });
+    at(1000);
+    expect(ended()).toBe(0);
   });
 });
