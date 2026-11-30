@@ -207,13 +207,12 @@ test("scales PCM for ducked native playback", () => {
   expect(scalePcm16(pcm, 1)).toBe(pcm);
 });
 
-test("voice PCM goes to the native player in pieces, so a duck reaches it within a second", async () => {
+test("voice PCM goes to the native player in one write, so its queue keeps joins gapless", async () => {
   vi.useFakeTimers();
   try {
     const second = new Uint8Array(new Int16Array(16000).fill(1000).buffer);
     const pcm = new Uint8Array([...second, ...second]); // 2 s at 16 kHz
-    const pieces: Int16Array[] = [];
-    let gain = 1;
+    const writes: Uint8Array[] = [];
     const done = playPcm16(
       pcm,
       "audio/pcm;rate=16000;bits=16",
@@ -221,19 +220,17 @@ test("voice PCM goes to the native player in pieces, so a duck reaches it within
       {
         resumePlayback() {},
         playPCMData(bytes) {
-          pieces.push(new Int16Array(bytes.buffer, bytes.byteOffset, bytes.byteLength / 2));
+          writes.push(bytes);
         },
         stopPlayback() {},
       },
-      () => gain,
+      () => 0.25,
     );
-    expect(pieces).toHaveLength(1);
-    await vi.advanceTimersByTimeAsync(250); // the second piece goes in 0.3 s before the first ends
-    expect(pieces).toHaveLength(2);
-    gain = 0.25; // barge-in
+    expect(writes).toHaveLength(1);
+    expect(new Int16Array(writes[0]!.buffer, writes[0]!.byteOffset, 2)[0]).toBe(250);
     await vi.advanceTimersByTimeAsync(2000);
     await expect(done).resolves.toBe(2);
-    expect(pieces.map((piece) => piece[0])).toEqual([1000, 1000, 250, 250]);
+    expect(writes).toHaveLength(1);
   } finally {
     vi.useRealTimers();
   }

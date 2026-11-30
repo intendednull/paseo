@@ -374,6 +374,11 @@ class AudioEngine {
             print("Playback resumed")
         }
     }
+
+    /// Output level, 0...1, applied at once to audio already scheduled (a barge-in duck).
+    func setPlaybackVolume(_ volume: Float) {
+        speechPlayer.volume = max(0, min(1, volume))
+    }
     
     private func checkEngineIsRunning() {
         // Starting the engine implicitly reactivates the audio session. Never do that while the

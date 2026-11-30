@@ -67,7 +67,7 @@ class AudioEngine (context: Context) {
 
     @Volatile var isRecording = false
     private var isRecordingBeforePause = false
-    var isPlaying = false
+    @Volatile var isPlaying = false
 
     // Callbacks
     var onMicDataCallback: ((ByteArray) -> Unit)? = null
@@ -471,6 +471,9 @@ class AudioEngine (context: Context) {
             }finally {
                 isPlaying = false
                 onOutputVolumeCallback?.invoke(0.0F)
+                // A write queued after the loop found the queue empty, but before isPlaying went
+                // false, saw isPlaying and started nothing: drain it now, not at the next write.
+                if (audioSampleQueue.isNotEmpty()) playAudioFromSampleQueue()
             }
         }
     }
@@ -547,6 +550,12 @@ class AudioEngine (context: Context) {
         acquireAudioSessionIfNeeded()
         audioTrack.play()
         Log.d("AudioEngine", "Playback resumed")
+    }
+
+    /** Output level, 0..1, applied at once to audio already queued (a barge-in duck). */
+    fun setPlaybackVolume(volume: Float) {
+        if (!::audioTrack.isInitialized) return
+        audioTrack.setVolume(volume.coerceIn(0f, 1f))
     }
 
     @SuppressLint("NewApi")

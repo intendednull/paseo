@@ -90,9 +90,13 @@ the voice agent's tools.
   `set_voice_mode.softBargeIn`:
   - The detector's first, unconfirmed detection (`speech_onset`, before Silero's 800 ms confirm)
     holds the queue and sends `voice_input_state.bargeIn: "pending"`, and the client ducks to 0.25.
-    The web engine uses a gain node. Native scales PCM in JS, because the Expo module has no volume
-    control. It hands each chunk over in 0.5 s pieces, 0.3 s ahead of playback, so a duck reaches
-    the speaker within about 0.8 s (LiveKit #12; it used to be up to 4 s, one whole chunk). `speech_onset_dropped` resumes.
+    The web engine uses a gain node. Native (fix after the 2026-11-30 phone stutter) sets the
+    player's volume in the in-repo Expo module (`setPlaybackVolume`: `AudioTrack.setVolume`,
+    `AVAudioPlayerNode.volume`), so the duck covers audio already queued, at once.
+    The #12 attempt handed chunks over in timer-driven 0.5 s pieces. It stuttered on Android when
+    the JS thread was busy (live caption, meter), and the native queue had a race (a write right
+    as the drain loop ended sat until the next write). Chunks are one write again, and the race
+    is fixed. `speech_onset_dropped` resumes.
   - Nothing commits by time. Only a worded transcript commits (stop, and the client drops its
     queue), and only if it is not a backchannel. "no", "wait" and "stop" always commit.
   - It is dismissed (playback restored) on an empty transcript, a backchannel (`isBackchannel`:
