@@ -161,6 +161,12 @@ const FeatureVoiceModeSchema = z
         thinking: z.string().min(1).optional(),
         /** Spoken progress while the session works; 0 (default) speaks only on events. */
         progressUpdateSeconds: z.number().min(0).optional(),
+        /**
+         * After a reply that passed nothing to the session, a small model checks whether it should
+         * have, and if so tells the voice agent (which decides). Default on, Haiku 5.5.
+         */
+        delegationCheck: z.boolean().optional(),
+        delegationCheckModel: z.string().min(1).optional(),
       })
       .strict()
       .optional(),

@@ -22,7 +22,6 @@
 - **Open:**
   - the streaming-STT signal contract, proposed to agent 7a9e84e2, with no answer yet;
   - native duck lag (a chunk already handed over plays at full level);
-  - delegation recovery (after the decider);
   - LiveKit #10 (a 1 s wait for a stale final, a "didn't catch that" reprompt): waits for streaming
     STT. With batch STT a long clip takes seconds to transcribe, so a 1 s cap would drop real turns.
   - the first PCM chunk of 0.8 s.
@@ -107,6 +106,20 @@ the voice agent's tools.
   until speech queued after it plays in full. Otherwise the next spoken input carries it as
   `<undelivered-updates>`. The warm-up is not a relay; updates held while the user speaks ride
   along with the user's turn instead.
+- Delegation check (LiveKit study #11; the operator's design, 2026-11-30):
+  - **When:** 0.5 s after a voice agent turn that answered the user without `tell_session`,
+    `answer_permission` or `stop_session`.
+  - **Who:** a persistent internal Haiku 5.5 low checker with no tools.
+  - **Input:** the exchange, the last 4 exchanges, the session's last report, and what the voice
+    agent read itself.
+  - **Output:** a "yes" is only a `<delegation-check>` note to the voice agent, which decides
+    whether to forward. The checker never forwards, and a verdict on a superseded turn is dropped.
+  - **Logs and config:** every verdict is logged as `voice_agent.delegation_check`.
+    `features.voiceMode.agent.delegationCheck` (default true) and `delegationCheckModel` configure
+    it.
+  - **Live:** about 1 s a check once warm, 3 s cold. The first prompt flagged answers given from
+    the session's report and from the voice agent's own reads, so both are now in the prompt; the
+    remaining borderline case (an offer to ask the session) is a rule too.
 - One `voice_turn.latency` log line per turn, back-dated to the true end of speech
   (`speech_stopped` minus the detector's 1 s window). Fields: endpointing, STT, deliver, agent
   (input to first speak), TTS (first speak to first audio, queue wait included) and end to end.

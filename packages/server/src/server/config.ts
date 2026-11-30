@@ -437,7 +437,15 @@ function resolveVoiceAgentSettings(
     model: agent?.model ?? (agent?.provider ? null : defaults.model),
     thinkingOptionId: agent?.thinking ?? (agent?.provider ? null : defaults.thinkingOptionId),
     progressUpdateMs: Math.round((agent?.progressUpdateSeconds ?? 0) * 1000),
+    delegationCheckModel: resolveDelegationCheckModel(agent),
   };
+}
+
+function resolveDelegationCheckModel(
+  agent: { delegationCheck?: boolean; delegationCheckModel?: string } | undefined,
+): string | null {
+  if (agent?.delegationCheck === false) return null;
+  return agent?.delegationCheckModel ?? DEFAULT_VOICE_AGENT_SETTINGS.delegationCheckModel;
 }
 
 function resolveTurnDeciderSettings(

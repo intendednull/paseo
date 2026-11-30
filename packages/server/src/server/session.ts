@@ -1929,6 +1929,10 @@ export class Session {
         return cancellation.status === "settled";
       },
       providerAdapter: (provider) => agentManager.getProviderAdapter(provider),
+      runOnce: async (agentId, prompt) => {
+        const result = await agentManager.runAgent(agentId, prompt);
+        return result.finalText;
+      },
       showInChat: async (agentId, card) => {
         await agentManager.appendTimelineItem(agentId, {
           type: "notification",

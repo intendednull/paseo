@@ -1,5 +1,5 @@
 import pino from "pino";
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import type {
   AgentPermissionRequest,
   AgentPermissionResponse,
@@ -34,8 +34,10 @@ function createHost() {
     lastReply: null as string | null,
     pending: [] as AgentPermissionRequest[],
     cancelled: false,
+    checkerReply: '{"delegate": false}',
   };
   const shown: Array<{ agentId: string; title: string; markdown: string }> = [];
+  const checks: Array<{ agentId: string; prompt: string }> = [];
   const host: VoiceAgentHost = {
     createAgent: async (agentId, config) => {
       created.push({ agentId, config });
@@ -72,10 +74,15 @@ function createHost() {
       shown.push({ agentId, ...card });
     },
     providerAdapter: (provider) => (provider === "my-claude" ? "claude" : provider),
+    runOnce: async (agentId, prompt) => {
+      checks.push({ agentId, prompt });
+      return state.checkerReply;
+    },
   };
   return {
     host,
     shown,
+    checks,
     state,
     created,
     disposed,
@@ -494,6 +501,63 @@ describe("VoiceAgentLink", () => {
     await new Promise((resolve) => setTimeout(resolve, 2));
     link.notePlayed(Date.now());
     expect(link.takeUnheardRelays()).toBeUndefined();
+  });
+
+  test("a reply that passed nothing on is checked; a yes becomes a note, never a forward", async () => {
+    const { link, emit, notifications, checks, created, sent, state } = await startLink();
+    const speakCall = (callId: string, name: string, input: unknown): AgentStreamEvent => ({
+      type: "timeline",
+      provider: "claude",
+      item: {
+        type: "tool_call",
+        callId,
+        name,
+        status: "completed",
+        error: null,
+        detail: { type: "unknown", input, output: null },
+      },
+    });
+    const voiceTurn = (...items: AgentStreamEvent[]) => {
+      emit(VOICE_ID, { type: "turn_started", provider: "claude" });
+      for (const item of items) emit(VOICE_ID, item);
+      emit(VOICE_ID, { type: "turn_completed", provider: "claude" });
+    };
+    voiceTurn(); // the warm-up
+
+    state.checkerReply = '```json\n{"delegate": true, "request": "bump the version"}\n```';
+    link.noteUserTurn({
+      text: "Bump the version in package.json.",
+      startedAt: 0,
+      overSpeech: false,
+    });
+    voiceTurn(speakCall("s1", "speak", { text: "Done, it's bumped." }));
+    await vi.waitFor(() => expect(notifications).toHaveLength(1), { timeout: 2000 });
+    expect(checks[0]!.prompt).toContain("User: Bump the version in package.json.");
+    expect(checks[0]!.prompt).toContain("Assistant: Done, it's bumped.");
+    expect(created.at(-1)!.config).toMatchObject({ internal: true, model: "claude-haiku-5-5" });
+    expect(notifications[0]!.text).toContain("<delegation-check>");
+    expect(sent).toEqual([]); // the checker never forwards by itself
+
+    link.noteUserTurn({ text: "And update the changelog.", startedAt: 0, overSpeech: false });
+    voiceTurn(
+      speakCall("s2", "speak", { text: "Asking the session." }),
+      speakCall("t1", "mcp__paseo__tell_session", { message: "update the changelog" }),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 700));
+    expect(checks).toHaveLength(1);
+  });
+
+  test("a verdict on a superseded turn is dropped", async () => {
+    const { link, emit, notifications, state } = await startLink();
+    emit(VOICE_ID, { type: "turn_started", provider: "claude" });
+    emit(VOICE_ID, { type: "turn_completed", provider: "claude" });
+    state.checkerReply = '{"delegate": true, "request": "run the tests"}';
+    link.noteUserTurn({ text: "Run the tests.", startedAt: 0, overSpeech: false });
+    emit(VOICE_ID, { type: "turn_started", provider: "claude" });
+    emit(VOICE_ID, { type: "turn_completed", provider: "claude" });
+    link.noteUserTurn({ text: "Actually, never mind.", startedAt: 0, overSpeech: false });
+    await new Promise((resolve) => setTimeout(resolve, 700));
+    expect(notifications).toEqual([]);
   });
 
   test("dispose stops relaying and removes the agent", async () => {

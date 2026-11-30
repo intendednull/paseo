@@ -83,6 +83,7 @@ The commit trailers are authoritative; this is the summary.
 | feat(voice): LiveKit-style barge-in, reply moments, held updates           | upstream ducks on onset, commits on words, holds updates       |
 | feat(voice): end the turn early when audio and text signals agree          | upstream has a semantic end-of-turn decider                    |
 | feat(voice): tell the voice agent which relays the user never heard        | upstream tracks undelivered voice relays                       |
+| feat(voice): check replies that passed nothing to the session              | upstream checks its voice agent's missed delegations           |
 
 ## Branches
 

@@ -788,6 +788,13 @@
                 "progressUpdateSeconds": {
                   "type": "number",
                   "minimum": 0
+                },
+                "delegationCheck": {
+                  "type": "boolean"
+                },
+                "delegationCheckModel": {
+                  "type": "string",
+                  "minLength": 1
                 }
               },
               "additionalProperties": false

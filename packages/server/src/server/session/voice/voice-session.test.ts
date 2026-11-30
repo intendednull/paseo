@@ -412,6 +412,7 @@ function createVoiceAgentHost(overrides: Partial<VoiceAgentHost> = {}) {
     cancelRun: async () => false,
     showInChat: async () => {},
     providerAdapter: (provider) => provider,
+    runOnce: async () => '{"delegate": false}',
     ...overrides,
   };
   return {
