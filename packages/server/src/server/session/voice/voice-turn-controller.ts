@@ -13,6 +13,11 @@ import type { TurnDetectionProvider } from "../../speech/turn-detection-provider
 import { TurnEndDecider, type TurnDeciderSettings, type TurnSignal } from "./turn-decider.js";
 
 const VOICE_FINAL_TRANSCRIPT_TIMEOUT_MS = 10_000;
+/**
+ * A streaming STT's finals arrive about 0.2 s after a commit, so a stale one is given at most this
+ * long (LiveKit study #10). A batch STT keeps 10 s: a long clip can take seconds to transcribe.
+ */
+const STREAMING_FINAL_TRANSCRIPT_TIMEOUT_MS = 1500;
 
 /** A streaming STT session that also reports per-frame end-of-turn signals. */
 interface TurnSignalSource {
@@ -272,7 +277,7 @@ export function createVoiceTurnController(params: {
           turnId: turn.turnId,
           committedSegments: turn.committedSegmentIds.length,
           receivedFinals: turn.finalTranscriptSegmentIds.size,
-          timeoutMs: VOICE_FINAL_TRANSCRIPT_TIMEOUT_MS,
+          timeoutMs: finalTranscriptTimeoutMs(),
           transcriptLength: finalTranscript.transcript.length,
         },
         "voice_turn.final_transcript_timeout",
@@ -383,6 +388,12 @@ export function createVoiceTurnController(params: {
     }
 
     handlePartialSttTranscript(event);
+  }
+
+  function finalTranscriptTimeoutMs(): number {
+    return sttSession?.segmentsItself
+      ? STREAMING_FINAL_TRANSCRIPT_TIMEOUT_MS
+      : VOICE_FINAL_TRANSCRIPT_TIMEOUT_MS;
   }
 
   /** Finals of this turn's earlier segments, so the caption covers the whole turn. */
@@ -549,7 +560,7 @@ export function createVoiceTurnController(params: {
     if (pendingTurn) {
       pendingTurn.timeout = setTimeout(() => {
         fireFinalTranscript(pendingTurn, "timeout");
-      }, VOICE_FINAL_TRANSCRIPT_TIMEOUT_MS);
+      }, finalTranscriptTimeoutMs());
       params.logger.info(
         { turnId: pendingTurn.turnId, utteranceId: turnId },
         "voice_turn.merged_into_pending_turn",
@@ -564,7 +575,7 @@ export function createVoiceTurnController(params: {
       transcriptMetaBySegmentId: new Map(),
       timeout: setTimeout(() => {
         fireFinalTranscript(finalizingTurn, "timeout");
-      }, VOICE_FINAL_TRANSCRIPT_TIMEOUT_MS),
+      }, finalTranscriptTimeoutMs()),
       fired: false,
     };
     currentFinalizingTurn = finalizingTurn;

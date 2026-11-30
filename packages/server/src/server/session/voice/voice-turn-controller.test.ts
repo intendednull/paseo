@@ -628,4 +628,20 @@ describe("voice turn controller", () => {
     stt.emit("turn_signal", { speech: 0.1, turn: 0.95 });
     await vi.waitFor(() => expect(ended).toEqual([true]));
   });
+
+  it("with a streaming STT, waits at most about 1.5 s for a final that never comes", async () => {
+    const harness = createControllerHarness();
+    await harness.controller.start();
+    Object.assign(harness.sttSessions[0]!, { segmentsItself: true });
+    harness.detector.emit("speech_started");
+    await settleSerialQueue();
+    harness.detector.emit("speech_stopped");
+    await settleSerialQueue();
+    harness.sttSessions[0]!.emitCommitted({ segmentId: "s1", previousSegmentId: null });
+    const started = Date.now();
+    await vi.waitFor(() => expect(harness.onFinalTranscript).toHaveBeenCalledTimes(1), {
+      timeout: 3000,
+    });
+    expect(Date.now() - started).toBeLessThan(2500);
+  });
 });

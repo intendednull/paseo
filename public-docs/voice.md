@@ -87,6 +87,7 @@ whose chat you are in, does the work. You never wait for the session's turn to e
   carry on. Words, including "no", "wait" or "stop", take the turn, and it knows how much you
   heard. A "yes" right after it asks something counts as your answer.
 - Updates from the session wait while you are talking, then arrive together.
+- If you spoke for a moment and it heard no words, it says "Sorry, I didn't catch that."
 - If it answers a request itself that only the session can handle, a quick check (Haiku) points
   that out to it, and it decides whether to pass the request on. Turn the check off with
   `"delegationCheck": false` under `features.voiceMode.agent`.
