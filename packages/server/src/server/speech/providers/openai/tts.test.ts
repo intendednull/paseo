@@ -39,4 +39,26 @@ describe("OpenAITTS", () => {
       baseURL: "https://speech.example.com/v1",
     });
   });
+
+  test("closing the audio stream early aborts the request, so the provider stops generating", async () => {
+    let signal: AbortSignal | undefined;
+    speechCreateMock.mockImplementation(
+      async (_params: unknown, options: { signal: AbortSignal }) => {
+        signal = options.signal;
+        return {
+          body: new ReadableStream({
+            pull: () => new Promise(() => {}), // a long synthesis: more audio is always coming
+          }),
+        };
+      },
+    );
+    const provider = new OpenAITTS(
+      { apiKey: "sk-test", model: "tts-1", voice: "alloy", responseFormat: "pcm" },
+      pino({ level: "silent" }),
+    );
+    const { stream } = await provider.synthesizeSpeech("A long answer.");
+    expect(signal?.aborted).toBe(false);
+    stream.destroy();
+    await vi.waitFor(() => expect(signal?.aborted).toBe(true));
+  });
 });

@@ -62,23 +62,32 @@ export class OpenAITTS implements TextToSpeechProvider {
         "Synthesizing speech",
       );
 
-      const response = await this.openaiClient.audio.speech.create({
-        model: this.config.model!,
-        voice: this.config.voice!,
-        input: text,
-        response_format: this.config.responseFormat as
-          | "mp3"
-          | "opus"
-          | "aac"
-          | "flac"
-          | "wav"
-          | "pcm",
-      });
+      // Aborted when the consumer closes the stream early (a barge-in): the provider stops
+      // generating only when the request goes away, and until then later speech waits behind it.
+      const request = new AbortController();
+      const response = await this.openaiClient.audio.speech.create(
+        {
+          model: this.config.model!,
+          voice: this.config.voice!,
+          input: text,
+          response_format: this.config.responseFormat as
+            | "mp3"
+            | "opus"
+            | "aac"
+            | "flac"
+            | "wav"
+            | "pcm",
+        },
+        { signal: request.signal },
+      );
 
       // Stream the body as the provider generates it. Read it eagerly into a PassThrough so a
       // prefetched response that waits behind an earlier one is buffered here, not left
       // unread (fetch could collect and cancel an unread body).
       const audioStream = new PassThrough({ highWaterMark: 64 * 1024 * 1024 });
+      audioStream.once("close", () => {
+        if (!audioStream.writableFinished) request.abort();
+      });
       const body = response.body;
       if (!body) {
         audioStream.end(Buffer.from(await response.arrayBuffer()));
@@ -86,10 +95,12 @@ export class OpenAITTS implements TextToSpeechProvider {
         void (async () => {
           try {
             for await (const chunk of Readable.fromWeb(body as never)) {
+              if (audioStream.destroyed) return;
               audioStream.write(chunk);
             }
             audioStream.end();
           } catch (error) {
+            if (audioStream.destroyed) return;
             audioStream.destroy(error instanceof Error ? error : new Error(String(error)));
           }
         })();
