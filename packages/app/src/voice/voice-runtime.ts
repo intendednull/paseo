@@ -92,6 +92,8 @@ interface RuntimeState {
   segmentDurationTimer: ReturnType<typeof setInterval> | null;
   lastDisplayVolumePublishMs: number;
   serverSpeechStartedAt: number | null;
+  /** The daemon is deciding whether speech over playback takes the turn; playback is ducked. */
+  bargeInPending: boolean;
 }
 
 type AudioOutputPayload = Extract<SessionOutboundMessage, { type: "audio_output" }>["payload"];
@@ -186,7 +188,15 @@ export interface VoiceRuntime {
   onAssistantAudioStarted(serverId: string): void;
   onAssistantAudioFinished(serverId: string): void;
   onTranscriptionResult(serverId: string, text: string): void;
-  onServerSpeechStateChanged(serverId: string, isSpeaking: boolean): void;
+  /**
+   * `bargeIn` comes from a daemon that honours soft barge-in: "pending" ducks playback, then
+   * "committed" stops it or "dismissed" restores it. Without it, speech stops playback at once.
+   */
+  onServerSpeechStateChanged(
+    serverId: string,
+    isSpeaking: boolean,
+    bargeIn?: "pending" | "committed" | "dismissed",
+  ): void;
   onTurnEvent(serverId: string, agentId: string, eventType: TurnEventType): void;
 }
 
@@ -205,6 +215,7 @@ export function createVoiceRuntime(deps: VoiceRuntimeDeps): VoiceRuntime {
     segmentDurationTimer: null,
     lastDisplayVolumePublishMs: 0,
     serverSpeechStartedAt: null,
+    bargeInPending: false,
   };
   const playback: RuntimePlaybackState = {
     groups: new Map(),
@@ -300,6 +311,10 @@ export function createVoiceRuntime(deps: VoiceRuntimeDeps): VoiceRuntime {
     playback.orderedGroupIds = [];
     playback.activeGroupId = null;
     playback.processing = false;
+    if (state.bargeInPending) {
+      state.bargeInPending = false;
+      deps.engine.duck(false);
+    }
   }
 
   function activateNextPlaybackGroup(): void {
@@ -914,14 +929,19 @@ export function createVoiceRuntime(deps: VoiceRuntimeDeps): VoiceRuntime {
       stopCue();
     },
 
-    onServerSpeechStateChanged(serverId, isSpeaking) {
+    onServerSpeechStateChanged(serverId, isSpeaking, bargeIn) {
       if (serverId !== state.snapshot.activeServerId || !state.snapshot.isVoiceMode) {
         return;
       }
 
       state.serverSpeechDetected = isSpeaking;
       state.serverSpeechStartedAt = isSpeaking ? (state.serverSpeechStartedAt ?? Date.now()) : null;
-      if (isSpeaking) {
+      const pending = bargeIn === "pending" || (state.bargeInPending && !bargeIn && !isSpeaking);
+      if (pending !== state.bargeInPending) {
+        state.bargeInPending = pending;
+        deps.engine.duck(pending);
+      }
+      if (bargeIn === "committed" || (isSpeaking && bargeIn === undefined)) {
         const shouldInterruptPlayback =
           state.snapshot.phase === "playing" || playback.groups.size > 0;
         resetPlaybackState();

@@ -6,15 +6,23 @@ export interface QueuedUtterance {
   text: string;
 }
 
+/** An utterance a cut stopped partway, with the part the client confirmed playing. */
+export interface InterruptedUtterance extends QueuedUtterance {
+  heard: string;
+}
+
 /** What a cut took away from the user: the utterance it stopped, and the ones it dropped. */
 export interface SpeechCut {
-  interrupted: QueuedUtterance[];
+  interrupted: InterruptedUtterance[];
   unplayed: QueuedUtterance[];
 }
 
 interface SpeechQueueDependencies {
-  /** Play one utterance; resolves when playback ends or the signal aborts it. */
-  play(text: string, signal: AbortSignal): Promise<void>;
+  /**
+   * Play one utterance; resolves when playback ends or the signal aborts it. `onHeard` gets the
+   * prefix of the text the client has played so far, each time it grows.
+   */
+  play(text: string, signal: AbortSignal, onHeard: (heardPrefix: string) => void): Promise<void>;
   onPlayed?(utterance: QueuedUtterance): void;
   onError(error: unknown, utterance: QueuedUtterance): void;
 }
@@ -29,6 +37,7 @@ interface SpeechQueueDependencies {
 export class SpeechQueue {
   private readonly pending: QueuedUtterance[] = [];
   private current: QueuedUtterance | null = null;
+  private currentHeard = "";
   private controller = new AbortController();
   private draining = false;
   private held = false;
@@ -52,7 +61,7 @@ export class SpeechQueue {
 
   /** Stop what is playing and drop what is queued. Returns everything cut since the last take. */
   stop(): SpeechCut {
-    if (this.current) this.cut.interrupted.push(this.current);
+    if (this.current) this.cut.interrupted.push({ ...this.current, heard: this.currentHeard });
     this.cut.unplayed.push(...this.pending.splice(0));
     this.current = null;
     this.controller.abort();
@@ -69,9 +78,16 @@ export class SpeechQueue {
     this.drain();
   }
 
-  /** A false barge-in: queue again, ahead of anything newer, the utterances that never started. */
-  restoreUnplayed(): void {
-    this.pending.unshift(...this.cut.unplayed.splice(0));
+  /**
+   * A false barge-in: queue again, ahead of anything newer, what the user did not get to hear:
+   * the unheard rest of an interrupted utterance, then the ones that never started.
+   */
+  restoreCut(): void {
+    const rests = this.cut.interrupted.splice(0).flatMap((utterance) => {
+      const rest = utterance.heard ? unheardRest(utterance) : utterance.text;
+      return rest ? [{ id: utterance.id, text: rest }] : [];
+    });
+    this.pending.unshift(...rests, ...this.cut.unplayed.splice(0));
   }
 
   /** The cut speech not yet reported to the agent; reporting it clears it. */
@@ -103,9 +119,12 @@ export class SpeechQueue {
       const utterance = this.pending.shift();
       if (!utterance) return;
       this.current = utterance;
+      this.currentHeard = "";
       const signal = this.controller.signal;
       try {
-        await this.dependencies.play(utterance.text, signal);
+        await this.dependencies.play(utterance.text, signal, (heardPrefix) => {
+          if (!signal.aborted && this.current === utterance) this.currentHeard = heardPrefix;
+        });
         if (!signal.aborted) this.dependencies.onPlayed?.(utterance);
       } catch (error) {
         if (!signal.aborted) this.dependencies.onError(error, utterance);
@@ -122,11 +141,33 @@ function clip(text: string): string {
   return text.length > CUT_TEXT_LIMIT ? `${text.slice(0, CUT_TEXT_LIMIT)}…` : text;
 }
 
-/** Tells the agent which of its speech the user did not hear, for the next spoken input. */
+/** The text after the heard part, when the heard part is a prefix of it (modulo whitespace). */
+function unheardRest(utterance: InterruptedUtterance): string {
+  const words = utterance.text.split(/\s+/).filter(Boolean);
+  const heardCount = utterance.heard.split(/\s+/).filter(Boolean).length;
+  return words.slice(heardCount).join(" ");
+}
+
+/**
+ * Tells the agent which of its speech the user did not hear, for the next spoken input. Its own
+ * history still holds the whole text (the provider owns it), so this is how it learns the cut.
+ */
 export function describeSpeechCut(cut: SpeechCut): string {
   const lines: string[] = [];
-  for (const utterance of cut.interrupted)
-    lines.push(`Cut off while playing (the user heard only the start): "${clip(utterance.text)}"`);
+  for (const utterance of cut.interrupted) {
+    if (!utterance.heard) {
+      lines.push(
+        `Cut off at the start (the user heard almost none of it): "${clip(utterance.text)}"`,
+      );
+      continue;
+    }
+    const rest = unheardRest(utterance);
+    lines.push(
+      rest
+        ? `Cut off partway. The user heard about: "${clip(utterance.heard)}" but not: "${clip(rest)}"`
+        : `Cut off at the very end (the user heard it): "${clip(utterance.text)}"`,
+    );
+  }
   for (const utterance of cut.unplayed)
     lines.push(`Never played (the user did not hear it): "${clip(utterance.text)}"`);
   return lines.join("\n");

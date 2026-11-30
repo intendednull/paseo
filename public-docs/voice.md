@@ -80,6 +80,8 @@ whose chat you are in, does the work. You never wait for the session's turn to e
   more unless you ask ("how's it going?", "what exactly did it change?").
 - It reads permission requests and questions to you and passes on your spoken answer.
 - Saying "stop" stops the session's turn. Turning voice mode off leaves the session running.
+- Talking over it lowers its voice instead of cutting it off. "Mm-hm" or "okay" lets it carry on;
+  anything longer, or "no", "wait" or "stop", takes the turn, and it knows how much you heard.
 
 The voice agent is internal: it has no chat of its own and starts fresh each time voice mode turns
 on. Configure it under `features.voiceMode.agent`; these are the defaults:

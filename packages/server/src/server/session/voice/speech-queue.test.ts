@@ -5,6 +5,7 @@ interface Playback {
   text: string;
   signal: AbortSignal;
   finish(): void;
+  heard(prefix: string): void;
 }
 
 function texts(playing: Playback[]): string[] {
@@ -16,9 +17,9 @@ function createQueue() {
   const played: string[] = [];
   const errors: unknown[] = [];
   const queue = new SpeechQueue({
-    play: (text, signal) =>
+    play: (text, signal, onHeard) =>
       new Promise<void>((resolve) => {
-        playing.push({ text, signal, finish: resolve });
+        playing.push({ text, signal, finish: resolve, heard: onHeard });
         signal.addEventListener("abort", () => resolve(), { once: true });
       }),
     onPlayed: (utterance) => played.push(utterance.text),
@@ -65,15 +66,27 @@ describe("SpeechQueue", () => {
     await Promise.resolve();
     expect(playing).toHaveLength(1);
 
-    // False barge-in: the transcript was empty.
-    queue.restoreUnplayed();
+    // False barge-in: the transcript was empty. Nothing was heard, so all of it plays again.
+    queue.restoreCut();
     queue.release();
-    await vi.waitFor(() => expect(texts(playing)).toEqual(["playing", "waiting"]));
+    await vi.waitFor(() => expect(texts(playing)).toEqual(["playing", "playing"]));
     playing[1]!.finish();
     await vi.waitFor(() => expect(playing).toHaveLength(3));
     playing[2]!.finish();
-    await vi.waitFor(() => expect(played).toEqual(["waiting", "during speech"]));
-    expect(queue.takeCut()?.interrupted.map((u) => u.text)).toEqual(["playing"]);
+    await vi.waitFor(() => expect(playing).toHaveLength(4));
+    playing[3]!.finish();
+    await vi.waitFor(() => expect(played).toEqual(["playing", "waiting", "during speech"]));
+    expect(queue.takeCut()).toBeNull();
+  });
+
+  test("a false barge-in resumes an interrupted utterance where the user stopped hearing it", async () => {
+    const { queue, playing } = createQueue();
+    queue.enqueue("The build passed and the deploy is next.");
+    await vi.waitFor(() => expect(playing).toHaveLength(1));
+    playing[0]!.heard("The build passed");
+    queue.stop();
+    queue.restoreCut();
+    await vi.waitFor(() => expect(texts(playing)).toContain("and the deploy is next."));
   });
 
   test("a failed utterance is reported and the queue moves on", async () => {
@@ -92,14 +105,26 @@ describe("SpeechQueue", () => {
     expect(errors).toHaveLength(1);
   });
 
+  test("a cut keeps how much of the interrupted utterance was heard", async () => {
+    const { queue, playing } = createQueue();
+    queue.enqueue("The build passed and the deploy is next.");
+    await vi.waitFor(() => expect(playing).toHaveLength(1));
+    playing[0]!.heard("The build passed");
+    expect(queue.stop().interrupted[0]?.heard).toBe("The build passed");
+  });
+
   test("describes a cut for the agent", () => {
     expect(
       describeSpeechCut({
-        interrupted: [{ id: "a", text: "The build passed." }],
+        interrupted: [
+          { id: "a", text: "The build passed and the deploy is next.", heard: "The build passed" },
+          { id: "c", text: "Tests are green.", heard: "" },
+        ],
         unplayed: [{ id: "b", text: "Next I will deploy." }],
       }),
     ).toBe(
-      'Cut off while playing (the user heard only the start): "The build passed."\n' +
+      'Cut off partway. The user heard about: "The build passed" but not: "and the deploy is next."\n' +
+        'Cut off at the start (the user heard almost none of it): "Tests are green."\n' +
         'Never played (the user did not hear it): "Next I will deploy."',
     );
   });

@@ -10,6 +10,7 @@ interface FakeSource {
 
 let sources: FakeSource[] = [];
 let now = 0;
+let gainTargets: number[] = [];
 
 class FakeAudioContext {
   state = "running";
@@ -42,6 +43,18 @@ class FakeAudioContext {
       },
     });
   }
+  createGain() {
+    return {
+      gain: {
+        value: 1,
+        setTargetAtTime(target: number) {
+          gainTargets.push(target);
+        },
+      },
+      connect() {},
+      disconnect() {},
+    };
+  }
   async resume() {}
   async close() {}
 }
@@ -59,6 +72,7 @@ const engine = () => createAudioEngine({ onCaptureData() {}, onVolumeLevel() {} 
 
 beforeEach(() => {
   sources = [];
+  gainTargets = [];
   now = 0;
   vi.useFakeTimers();
   vi.stubGlobal("window", { AudioContext: FakeAudioContext });
@@ -125,4 +139,14 @@ test("stop silences a handed-off chunk that is still sounding", async () => {
   void audio.play(pcm(0.2));
   await vi.advanceTimersByTimeAsync(0);
   expect(sources[2].startedAt).toBe(0.2);
+});
+
+test("duck lowers playback and restores it", async () => {
+  const audio = engine();
+  void audio.play(pcm(1)).catch(() => {});
+  await vi.waitFor(() => expect(sources).toHaveLength(1));
+  audio.duck(true);
+  audio.duck(false);
+  expect(gainTargets).toEqual([0.25, 1]);
+  audio.stop();
 });

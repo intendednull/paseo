@@ -10,6 +10,27 @@ interface PendingPlayback {
   reject: (error: Error) => void;
   pendingChunks: number;
   streamEnded: boolean;
+  /** Audio seconds per emitted chunk id, until the client confirms it. */
+  chunkSeconds: Map<string, number>;
+  emittedSeconds: number;
+  playedSeconds: number;
+  onChunkPlayed?: (playedSeconds: number, totalSeconds: number | null) => void;
+}
+
+/** Bytes per second of 16-bit mono PCM in `format` ("pcm;rate=24000"), or null if not PCM. */
+function pcmBytesPerSecond(format: string): number | null {
+  if (!format.startsWith("pcm")) return null;
+  const rate = Number(/rate=(\d+)/.exec(format)?.[1] ?? 24000);
+  return rate * 2;
+}
+
+// Conversational TTS runs about 2.5 words a second; used until the stream's full length is known.
+const SPOKEN_WORDS_PER_SECOND = 2.5;
+
+/** How many of a segment's words played, from the audio time the client confirmed. */
+function estimateHeardWords(wordCount: number, playedSeconds: number, totalSeconds: number | null) {
+  if (totalSeconds && totalSeconds > 0) return (wordCount * playedSeconds) / totalSeconds;
+  return playedSeconds * SPOKEN_WORDS_PER_SECOND;
 }
 
 interface TtsSegment {
@@ -181,6 +202,11 @@ export class TTSManager {
     emitMessage: (msg: SessionOutboundMessage) => void,
     abortSignal: AbortSignal,
     isVoiceMode: boolean,
+    /**
+     * Roughly how much of the text the client has played, as a word prefix, after each chunk it
+     * confirms. Estimated from played audio time, so it lands within a few words.
+     */
+    onHeard?: (heardPrefix: string) => void,
   ): Promise<void> {
     const ttsStartMs = Date.now();
     this.logger.info(
@@ -207,6 +233,16 @@ export class TTSManager {
 
     const inflight = new Map<number, Promise<PreparedSegmentResult>>();
     let nextSegmentToSchedule = 0;
+    const heardBefore: string[] = [];
+    const reportHeard = (segmentText: string, played: number, total: number | null) => {
+      if (!onHeard) return;
+      const words = segmentText.split(" ");
+      const count = Math.min(
+        words.length,
+        Math.round(estimateHeardWords(words.length, played, total)),
+      );
+      onHeard([...heardBefore, ...words.slice(0, count)].join(" "));
+    };
 
     const scheduleNextSegments = () => {
       while (nextSegmentToSchedule < segments.length && inflight.size < TTS_PREFETCH_SEGMENTS) {
@@ -257,7 +293,10 @@ export class TTSManager {
           emitMessage,
           abortSignal,
           isVoiceMode,
+          onChunkPlayed: (played, total) => reportHeard(segment.text, played, total),
         });
+        if (abortSignal.aborted) return;
+        heardBefore.push(segment.text);
         this.logger.info(
           {
             segmentIndex: segment.index,
@@ -382,8 +421,9 @@ export class TTSManager {
     emitMessage: (msg: SessionOutboundMessage) => void;
     abortSignal: AbortSignal;
     isVoiceMode: boolean;
+    onChunkPlayed?: (playedSeconds: number, totalSeconds: number | null) => void;
   }): Promise<void> {
-    const { prepared, emitMessage, abortSignal, isVoiceMode } = params;
+    const { prepared, emitMessage, abortSignal, isVoiceMode, onChunkPlayed } = params;
     const { stream, format, text } = prepared;
 
     const audioId = uuidv4();
@@ -400,7 +440,12 @@ export class TTSManager {
       reject: playbackReject,
       pendingChunks: 0,
       streamEnded: false,
+      chunkSeconds: new Map(),
+      emittedSeconds: 0,
+      playedSeconds: 0,
+      onChunkPlayed,
     };
+    const bytesPerSecond = pcmBytesPerSecond(format);
 
     this.pendingPlaybacks.set(audioId, pendingPlayback);
 
@@ -422,6 +467,10 @@ export class TTSManager {
       let chunkIndex = 0;
       const emitChunk = (audio: Buffer, isLastChunk: boolean) => {
         pendingPlayback.pendingChunks += 1;
+        // Compressed audio is one chunk: its length is unknown here, so count it as one unit.
+        const seconds = bytesPerSecond ? audio.length / bytesPerSecond : 1;
+        pendingPlayback.chunkSeconds.set(`${audioId}:${chunkIndex}`, seconds);
+        pendingPlayback.emittedSeconds += seconds;
         emitMessage({
           type: "audio_output",
           payload: {
@@ -527,6 +576,12 @@ export class TTSManager {
     }
 
     pending.pendingChunks = Math.max(0, pending.pendingChunks - 1);
+    pending.playedSeconds += pending.chunkSeconds.get(chunkId) ?? 0;
+    pending.chunkSeconds.delete(chunkId);
+    pending.onChunkPlayed?.(
+      pending.playedSeconds,
+      pending.streamEnded ? pending.emittedSeconds : null,
+    );
 
     if (pending.pendingChunks === 0 && pending.streamEnded) {
       pending.resolve();

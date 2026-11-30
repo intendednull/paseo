@@ -11,15 +11,72 @@ const NEGATIVE =
 const AFFIRMATIVE =
   /\b(?:yes|yeah|yep|yup|sure|go ahead|go for it|do it|approve|approved|allow|allowed|proceed|that's fine|that is fine|fine by me|sounds good|please do|absolutely|of course|correct|confirm|confirmed)\b/;
 
-export function classifySpokenConsent(transcript: string): SpokenConsent {
-  const text = transcript
+function normalize(transcript: string): string {
+  return transcript
     .toLowerCase()
     .replace(/[’`]/g, "'")
     .replace(/[^a-z' ]+/g, " ")
     .replace(/\s+/g, " ")
     .trim();
+}
+
+export function classifySpokenConsent(transcript: string): SpokenConsent {
+  const text = normalize(transcript);
   if (!text) return "unclear";
   if (NEGATIVE.test(text)) return "negative";
   if (AFFIRMATIVE.test(text)) return "affirmative";
   return "unclear";
+}
+
+/** Listener noises that say "go on", not "my turn". Every word of a backchannel is one of these. */
+const BACKCHANNEL_WORDS = new Set([
+  "mm",
+  "mmm",
+  "hm",
+  "hmm",
+  "mhm",
+  "mm-hm",
+  "mm-hmm",
+  "uh-huh",
+  "huh",
+  "uh",
+  "um",
+  "ah",
+  "oh",
+  "okay",
+  "ok",
+  "yeah",
+  "yep",
+  "yes",
+  "right",
+  "sure",
+  "cool",
+  "nice",
+  "great",
+  "alright",
+  "got",
+  "it",
+  "i",
+  "see",
+  "thanks",
+  "thank",
+  "you",
+  "so",
+]);
+
+/**
+ * Whether speech over playback was only a backchannel, so playback should carry on. Short
+ * (three words at most), every word a listener noise, and never anything negative: "no",
+ * "wait" and "stop" always take the turn.
+ */
+export function isBackchannel(transcript: string): boolean {
+  const text = transcript
+    .toLowerCase()
+    .replace(/[’`]/g, "'")
+    .replace(/[^a-z'\- ]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!text || NEGATIVE.test(text)) return false;
+  const words = text.split(" ");
+  return words.length <= 3 && words.every((word) => BACKCHANNEL_WORDS.has(word));
 }

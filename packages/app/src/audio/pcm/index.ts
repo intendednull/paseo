@@ -85,6 +85,18 @@ function resamplePcm16(pcm: Uint8Array, fromRate: number, toRate: number): Uint8
   return out;
 }
 
+/** Scale 16-bit little-endian PCM by `gain`; returns the input itself at unity gain. */
+export function scalePcm16(pcm: Uint8Array, gain: number): Uint8Array {
+  if (gain === 1) return pcm;
+  const out = new Uint8Array(pcm.length - (pcm.length % 2));
+  const view = new DataView(pcm.buffer, pcm.byteOffset, pcm.byteLength);
+  const outView = new DataView(out.buffer);
+  for (let i = 0; i + 1 < pcm.length; i += 2) {
+    outView.setInt16(i, Math.round(view.getInt16(i, true) * gain), true);
+  }
+  return out;
+}
+
 interface PcmOutput {
   resumePlayback(): void;
   playPCMData(bytes: Uint8Array): void;
@@ -97,9 +109,10 @@ export function playPcm16(
   mimeType: string,
   signal: AbortSignal,
   output: PcmOutput,
+  gain = 1,
 ): Promise<number> {
   if (signal.aborted) return Promise.reject(new Error("Playback stopped"));
-  const pcm = resamplePcm16(bytes, parsePcmSampleRate(mimeType) ?? 24000, 16000);
+  const pcm = scalePcm16(resamplePcm16(bytes, parsePcmSampleRate(mimeType) ?? 24000, 16000), gain);
   const duration = pcm.length / 2 / 16000;
   return new Promise((resolve, reject) => {
     let timeout: ReturnType<typeof setTimeout> | undefined;

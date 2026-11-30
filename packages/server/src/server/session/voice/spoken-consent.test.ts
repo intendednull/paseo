@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { classifySpokenConsent } from "./spoken-consent.js";
+import { classifySpokenConsent, isBackchannel } from "./spoken-consent.js";
 
 describe("classifySpokenConsent", () => {
   test.each([
@@ -31,4 +31,25 @@ describe("classifySpokenConsent", () => {
       expect(classifySpokenConsent(transcript)).toBe("unclear");
     },
   );
+});
+
+describe("isBackchannel", () => {
+  test.each(["Mm-hm.", "Okay.", "Yeah, okay", "Uh-huh", "Right.", "I see", "Got it", "Thank you."])(
+    "playback carries on: %s",
+    (transcript) => {
+      expect(isBackchannel(transcript)).toBe(true);
+    },
+  );
+
+  test.each([
+    "No.",
+    "Wait",
+    "Stop.",
+    "Okay, stop",
+    "Yeah but what about the tests?",
+    "Tell it to use main",
+    "",
+  ])("the user takes the turn: %s", (transcript) => {
+    expect(isBackchannel(transcript)).toBe(false);
+  });
 });

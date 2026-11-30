@@ -5,7 +5,7 @@ import type {
   AudioPlaybackSource,
 } from "./audio-engine-types";
 
-import { AudioCaptureStartError } from "./audio-engine-types";
+import { AudioCaptureStartError, DUCKED_PLAYBACK_GAIN } from "./audio-engine-types";
 import { createNativeEngineLease, type NativeEngineLease } from "./native-engine-lease";
 import { createPlaybackQueue } from "./playback";
 import { playPcm16 } from "./pcm";
@@ -80,11 +80,13 @@ export function createNativeAudioEngine(
     captureActive: boolean;
     muted: boolean;
     destroyed: boolean;
+    ducked: boolean;
   } = {
     initialized: false,
     captureActive: false,
     muted: false,
     destroyed: false,
+    ducked: false,
   };
 
   const microphoneSubscription = native.addExpoTwoWayAudioEventListener(
@@ -201,7 +203,7 @@ export function createNativeAudioEngine(
     if (audio.type.startsWith("audio/pcm")) {
       await ensureInitialized();
       if (signal.aborted) throw new Error("Playback stopped");
-      return playPcm16(bytes, audio.type, signal, native);
+      return playPcm16(bytes, audio.type, signal, native, refs.ducked ? DUCKED_PLAYBACK_GAIN : 1);
     }
     return deps.playEncodedAudio(bytes, audio.type, signal, {
       isCaptureActive: () => refs.captureActive,
@@ -288,5 +290,11 @@ export function createNativeAudioEngine(
     stop: playback.stop,
     clearQueue: playback.clearQueue,
     isPlaying: playback.isPlaying,
+
+    // The native module has no output volume, so ducking scales PCM not yet handed to it: audio
+    // already buffered natively (one chunk, under a second at first) still plays at full level.
+    duck(ducked) {
+      refs.ducked = ducked;
+    },
   };
 }

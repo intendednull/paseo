@@ -5671,7 +5671,7 @@ export class DaemonClientCore {
   async setVoiceMode(
     enabled: boolean,
     agentId?: string,
-    options?: { voiceAgent?: boolean },
+    options?: { voiceAgent?: boolean; softBargeIn?: boolean },
   ): Promise<SetVoiceModePayload> {
     const requestId = this.createRequestId();
     const message = this.codec.parseInbound({
@@ -5680,6 +5680,7 @@ export class DaemonClientCore {
       ...(agentId ? { agentId } : {}),
       requestId,
       ...(options?.voiceAgent ? { voiceAgent: true } : {}),
+      ...(options?.softBargeIn ? { softBargeIn: true } : {}),
     });
     const response = await this.sendRequest({
       requestId,
