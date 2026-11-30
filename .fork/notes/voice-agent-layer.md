@@ -4,16 +4,17 @@
 
 ### Pins and activation
 
-- **Live** (09:59Z, concierge): fly-dev-machine main f4c6179 = Paseo `pin/2026-11-30-4cdd5d68`,
-  plus voxswap streaming with turn signals. APK 0.17.4-voiceagent from 4cdd5d68; a later APK from
-  `pin/2026-11-30-6ab19728` (native stutter fix, caption tail-follow).
-- **Restart pending** (concierge, about 12:00Z): fly-dev-machine `feat/paseo-voice-agent`
-  373a474 = `pin/2026-11-30-63986e7b`. APK voiceagent3 (17007) is built from 63986e7b.
-- **Pushed, not staged:** `pin/2026-11-30-5c024994` (sub-chunk heard position, server only;
-  composer e2e). Restage fly-dev-machine only after the concierge says the restart is done.
-- **After the restart:** check the live log for `voice_echo.dropped`, `voice_tts.stream`,
-  `voice_playback.report` and `ended_early` scores once the operator uses voice, and report.
-- The concierge times the daemon restart and APKs. Push only with `&&` after a gate that exited 0
+- **Paused (13:05Z, concierge):** operator asleep, Claude account near its weekly limit. No live
+  watch or gates until the concierge prompts.
+- **Live** (11:59Z): fdm main 439b544 = Paseo `pin/2026-11-30-5c024994` + TTS Q8/cuda_perf.
+  APK voiceagent4 (17008) from `pin/2026-11-30-c8b2db10`: chunk-join stutter fixed, verified live
+  (9 replies in a row, 0 underruns; voiceagent3 had chunks - 1).
+- **Staged, not live:** fdm `feat/paseo-voice-agent` 4b72156 = `pin/2026-11-30-59b2e6b4`
+  (decider re-check fix, shipped off by default in shadow). Server only; rides the next restart.
+  The live 5c024994 still has the decider on with the old bug; it fires only by coincidence near
+  the 1 s mark.
+- **Unpushed docs:** nothing beyond 59b2e6b4 except this note.
+- The concierge times restarts and APKs. Push only with `&&` after a gate that exited 0
   (memory "gate-before-push").
 
 ### Queue (in order)
