@@ -301,7 +301,7 @@ export class VoiceSession {
     this.voiceAgentOptions = options.voiceAgent;
     this.turnDeciderSettings = options.turnDecider;
     this.speech = new SpeechQueue({
-      play: (text, signal, onHeard) =>
+      play: (text, signal, onHeard, style) =>
         this.ttsManager.generateAndWaitForPlayback(
           text,
           (msg) => {
@@ -311,6 +311,7 @@ export class VoiceSession {
           signal,
           true,
           onHeard,
+          style,
         ),
       onPlayed: (utterance) => {
         this.lastPlayedUtteranceId = utterance.id;
@@ -1489,7 +1490,7 @@ export class VoiceSession {
     agentId: string,
     context: VoiceCallerContext = { childAgentDefaultLabels: {}, enableVoiceTools: true },
   ): void {
-    this.registerVoiceSpeakHandler?.(agentId, async ({ text }) => {
+    this.registerVoiceSpeakHandler?.(agentId, async ({ text, style }) => {
       this.sessionLogger.info(
         {
           agentId,
@@ -1500,7 +1501,7 @@ export class VoiceSession {
       );
       this.latency.spoke();
       this.speakCount += 1;
-      return this.speech.enqueue(text, this.voiceAgentLink?.currentSpeechPriority());
+      return this.speech.enqueue(text, this.voiceAgentLink?.currentSpeechPriority(), style);
     });
 
     this.registerVoiceCallerContext?.(agentId, context);

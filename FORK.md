@@ -92,6 +92,7 @@ The commit trailers are authoritative; this is the summary.
 | feat(voice): speech priorities and no duplicate forwards                   | upstream orders voice speech by priority and drops duplicate forwards |
 | feat(voice): a one-line session status with every spoken input             | upstream sends session status with each voice input                   |
 | feat(voice): hold session actions while the user is still talking          | upstream holds a voice agent's actions during the user's turn         |
+| feat(voice): shorter, casual replies with a tone chosen per reply          | upstream's voice agent speaks briefly and passes a TTS style          |
 
 ## Branches
 

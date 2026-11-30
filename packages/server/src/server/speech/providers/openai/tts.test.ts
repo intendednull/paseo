@@ -61,4 +61,16 @@ describe("OpenAITTS", () => {
     stream.destroy();
     await vi.waitFor(() => expect(signal?.aborted).toBe(true));
   });
+
+  test("passes a style to the provider as instructions", async () => {
+    speechCreateMock.mockResolvedValue({ body: null, arrayBuffer: async () => new ArrayBuffer(0) });
+    const provider = new OpenAITTS(
+      { apiKey: "sk-test", model: "tts-1", voice: "alloy", responseFormat: "pcm" },
+      pino({ level: "silent" }),
+    );
+    await provider.synthesizeSpeech("Build's done.", { instructions: "warm, upbeat" });
+    expect(speechCreateMock.mock.calls[0]?.[0]).toMatchObject({ instructions: "warm, upbeat" });
+    await provider.synthesizeSpeech("Plain.");
+    expect(speechCreateMock.mock.calls[1]?.[0]).not.toHaveProperty("instructions");
+  });
 });

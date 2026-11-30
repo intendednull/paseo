@@ -152,4 +152,17 @@ describe("SpeechQueue", () => {
       "progress two",
     ]);
   });
+
+  test("a style goes with its utterance to play", async () => {
+    const styles: Array<string | undefined> = [];
+    const queue = new SpeechQueue({
+      play: async (_text, _signal, _onHeard, style) => {
+        styles.push(style);
+      },
+      onError: () => {},
+    });
+    queue.enqueue("Build's done.", "normal", "warm, upbeat");
+    queue.enqueue("Plain.");
+    await vi.waitFor(() => expect(styles).toEqual(["warm, upbeat", undefined]));
+  });
 });

@@ -49,7 +49,10 @@ export class OpenAITTS implements TextToSpeechProvider {
     return this.config;
   }
 
-  public async synthesizeSpeech(text: string): Promise<SpeechStreamResult> {
+  public async synthesizeSpeech(
+    text: string,
+    options?: { instructions?: string },
+  ): Promise<SpeechStreamResult> {
     if (!text || text.trim().length === 0) {
       throw new Error("Cannot synthesize empty text");
     }
@@ -77,6 +80,7 @@ export class OpenAITTS implements TextToSpeechProvider {
             | "flac"
             | "wav"
             | "pcm",
+          ...(options?.instructions ? { instructions: options.instructions } : {}),
         },
         { signal: request.signal },
       );
