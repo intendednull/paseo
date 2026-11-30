@@ -26,6 +26,8 @@ export interface AudioEngine {
   isPlaying(): boolean;
   /** Lower playback while the user may be barging in; false restores it. */
   duck(ducked: boolean): void;
+  /** Native output counters, when the platform has them (Android AudioTrack underruns). */
+  playbackStats?(): { underruns: number } | null;
 }
 
 /** Playback level while ducked: quiet enough to talk over, loud enough to keep following. */

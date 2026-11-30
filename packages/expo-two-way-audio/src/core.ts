@@ -81,6 +81,11 @@ export function pausePlayback() {
   return ExpoTwoWayAudioModule.pausePlayback();
 }
 
+/** Output underruns so far (Android AudioTrack; 0 on iOS). */
+export function getPlaybackStats(): { underruns: number } {
+  return ExpoTwoWayAudioModule.getPlaybackStats();
+}
+
 /** Output level, 0..1, applied at once to queued audio (a barge-in duck). */
 export function setPlaybackVolume(volume: number) {
   return ExpoTwoWayAudioModule.setPlaybackVolume(volume);

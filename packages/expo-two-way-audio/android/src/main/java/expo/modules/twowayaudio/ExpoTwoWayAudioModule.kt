@@ -93,6 +93,10 @@ class ExpoTwoWayAudioModule : Module() {
              audioEngine?.resumePlayback()
          }
 
+         Function("getPlaybackStats") {
+             mapOf("underruns" to (audioEngine?.playbackUnderruns() ?: 0))
+         }
+
          Function("setPlaybackVolume") { volume: Double ->
              audioEngine?.setPlaybackVolume(volume.toFloat())
          }

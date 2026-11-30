@@ -31,6 +31,7 @@ import { SpeechQueue, describeSpeechCut, unheardRest } from "./speech-queue.js";
 import { isBackchannel } from "./spoken-consent.js";
 import { TurnLatencyRecorder } from "./turn-latency.js";
 import { EchoGuard } from "./echo-guard.js";
+import { PlaybackJournal, summarizePlayback, type PlaybackReport } from "./playback-journal.js";
 import type { TurnDeciderSettings } from "./turn-decider.js";
 import { VoiceAgentLink, type VoiceAgentHost, type VoiceAgentSettings } from "./voice-agent.js";
 import type { ManagedAgent } from "../../agent/agent-manager.js";
@@ -202,6 +203,8 @@ export interface VoiceSessionOptions {
   };
   /** End-of-turn decider settings; off when absent. */
   turnDecider?: () => TurnDeciderSettings;
+  /** Where client playback reports are journaled (`$PASEO_HOME/voice-journal/playback`). */
+  playbackJournalDir?: string;
 }
 
 /**
@@ -267,6 +270,7 @@ export class VoiceSession {
   private speechOnsetOpen = false;
   private speechOnsetAt: number | null = null;
   private readonly echoGuard = new EchoGuard();
+  private readonly playbackJournal: PlaybackJournal | null;
   /** The current turn's words so far, from streaming partials. */
   private lastPartialText = "";
   private escalateTimer: NodeJS.Timeout | null = null;
@@ -323,6 +327,9 @@ export class VoiceSession {
     );
     this.voiceAgentOptions = options.voiceAgent;
     this.turnDeciderSettings = options.turnDecider;
+    this.playbackJournal = options.playbackJournalDir
+      ? new PlaybackJournal(options.playbackJournalDir)
+      : null;
     this.speech = new SpeechQueue({
       play: (text, signal, onHeard, style) =>
         this.playHeardByEchoGuard(text, () =>
@@ -1683,6 +1690,17 @@ export class VoiceSession {
    */
   handleAudioPlayed(id: string): void {
     this.ttsManager.confirmAudioPlayed(id);
+  }
+
+  /** The client's timeline of what it played for one reply: journal it and log a summary. */
+  async handlePlaybackReport(report: PlaybackReport): Promise<void> {
+    this.sessionLogger.info(
+      { groupId: report.groupId, platform: report.platform, ...summarizePlayback(report) },
+      "voice_playback.report",
+    );
+    await this.playbackJournal
+      ?.append(report, this.sessionId)
+      .catch((error) => this.sessionLogger.warn({ err: error }, "Playback journal write failed"));
   }
 
   /**

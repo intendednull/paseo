@@ -148,6 +148,11 @@ public class ExpoTwoWayAudioModule: Module {
             self.audioEngine?.resumePlayback()
         }
 
+        Function("getPlaybackStats") { () -> [String: Int] in
+            // AVAudioEngine has no underrun counter; the timeline's gaps stand in for it.
+            return ["underruns": 0]
+        }
+
         Function("setPlaybackVolume") { (volume: Double) in
             self.audioEngine?.setPlaybackVolume(Float(volume))
         }

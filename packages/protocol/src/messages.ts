@@ -1235,6 +1235,29 @@ export const AudioPlayedMessageSchema = z.object({
   id: z.string(),
 });
 
+/**
+ * What the client played for one voice reply, so stutter can be measured, not guessed (sent only
+ * to daemons with `features.voicePlaybackReport`). Times are ms from the reply's first chunk.
+ */
+export const VoicePlaybackReportMessageSchema = z.object({
+  type: z.literal("voice_playback_report"),
+  groupId: z.string(),
+  platform: z.string().optional(),
+  chunks: z
+    .array(
+      z.object({
+        index: z.number().int(),
+        bytes: z.number().int(),
+        arrivedMs: z.number(),
+        startedMs: z.number().optional(),
+        endedMs: z.number().optional(),
+      }),
+    )
+    .max(500),
+  /** Native output underruns during the reply (Android AudioTrack), when known. */
+  underruns: z.number().int().optional(),
+});
+
 const AgentDirectoryFilterSchema = z.object({
   query: z.string().optional(),
   workspaceId: z.string().optional(),
@@ -4092,6 +4115,7 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
   VoiceAudioChunkMessageSchema,
   AbortRequestMessageSchema,
   AudioPlayedMessageSchema,
+  VoicePlaybackReportMessageSchema,
   FetchAgentsRequestMessageSchema,
   FetchAgentHistoryRequestMessageSchema,
   FetchRecentProviderSessionsRequestMessageSchema,
@@ -4601,6 +4625,8 @@ export const ServerInfoStatusPayloadSchema = z
         // COMPAT(voiceAgent): fork feature (intendednull/paseo on v0.17.4): set_voice_mode can
         // run a voice agent beside a working session. Permanent while the fork carries it.
         voiceAgent: z.boolean().optional(),
+        // COMPAT(voicePlaybackReport): fork feature; the client sends voice_playback_report.
+        voicePlaybackReport: z.boolean().optional(),
         // COMPAT(relayConfig): added in v0.2.6, remove gate after 2027-01-31.
         relayConfig: z.boolean().optional(),
         // COMPAT(pushTokenRevocation): added in v0.3.2, remove gate after 2027-02-10.
