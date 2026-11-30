@@ -53,4 +53,22 @@ describe("TurnLatencyRecorder", () => {
     latency.audioSent();
     expect(reports.map((report) => report.segments)).toEqual([2]);
   });
+
+  test("an early end is back-dated by the decider's quiet, not the detector's window", () => {
+    let now = 0;
+    const reports: TurnLatencyFields[] = [];
+    const latency = new TurnLatencyRecorder(
+      (fields) => reports.push(fields),
+      1000,
+      () => now,
+    );
+    latency.speechStarted();
+    now = 2400; // speech ended at 2000; the decider ended it after 400 ms of quiet
+    latency.speechStopped(400);
+    latency.delivered();
+    latency.spoke();
+    now = 3000;
+    latency.audioSent();
+    expect(reports[0]).toMatchObject({ endpointingMs: 400, endToEndMs: 1000 });
+  });
 });

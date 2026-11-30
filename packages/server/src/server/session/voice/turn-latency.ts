@@ -23,6 +23,8 @@ export interface TurnLatencyFields {
 interface Turn {
   segments: number;
   stoppedAt: number | null;
+  /** The silence the detector waited before stopping, for this turn. */
+  silenceMs: number;
   transcriptAt: number | null;
   deliveredAt: number | null;
   firstSpeakAt: number | null;
@@ -46,14 +48,18 @@ export class TurnLatencyRecorder {
     this.turn = {
       segments: 1,
       stoppedAt: null,
+      silenceMs: this.silenceMs,
       transcriptAt: null,
       deliveredAt: null,
       firstSpeakAt: null,
     };
   }
 
-  speechStopped(): void {
-    if (this.turn && this.turn.deliveredAt === null) this.turn.stoppedAt = this.now();
+  /** `silenceMs`: the quiet actually waited, when the turn ended early (the decider's floor). */
+  speechStopped(silenceMs?: number): void {
+    if (!this.turn || this.turn.deliveredAt !== null) return;
+    this.turn.stoppedAt = this.now();
+    this.turn.silenceMs = silenceMs ?? this.silenceMs;
   }
 
   transcribed(): void {
@@ -80,11 +86,11 @@ export class TurnLatencyRecorder {
     if (!turn || turn.firstSpeakAt === null) return;
     this.turn = null;
     const at = this.now();
-    const speechEnd = turn.stoppedAt === null ? null : turn.stoppedAt - this.silenceMs;
+    const speechEnd = turn.stoppedAt === null ? null : turn.stoppedAt - turn.silenceMs;
     const between = (from: number | null, to: number | null) =>
       from === null || to === null ? null : to - from;
     this.report({
-      endpointingMs: this.silenceMs,
+      endpointingMs: turn.silenceMs,
       sttMs: between(turn.stoppedAt, turn.transcriptAt),
       deliverMs: between(turn.transcriptAt, turn.deliveredAt),
       agentMs: between(turn.deliveredAt, turn.firstSpeakAt),
