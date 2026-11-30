@@ -294,6 +294,11 @@ export class VoiceAgentLink {
   private readonly speakUnspokenReply: ((text: string) => void) | undefined;
   /** The warm-up turn's "ready" is not for the user. */
   private warmUpPending = true;
+  /**
+   * Updates relayed to the voice agent that the user has not yet heard it speak about. The user
+   * may have spoken over it, or it never got to speak (LiveKit study #9).
+   */
+  private unheardRelays: Array<{ sentAt: number; text: string }> = [];
   /** Updates that arrived while the user was speaking; null when not holding. */
   private held: Array<{ event: VoiceAgentNotificationEvent; text: string }> | null = null;
   /** The voice agent's current turn: whether it called speak, and what it wrote. */
@@ -311,8 +316,11 @@ export class VoiceAgentLink {
   }
 
   /** An utterance played to its end. */
-  notePlayed(): void {
+  notePlayed(queuedAt?: number): void {
     this.lastPlayedAt = this.now();
+    // Speech queued after a relay was sent is the voice agent's relay of it, heard in full.
+    if (queuedAt !== undefined)
+      this.unheardRelays = this.unheardRelays.filter((relay) => relay.sentAt > queuedAt);
   }
 
   /** The user said something with words. */
@@ -417,6 +425,7 @@ export class VoiceAgentLink {
         "reply with the single word: ready.",
         `<session-context>\n${context ?? ""}\n</session-context>`,
       ].join("\n"),
+      false,
     );
   }
 
@@ -545,12 +554,22 @@ export class VoiceAgentLink {
     if (merged) this.notify(merged.event, merged.text);
   }
 
+  /** Relays the user never heard, for the next spoken input; reporting them clears them. */
+  takeUnheardRelays(): string | undefined {
+    const relays = this.unheardRelays;
+    this.unheardRelays = [];
+    if (!relays.length) return undefined;
+    return relays
+      .map((relay) => `<update>\n${clip(relay.text, STATUS_REPLY_LIMIT)}\n</update>`)
+      .join("\n");
+  }
+
   /** A permission request or question is waiting on the user's answer. */
   hasPendingRequest(): boolean {
     return this.host.getPendingPermissions(this.sessionAgentId).length > 0;
   }
 
-  private notify(event: VoiceAgentNotificationEvent, text: string): void {
+  private notify(event: VoiceAgentNotificationEvent, text: string, relay = true): void {
     if (this.disposed) return;
     if (this.held) {
       this.held.push({ event, text });
@@ -564,6 +583,8 @@ export class VoiceAgentLink {
         event,
         text,
       });
+      // Wall-clock, to compare with when the speech queue took the relay's speech.
+      if (relay) this.unheardRelays.push({ sentAt: Date.now(), text });
     } catch (error) {
       this.logger.warn(
         { err: error, event },

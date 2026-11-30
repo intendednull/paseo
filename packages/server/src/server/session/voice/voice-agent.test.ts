@@ -482,6 +482,20 @@ describe("VoiceAgentLink", () => {
     expect(notifications[0]!.text).toContain("again");
   });
 
+  test("a relay counts as heard only once speech queued after it plays in full", async () => {
+    const { link, emit } = await startLink();
+    expect(link.takeUnheardRelays()).toBeUndefined(); // the warm-up is not a relay
+    emit(SESSION_ID, { type: "turn_failed", provider: "claude", error: "rate limited" });
+    link.notePlayed(Date.now() - 60_000); // older speech finishing says nothing about it
+    expect(link.takeUnheardRelays()).toContain("rate limited");
+    expect(link.takeUnheardRelays()).toBeUndefined();
+
+    emit(SESSION_ID, { type: "turn_failed", provider: "claude", error: "again" });
+    await new Promise((resolve) => setTimeout(resolve, 2));
+    link.notePlayed(Date.now());
+    expect(link.takeUnheardRelays()).toBeUndefined();
+  });
+
   test("dispose stops relaying and removes the agent", async () => {
     const { link, emit, notifications, disposed, listeners } = await startLink();
     await link.dispose();

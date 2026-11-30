@@ -312,7 +312,7 @@ export class VoiceSession {
       onPlayed: (utterance) => {
         this.lastPlayedUtteranceId = utterance.id;
         this.sessionLogger.info({ textLength: utterance.text.length }, "Voice speech played");
-        this.voiceAgentLink?.notePlayed();
+        this.voiceAgentLink?.notePlayed(utterance.queuedAt);
         this.emit({
           type: "activity_log",
           payload: {
@@ -722,6 +722,7 @@ export class VoiceSession {
     });
     const cut = this.speech.takeCut();
     const sessionUpdates = this.voiceAgentLink?.takeHeldNotifications();
+    const unheardUpdates = this.voiceAgentLink?.takeUnheardRelays();
     const continuesPrevious = this.continuesEarlyEnd;
     this.continuesEarlyEnd = false;
     const sessionContext = await this.voiceAgentLink?.takeSessionContext().catch(() => undefined);
@@ -730,6 +731,7 @@ export class VoiceSession {
       ...(sessionContext ? { sessionContext } : {}),
       ...(sessionUpdates ? { sessionUpdates } : {}),
       ...(continuesPrevious ? { continuesPrevious } : {}),
+      ...(unheardUpdates ? { unheardUpdates } : {}),
     });
     this.latency.delivered();
   }

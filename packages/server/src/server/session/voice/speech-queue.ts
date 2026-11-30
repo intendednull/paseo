@@ -4,6 +4,8 @@ import type { VoiceSpeakReceipt } from "../../voice-types.js";
 export interface QueuedUtterance {
   id: string;
   text: string;
+  /** When speak queued it (ms since epoch). */
+  queuedAt?: number;
 }
 
 /** An utterance a cut stopped partway, with the part the client confirmed playing. */
@@ -57,7 +59,7 @@ export class SpeechQueue {
 
   enqueue(text: string): VoiceSpeakReceipt {
     if (this.closed) throw new Error("Voice output is closed");
-    const utterance = { id: uuidv4(), text };
+    const utterance = { id: uuidv4(), text, queuedAt: Date.now() };
     const queuedAhead = this.pending.length + (this.current ? 1 : 0);
     this.pending.push(utterance);
     this.drain();
