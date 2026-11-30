@@ -186,3 +186,33 @@ test("a failed native permission request retains the permission reason and origi
   expect(fake.hasEngine()).toBe(false);
   await engine.destroy();
 });
+
+test("a duck sets the native player's volume at once, for audio already queued", async () => {
+  const fake = fakeTwoWayAudio();
+  const volumes: number[] = [];
+  const writes: Uint8Array[] = [];
+  const native = {
+    ...fake.native,
+    setPlaybackVolume: (volume: number) => volumes.push(volume),
+    playPCMData: (bytes: Uint8Array) => writes.push(bytes),
+  };
+  const engine = createNativeAudioEngine(deps(native), recordingCallbacks);
+  await engine.initialize();
+  engine.duck(true);
+  engine.duck(false);
+  expect(volumes).toEqual([0.25, 1]);
+
+  // Ducked with native volume: the PCM itself is not scaled.
+  engine.duck(true);
+  const pcm = new Uint8Array(new Int16Array(160).fill(1000).buffer);
+  void engine
+    .play({
+      type: "audio/pcm;rate=16000",
+      size: pcm.byteLength,
+      arrayBuffer: async () => pcm.buffer,
+    })
+    .catch(() => {});
+  await expect.poll(() => writes.length).toBe(1);
+  expect(new Int16Array(writes[0]!.buffer, writes[0]!.byteOffset, 1)[0]).toBe(1000);
+  engine.stop();
+});

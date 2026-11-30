@@ -93,6 +93,10 @@ class ExpoTwoWayAudioModule : Module() {
              audioEngine?.resumePlayback()
          }
 
+         Function("setPlaybackVolume") { volume: Double ->
+             audioEngine?.setPlaybackVolume(volume.toFloat())
+         }
+
         Function("getMicrophoneModeIOS") {
             throw UnsupportedOperationException("getMicrophoneModeIOS is only supported on iOS")
         }

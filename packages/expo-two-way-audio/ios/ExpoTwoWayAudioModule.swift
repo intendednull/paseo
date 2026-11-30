@@ -148,6 +148,10 @@ public class ExpoTwoWayAudioModule: Module {
             self.audioEngine?.resumePlayback()
         }
 
+        Function("setPlaybackVolume") { (volume: Double) in
+            self.audioEngine?.setPlaybackVolume(Float(volume))
+        }
+
         AsyncFunction("getMicrophonePermissionsAsync") { (promise: Promise) in
             EXPermissionsMethodsDelegate.getPermissionWithPermissionsManager(
                 self.appContext?.permissions,

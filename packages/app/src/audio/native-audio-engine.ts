@@ -26,6 +26,8 @@ export interface TwoWayAudioModule {
   startDictation(): boolean;
   releaseAudioSession(): void;
   playPCMData(data: Uint8Array): void;
+  /** Output level 0..1 for queued audio; absent in module builds that predate it. */
+  setPlaybackVolume?(volume: number): void;
   getMicrophonePermissionsAsync(): Promise<MicrophonePermission>;
   requestMicrophonePermissionsAsync(): Promise<MicrophonePermission>;
   addExpoTwoWayAudioEventListener(
@@ -203,9 +205,9 @@ export function createNativeAudioEngine(
     if (audio.type.startsWith("audio/pcm")) {
       await ensureInitialized();
       if (signal.aborted) throw new Error("Playback stopped");
-      return playPcm16(bytes, audio.type, signal, native, () =>
-        refs.ducked ? DUCKED_PLAYBACK_GAIN : 1,
-      );
+      // With native volume the duck is applied there, to audio already queued as well.
+      const jsGain = !native.setPlaybackVolume && refs.ducked ? DUCKED_PLAYBACK_GAIN : 1;
+      return playPcm16(bytes, audio.type, signal, native, jsGain);
     }
     return deps.playEncodedAudio(bytes, audio.type, signal, {
       isCaptureActive: () => refs.captureActive,
@@ -293,10 +295,11 @@ export function createNativeAudioEngine(
     clearQueue: playback.clearQueue,
     isPlaying: playback.isPlaying,
 
-    // The native module has no output volume, so ducking scales PCM as it is handed over, in
-    // 0.5 s pieces (playPcm16): the duck reaches the speaker within about 0.8 s.
+    // The native player's volume ducks audio already queued at once. A module without it
+    // falls back to scaling each chunk's PCM as it is handed over.
     duck(ducked) {
       refs.ducked = ducked;
+      native.setPlaybackVolume?.(ducked ? DUCKED_PLAYBACK_GAIN : 1);
     },
   };
 }

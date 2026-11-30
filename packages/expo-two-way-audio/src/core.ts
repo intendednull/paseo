@@ -81,6 +81,11 @@ export function pausePlayback() {
   return ExpoTwoWayAudioModule.pausePlayback();
 }
 
+/** Output level, 0..1, applied at once to queued audio (a barge-in duck). */
+export function setPlaybackVolume(volume: number) {
+  return ExpoTwoWayAudioModule.setPlaybackVolume(volume);
+}
+
 export function resumePlayback() {
   return ExpoTwoWayAudioModule.resumePlayback();
 }
