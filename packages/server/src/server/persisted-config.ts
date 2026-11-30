@@ -183,6 +183,8 @@ const FeatureVoiceModeSchema = z
         textThreshold: z.number().min(0).max(1).optional(),
         minQuietMs: z.number().int().min(0).optional(),
         resumeMergeSeconds: z.number().min(0).optional(),
+        /** Sustained speech over playback this long cancels the voice agent's turn (default 2). */
+        bargeInCancelSeconds: z.number().min(0).optional(),
       })
       .strict()
       .optional(),

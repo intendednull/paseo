@@ -826,6 +826,10 @@
                 "resumeMergeSeconds": {
                   "type": "number",
                   "minimum": 0
+                },
+                "bargeInCancelSeconds": {
+                  "type": "number",
+                  "minimum": 0
                 }
               },
               "additionalProperties": false

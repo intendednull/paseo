@@ -149,6 +149,17 @@ the voice agent's tools.
   runs none of them: they reach the voice agent as `<held-actions>` with the new words, and it
   re-issues, changes or drops each ("yes… actually no" drops a held approval). Each step is
   logged: `voice_agent.action_held`, `_released`, `_dropped_for_review`.
+- Echo (phone speaker, 2026-11-30): native capture already uses the platform echo canceller
+  (Android: VOICE_COMMUNICATION + AcousticEchoCanceler + USAGE_VOICE_COMMUNICATION +
+  MODE_IN_COMMUNICATION; iOS: voiceChat with voice processing), but residual echo still reached
+  STT. `echo-guard.ts` drops a transcript or partial whose content words are at least 70%
+  (3 words or more) what the agent is saying or said in the last 10 s, logging
+  `voice_echo.dropped`.
+- Barge-in escalation: speech over playback that lasts `bargeInCancelMs` (2 s) from onset, with a
+  streaming partial that isn't echo, commits the barge-in and interrupts the voice agent's turn
+  before the transcript. Without streaming partials it never fires.
+- Decider retune toward waiting after a live mid-thought cut: 0.95 / 0.95 / 600 ms (see
+  `voice-turn-decider.md`). `voice_turn.ended_early` now logs `turnP`, `textP` and `quietMs`.
 - One `voice_turn.latency` log line per turn, back-dated to the true end of speech
   (`speech_stopped` minus the detector's 1 s window). Fields: endpointing, STT, deliver, agent
   (input to first speak), TTS (first speak to first audio, queue wait included) and end to end.

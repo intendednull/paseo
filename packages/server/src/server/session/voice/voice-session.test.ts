@@ -817,3 +817,66 @@ describe("VoiceSession held session actions", () => {
     await voiceSession.cleanup();
   });
 });
+
+describe("VoiceSession echo guard and barge-in escalation", () => {
+  const REPLY = "The build passed and the deploy to staging is next, then I will tidy the branch.";
+
+  async function playing(cancelMs: number) {
+    const setup = createVoiceSession(streamingTts, undefined, () => ({
+      ...DEFAULT_TURN_DECIDER_SETTINGS,
+      bargeInCancelMs: cancelMs,
+    }));
+    await setup.voiceSession.handleSetVoiceMode(true, VOICE_AGENT_ID, undefined, {
+      softBargeIn: true,
+    });
+    await setup.speak({ text: REPLY, callerAgentId: VOICE_AGENT_ID });
+    await vi.waitFor(() => expect(audioIds(setup.host).length).toBeGreaterThan(1));
+    return setup;
+  }
+
+  test("the agent's own words heard back are dropped, not delivered", async () => {
+    const { voiceSession, detector, sttSession, host } = await playing(0);
+    await speakTranscript(
+      detector,
+      sttSession,
+      "the deploy to staging is next then tidy the branch",
+    );
+    await vi.waitFor(() => expect(bargeInStates(host)).toEqual(["pending", "dismissed"]));
+    expect(host.spokenInput).toEqual([]);
+    await voiceSession.cleanup();
+  });
+
+  test("sustained speech with words cancels the turn before the transcript; echo never does", async () => {
+    const interrupted: string[] = [];
+    const real = await playing(100);
+    real.host.interruptAgentIfRunning = async (agentId: string) => {
+      interrupted.push(agentId);
+    };
+    real.detector.emit("speech_started");
+    await settle();
+    real.sttSession.emitTranscript({
+      segmentId: "p",
+      transcript: "hang on, use production instead",
+      isFinal: false,
+      stable: "hang on, use production",
+      unstable: "instead",
+    } as never);
+    await vi.waitFor(() => expect(bargeInStates(real.host)).toEqual(["pending", "committed"]));
+    expect(interrupted).toEqual([VOICE_AGENT_ID]);
+    await real.voiceSession.cleanup();
+
+    const echo = await playing(100);
+    echo.detector.emit("speech_started");
+    await settle();
+    echo.sttSession.emitTranscript({
+      segmentId: "p",
+      transcript: "the deploy to staging is next",
+      isFinal: false,
+      stable: "the deploy to staging",
+      unstable: "is next",
+    } as never);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(bargeInStates(echo.host)).toEqual(["pending"]);
+    await echo.voiceSession.cleanup();
+  });
+});

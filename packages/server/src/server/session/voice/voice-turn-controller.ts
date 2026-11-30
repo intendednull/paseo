@@ -152,10 +152,10 @@ export function createVoiceTurnController(params: {
   let endedEarly = false;
   const decider =
     params.turnDecider?.enabled && detector.endSpeech
-      ? new TurnEndDecider(params.turnDecider, () => {
+      ? new TurnEndDecider(params.turnDecider, (evidence) => {
           if (state.status !== "capturing") return;
           endedEarly = true;
-          params.logger.info("voice_turn.ended_early");
+          params.logger.info(evidence, "voice_turn.ended_early");
           detector.endSpeech?.();
         })
       : null;

@@ -179,6 +179,14 @@ would produce partials, per-frame speech and turn p, and a Namo p per partial. T
 turn-detection provider that consumes that stream and applies the policy. It falls back to
 Silero plus 1 s whenever the stream is missing or late.
 
+## Retune toward waiting (2026-11-30)
+
+After a live mid-thought cut, the operator ruled that a cut-off is worse than a few hundred ms.
+The defaults moved to SAVA 0.95, Namo 0.95 and 600 ms of quiet. On 120 journal turns that is 1
+turn cut (it was 3), 49 of 117 ends fast, and a mean wait of 839 ms (it was 685). 800 ms of quiet
+gives none cut and a 918 ms mean. `voice_turn.ended_early` logs the scores now, so live cuts can
+be checked against this.
+
 ## Built (daemon side)
 
 - `session/voice/turn-decider.ts` (`TurnEndDecider`): the gated policy, settings

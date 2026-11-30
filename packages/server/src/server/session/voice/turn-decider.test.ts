@@ -1,7 +1,15 @@
 import { describe, expect, test } from "vitest";
 import { DEFAULT_TURN_DECIDER_SETTINGS, TurnEndDecider } from "./turn-decider.js";
 
-function harness(settings = DEFAULT_TURN_DECIDER_SETTINGS) {
+/** The timing tests use the first operating point (0.9 / 0.9 / 400 ms), not the shipped one. */
+const TEST_SETTINGS = {
+  ...DEFAULT_TURN_DECIDER_SETTINGS,
+  audioThreshold: 0.9,
+  textThreshold: 0.9,
+  minQuietMs: 400,
+};
+
+function harness(settings = TEST_SETTINGS) {
   let now = 0;
   let ended = 0;
   const decider = new TurnEndDecider(
@@ -58,7 +66,7 @@ describe("TurnEndDecider", () => {
     noText.decider.onSignal({ speech: 0.1, turn: 0.99 });
     expect(noText.ended()).toBe(0);
 
-    const off = harness({ ...DEFAULT_TURN_DECIDER_SETTINGS, enabled: false });
+    const off = harness({ ...TEST_SETTINGS, enabled: false });
     off.decider.onTranscript("Push it.", 0.99);
     off.decider.onSignal({ speech: 0.1, turn: 0.99 });
     off.at(1000);

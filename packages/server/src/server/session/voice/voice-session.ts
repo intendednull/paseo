@@ -27,6 +27,7 @@ import type { VoiceCallerContext, VoiceSpeakHandler } from "../../voice-types.js
 import { SpeechQueue, describeSpeechCut, unheardRest } from "./speech-queue.js";
 import { isBackchannel } from "./spoken-consent.js";
 import { TurnLatencyRecorder } from "./turn-latency.js";
+import { EchoGuard } from "./echo-guard.js";
 import type { TurnDeciderSettings } from "./turn-decider.js";
 import { VoiceAgentLink, type VoiceAgentHost, type VoiceAgentSettings } from "./voice-agent.js";
 import type { ManagedAgent } from "../../agent/agent-manager.js";
@@ -53,6 +54,8 @@ const BARGE_IN_RESUME_MS = 2000;
  */
 const DIDNT_CATCH_SPAN_MS = 1700;
 const DIDNT_CATCH_THAT = "Sorry, I didn't catch that.";
+/** Speech that turns out not to take the turn. */
+type FalseStartKind = "empty" | "backchannel" | "echo";
 /** Speech that starts within this many words of an utterance's end is a reply to it. */
 const REPLY_WINDOW_WORDS = 3;
 /** The local detector's silence window (Silero's DEFAULT_SILENCE_MS): how late speech_stopped is. */
@@ -249,6 +252,13 @@ export class VoiceSession {
   private earlyEnd: { at: number; speakCount: number } | null = null;
   /** The detector heard something it has not confirmed (or dropped) yet. */
   private speechOnsetOpen = false;
+  private speechOnsetAt: number | null = null;
+  private readonly echoGuard = new EchoGuard();
+  /** The current turn's words so far, from streaming partials. */
+  private lastPartialText = "";
+  private escalateTimer: NodeJS.Timeout | null = null;
+  /** The escalation time passed before any words: escalate on the first worded, non-echo partial. */
+  private escalateOnWords = false;
   private resumeWindowTimer: NodeJS.Timeout | null = null;
   private speakCount = 0;
   /** This speech picks up right after an early end: it continues the last input. */
@@ -302,16 +312,18 @@ export class VoiceSession {
     this.turnDeciderSettings = options.turnDecider;
     this.speech = new SpeechQueue({
       play: (text, signal, onHeard, style) =>
-        this.ttsManager.generateAndWaitForPlayback(
-          text,
-          (msg) => {
-            if (msg.type === "audio_output") this.latency.audioSent();
-            this.emit(msg);
-          },
-          signal,
-          true,
-          onHeard,
-          style,
+        this.playHeardByEchoGuard(text, () =>
+          this.ttsManager.generateAndWaitForPlayback(
+            text,
+            (msg) => {
+              if (msg.type === "audio_output") this.latency.audioSent();
+              this.emit(msg);
+            },
+            signal,
+            true,
+            onHeard,
+            style,
+          ),
         ),
       onPlayed: (utterance) => {
         this.lastPlayedUtteranceId = utterance.id;
@@ -840,6 +852,8 @@ export class VoiceSession {
       callbacks: {
         onSpeechOnset: () => this.handleVoiceSpeechOnset(),
         onCaption: (caption) => {
+          this.lastPartialText = `${caption.stable} ${caption.unstable}`.trim();
+          if (this.escalateOnWords) this.maybeEscalateBargeIn();
           if (this.partialCaptions)
             this.emit({ type: "voice_partial_transcript", payload: caption });
         },
@@ -933,6 +947,8 @@ export class VoiceSession {
 
   private handleVoiceSpeechStopped(earlyQuietMs?: number): void {
     this.userSpeaking = false;
+    this.speechOnsetAt = null;
+    this.clearBargeInEscalation();
     this.lastSpeechSpanMs = this.speechStart ? Date.now() - this.speechStart.at : 0;
     this.latency.speechStopped(earlyQuietMs);
     this.sessionLogger.info("voice_input_state emitting isSpeaking=false");
@@ -957,6 +973,7 @@ export class VoiceSession {
 
   private clearPendingBargeIn(): boolean {
     const pending = this.pendingBargeIn;
+    this.clearBargeInEscalation();
     if (!pending) return false;
     this.pendingBargeIn = null;
     if (pending.resumeTimer) clearTimeout(pending.resumeTimer);
@@ -1014,9 +1031,66 @@ export class VoiceSession {
     return early !== null && Date.now() - early.at <= window;
   }
 
+  /** Track playback for the echo guard: words heard back from it are not the user's. */
+  private async playHeardByEchoGuard(text: string, play: () => Promise<void>): Promise<void> {
+    const stopped = this.echoGuard.playing(text);
+    try {
+      await play();
+    } finally {
+      stopped();
+    }
+  }
+
+  /**
+   * Barge-in escalation (operator, 2026-11-30): sustained speech over playback cancels the voice
+   * agent's turn and speech before any transcript, so a long interruption doesn't wait. It needs
+   * a streaming partial with words that aren't the agent's own echo.
+   */
+  private scheduleBargeInEscalation(): void {
+    this.clearBargeInEscalation();
+    const cancelMs = this.turnDeciderSettings?.().bargeInCancelMs ?? 0;
+    if (cancelMs <= 0) return;
+    const elapsed = Date.now() - (this.speechOnsetAt ?? Date.now());
+    this.escalateTimer = setTimeout(
+      () => {
+        this.escalateTimer = null;
+        this.escalateOnWords = true;
+        this.maybeEscalateBargeIn();
+      },
+      Math.max(0, cancelMs - elapsed),
+    );
+  }
+
+  private clearBargeInEscalation(): void {
+    if (this.escalateTimer) clearTimeout(this.escalateTimer);
+    this.escalateTimer = null;
+    this.escalateOnWords = false;
+  }
+
+  private maybeEscalateBargeIn(): void {
+    if (!this.pendingBargeIn || !this.userSpeaking || !this.lastPartialText) return;
+    const echo = this.echoGuard.check(this.lastPartialText);
+    if (echo.echo) {
+      this.sessionLogger.info(
+        { overlap: Number(echo.overlap.toFixed(2)) },
+        "voice_echo.dropped (escalation)",
+      );
+      return;
+    }
+    this.clearBargeInEscalation();
+    this.sessionLogger.info({ words: this.lastPartialText.slice(0, 120) }, "Barge-in escalated");
+    this.commitBargeIn("sustained speech");
+    const listening = this.listeningAgentId;
+    if (listening)
+      void this.host
+        .interruptAgentIfRunning(listening)
+        .catch((error) => this.sessionLogger.warn({ err: error }, "Escalation interrupt failed"));
+  }
+
   /** The detector's first, unconfirmed detection: duck at once rather than 800 ms later. */
   private handleVoiceSpeechOnset(): void {
     this.speechOnsetOpen = true;
+    this.speechOnsetAt ??= Date.now();
     if (!this.softBargeIn || this.speechInProgress || this.pendingBargeIn) return;
     if (this.speech.isIdle) return;
     this.startPendingBargeIn();
@@ -1024,6 +1098,7 @@ export class VoiceSession {
 
   private handleVoiceSpeechOnsetDropped(): void {
     this.speechOnsetOpen = false;
+    if (!this.speechInProgress) this.speechOnsetAt = null;
     if (!this.speechInProgress) this.voiceAgentLink?.releaseHeldActions();
     if (this.speechInProgress || !this.pendingBargeIn) return;
     this.dismissBargeIn("speech never confirmed");
@@ -1330,8 +1405,16 @@ export class VoiceSession {
   }
 
   /** Speech that does not take the turn: no words, filler, or a backchannel over playback. */
-  private falseStartKind(transcriptText: string): "empty" | "backchannel" | null {
+  private falseStartKind(transcriptText: string): FalseStartKind | null {
     if (!transcriptText || isFillerOnlyTranscript(transcriptText)) return "empty";
+    const echo = this.echoGuard.check(transcriptText);
+    if (echo.echo) {
+      this.sessionLogger.info(
+        { overlap: Number(echo.overlap.toFixed(2)), transcript: transcriptText.slice(0, 160) },
+        "voice_echo.dropped",
+      );
+      return "echo";
+    }
     const overPlayback = this.softBargeIn && this.speechStart?.overSpeech === true;
     if (!overPlayback || this.isReplyMoment()) return null;
     return isBackchannel(transcriptText) ? "backchannel" : null;
@@ -1354,7 +1437,7 @@ export class VoiceSession {
   }
 
   private async resumeAfterFalseStart(
-    kind: "empty" | "backchannel",
+    kind: FalseStartKind,
     transcriptLength: number,
   ): Promise<void> {
     this.sessionLogger.info(
@@ -1367,7 +1450,7 @@ export class VoiceSession {
     this.voiceAgentLink?.releaseNotifications();
     this.voiceAgentLink?.releaseHeldActions();
     // A false barge-in: resume what was ducked, and play again what never got to start.
-    this.dismissBargeIn(kind === "backchannel" ? "backchannel" : "empty transcript");
+    this.dismissBargeIn(kind === "empty" ? "empty transcript" : kind);
     this.speech.restoreCut();
     this.speech.release();
     this.setPhase("idle");
@@ -1579,6 +1662,7 @@ export class VoiceSession {
     this.speechInProgress = true;
     this.userSpeaking = true;
     this.speechOnsetOpen = false;
+    this.lastPartialText = "";
     this.latency.speechStarted();
     this.continuesEarlyEnd = this.resumesEarlyEnd();
     // Started over playback if it was ducked at onset, even if the utterance has ended since.
@@ -1618,6 +1702,7 @@ export class VoiceSession {
     if (overSpeech && this.softBargeIn) {
       if (this.pendingBargeIn) this.emitVoiceInputState("pending");
       else this.startPendingBargeIn();
+      this.scheduleBargeInEscalation();
       return;
     }
 

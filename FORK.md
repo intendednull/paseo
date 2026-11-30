@@ -93,6 +93,7 @@ The commit trailers are authoritative; this is the summary.
 | feat(voice): a one-line session status with every spoken input             | upstream sends session status with each voice input                   |
 | feat(voice): hold session actions while the user is still talking          | upstream holds a voice agent's actions during the user's turn         |
 | feat(voice): shorter, casual replies with a tone chosen per reply          | upstream's voice agent speaks briefly and passes a TTS style          |
+| feat(voice): echo guard, barge-in escalation, a more patient decider       | upstream guards against echo and cancels on sustained barge-in        |
 
 ## Branches
 

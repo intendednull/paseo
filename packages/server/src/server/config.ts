@@ -448,6 +448,10 @@ function resolveDelegationCheckModel(
   return agent?.delegationCheckModel ?? DEFAULT_VOICE_AGENT_SETTINGS.delegationCheckModel;
 }
 
+function secondsToMs(seconds: number | undefined): number | undefined {
+  return seconds === undefined ? undefined : Math.round(seconds * 1000);
+}
+
 function resolveTurnDeciderSettings(
   persisted: ReturnType<typeof loadPersistedConfig>,
 ): TurnDeciderSettings {
@@ -458,10 +462,8 @@ function resolveTurnDeciderSettings(
     audioThreshold: decider?.audioThreshold ?? defaults.audioThreshold,
     textThreshold: decider?.textThreshold ?? defaults.textThreshold,
     minQuietMs: decider?.minQuietMs ?? defaults.minQuietMs,
-    resumeMergeMs:
-      decider?.resumeMergeSeconds !== undefined
-        ? Math.round(decider.resumeMergeSeconds * 1000)
-        : defaults.resumeMergeMs,
+    resumeMergeMs: secondsToMs(decider?.resumeMergeSeconds) ?? defaults.resumeMergeMs,
+    bargeInCancelMs: secondsToMs(decider?.bargeInCancelSeconds) ?? defaults.bargeInCancelMs,
   };
 }
 
