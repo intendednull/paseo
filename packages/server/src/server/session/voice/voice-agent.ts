@@ -76,6 +76,8 @@ export interface VoiceAgentHost {
   ): Promise<void>;
   /** Resolves true when a running turn was stopped. */
   cancelRun(agentId: string): Promise<boolean>;
+  /** The built-in provider a provider id runs on ("claude" for a profile extending it). */
+  providerAdapter(provider: string): string;
   /** Add a card to an agent's chat; it never reaches the agent itself. */
   showInChat(agentId: string, card: { title: string; markdown: string }): Promise<void>;
 }
@@ -123,6 +125,20 @@ function clip(text: string, limit: number): string {
   return text.length > limit
     ? `${text.slice(0, limit)}… [${text.length - limit} more chars]`
     : text;
+}
+
+function isSpeakTool(name: string): boolean {
+  return name.trim().replace(/^mcp__paseo__/, "") === "speak";
+}
+
+/** Streamed text chunks, joined; a space between whole sentences that arrive as separate items. */
+function joinReplyText(parts: string[]): string {
+  return parts
+    .reduce((joined, part) => {
+      const needsSpace = /[.!?]$/.test(joined) && part !== "" && !/^\s/.test(part);
+      return joined + (needsSpace ? " " : "") + part;
+    }, "")
+    .trim();
 }
 
 function isVoiceAgentTool(name: string): boolean {
@@ -215,6 +231,11 @@ interface VoiceAgentLinkOptions {
   settings: VoiceAgentSettings;
   sessionAgentId: string;
   voiceAgentId: string;
+  /**
+   * Speak a reply the voice agent wrote as a plain message instead of passing it to speak. Some
+   * models (a local Qwen, measured 2026-11-30) answer well but never call the tool.
+   */
+  speakUnspokenReply?: (text: string) => void;
   /** Scheduling seam for tests. */
   now?: () => number;
 }
@@ -245,6 +266,11 @@ export class VoiceAgentLink {
   private lastPlayedAt = 0;
   private lastUserTurn: SpokenTurn | null = null;
   private disposed = false;
+  private readonly speakUnspokenReply: ((text: string) => void) | undefined;
+  /** The warm-up turn's "ready" is not for the user. */
+  private warmUpPending = true;
+  /** The voice agent's current turn: whether it called speak, and what it wrote. */
+  private voiceTurn = { spoke: false, text: [] as string[] };
 
   constructor(options: VoiceAgentLinkOptions) {
     this.host = options.host;
@@ -252,6 +278,7 @@ export class VoiceAgentLink {
     this.settings = options.settings;
     this.sessionAgentId = options.sessionAgentId;
     this.voiceAgentId = options.voiceAgentId;
+    this.speakUnspokenReply = options.speakUnspokenReply;
     this.now = options.now ?? Date.now;
     this.startedAt = this.now();
   }
@@ -320,7 +347,7 @@ export class VoiceAgentLink {
         : {}),
       // Claude reads allowedTools as preapproval; other providers ask, and onVoiceAgentEvent
       // answers. (A toolPolicy would need the Paseo MCP server in the saved config.)
-      ...(this.settings.provider === "claude"
+      ...(this.host.providerAdapter(this.settings.provider) === "claude"
         ? {
             providerOptions: {
               allowedTools: VOICE_AGENT_TOOLS.map((tool) => `mcp__${PASEO_MCP_SERVER}__${tool}`),
@@ -570,7 +597,36 @@ export class VoiceAgentLink {
     );
   }
 
+  /** Speak, at its end, a voice agent turn that wrote its reply without calling speak. */
+  private trackVoiceTurn(event: AgentStreamEvent): void {
+    if (event.type === "turn_started") {
+      this.voiceTurn = { spoke: false, text: [] };
+      return;
+    }
+    if (event.type === "timeline") {
+      const { item } = event;
+      if (item.type === "tool_call" && isSpeakTool(item.name)) this.voiceTurn.spoke = true;
+      if (item.type === "assistant_message") this.voiceTurn.text.push(item.text);
+      return;
+    }
+    if (event.type !== "turn_completed") return;
+    const { spoke, text } = this.voiceTurn;
+    this.voiceTurn = { spoke: false, text: [] };
+    if (this.warmUpPending) {
+      this.warmUpPending = false;
+      return;
+    }
+    const reply = joinReplyText(text);
+    if (spoke || !reply || !this.speakUnspokenReply) return;
+    this.logger.info(
+      { textLength: reply.length },
+      "Voice agent replied without speak; speaking it",
+    );
+    this.speakUnspokenReply(reply);
+  }
+
   private onVoiceAgentEvent(event: AgentStreamEvent): void {
+    this.trackVoiceTurn(event);
     if (event.type !== "permission_requested") return;
     const { request } = event;
     const allowed = request.kind === "tool" && isVoiceAgentTool(request.name);
