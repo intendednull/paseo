@@ -10,6 +10,7 @@ import type {
 import { VOICE_AGENT_TOOL_NAMES } from "../../agent/tools/voice-agent-tools.js";
 import { buildVoiceAgentSystemPrompt } from "../../voice-config.js";
 import { classifySpokenConsent } from "./spoken-consent.js";
+import type { SpeechPriority } from "./speech-queue.js";
 import { randomUUID } from "node:crypto";
 import {
   DELEGATION_CHECKER_SYSTEM_PROMPT,
@@ -178,9 +179,22 @@ function mergeNotifications(
 }
 
 const DELEGATION_CHECK_GRACE_MS = 500;
+const PROGRESS_RELAY_LEAD = "Progress from the session agent (still working):";
+/** A tell_session repeating one this recent is not sent again (LiveKit study #17). */
+const DUPLICATE_TELL_MS = 120_000;
+
+function normalizeForDuplicate(message: string): string {
+  return message
+    .toLowerCase()
+    .replace(/[^a-z0-9 ]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
 const DELEGATING_TOOLS = new Set(["tell_session", "answer_permission", "stop_session"]);
 
 interface VoiceTurn {
+  /** What started the turn, when it was a delivered message (a session update). */
+  trigger: { event: string; text: string } | null;
   /** speak calls by call id (a call is reported again as it completes). */
   spoken: Map<string, string>;
   /** What it looked at itself (reads and searches), by call id. */
@@ -190,7 +204,7 @@ interface VoiceTurn {
 }
 
 function newVoiceTurn(): VoiceTurn {
-  return { spoken: new Map(), looked: new Map(), text: [], delegated: false };
+  return { trigger: null, spoken: new Map(), looked: new Map(), text: [], delegated: false };
 }
 
 function recordVoiceTurnItem(turn: VoiceTurn, item: AgentTimelineItem): void {
@@ -198,7 +212,11 @@ function recordVoiceTurnItem(turn: VoiceTurn, item: AgentTimelineItem): void {
     turn.text.push(item.text);
     return;
   }
-  if (item.type !== "tool_call" || item.agentMessage) return;
+  if (item.type !== "tool_call") return;
+  if (item.agentMessage) {
+    turn.trigger ??= { event: item.agentMessage.event, text: item.agentMessage.text };
+    return;
+  }
   const bare = item.name.trim().replace(/^mcp__paseo__/, "");
   if (DELEGATING_TOOLS.has(bare)) turn.delegated = true;
   if (bare === "speak") turn.spoken.set(item.callId, speakText(item.detail));
@@ -366,6 +384,8 @@ export class VoiceAgentLink {
   private userTurnSeq = 0;
   private readonly exchanges: Array<{ user: string; voice: string }> = [];
   private checker: { id: string; ready: Promise<void> } | null = null;
+  /** Recent tell_session requests, normalized, and when they were sent. */
+  private readonly recentTells = new Map<string, number>();
   private checking = false;
   private checkTimer: NodeJS.Timeout | null = null;
 
@@ -397,14 +417,28 @@ export class VoiceAgentLink {
 
   /** Register the bridge for the voice agent's id before calling start. */
   readonly bridge: VoiceAgentToolBridge = {
-    tellSession: async (message, when) => ({
-      guidance: await this.host.sendAgentMessage({
-        recipientId: this.sessionAgentId,
-        senderId: this.voiceAgentId,
-        text: message,
-        behavior: when,
-      }),
-    }),
+    tellSession: async (message, when) => {
+      const key = normalizeForDuplicate(message);
+      const now = this.now();
+      const previous = this.recentTells.get(key);
+      if (previous !== undefined && now - previous < DUPLICATE_TELL_MS && when === "queue") {
+        return {
+          guidance:
+            "Not sent: you forwarded the same request moments ago and the session has it. Tell the user it's in hand.",
+        };
+      }
+      this.recentTells.set(key, now);
+      for (const [other, at] of this.recentTells)
+        if (now - at >= DUPLICATE_TELL_MS) this.recentTells.delete(other);
+      return {
+        guidance: await this.host.sendAgentMessage({
+          recipientId: this.sessionAgentId,
+          senderId: this.voiceAgentId,
+          text: message,
+          behavior: when,
+        }),
+      };
+    },
     getSessionStatus: () => this.sessionStatus(),
     getSessionActivity: (limit) =>
       this.host.getActivity(this.sessionAgentId, limit ?? DEFAULT_ACTIVITY_ENTRIES),
@@ -628,6 +662,19 @@ export class VoiceAgentLink {
     if (merged) this.notify(merged.event, merged.text);
   }
 
+  /**
+   * How speech from the voice agent's current turn is queued: a turn started by a permission
+   * request or question is urgent; one started by a progress relay is progress.
+   */
+  currentSpeechPriority(): SpeechPriority {
+    const trigger = this.voiceTurn.trigger;
+    if (!trigger) return "normal";
+    if (trigger.event === "permission-required") return "urgent";
+    if (trigger.event === "message" && trigger.text.includes(PROGRESS_RELAY_LEAD))
+      return "progress";
+    return "normal";
+  }
+
   /** Relays the user never heard, for the next spoken input; reporting them clears them. */
   takeUnheardRelays(): string | undefined {
     const relays = this.unheardRelays;
@@ -741,10 +788,7 @@ export class VoiceAgentLink {
     const text = await this.host.getLastAssistantMessage(this.sessionAgentId);
     if (!text || text === this.lastProgressText) return;
     this.lastProgressText = text;
-    this.notify(
-      "message",
-      `Progress from the session agent (still working):\n${clip(text, STATUS_REPLY_LIMIT)}`,
-    );
+    this.notify("message", `${PROGRESS_RELAY_LEAD}\n${clip(text, STATUS_REPLY_LIMIT)}`);
   }
 
   /**

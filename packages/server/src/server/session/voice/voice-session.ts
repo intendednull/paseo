@@ -1460,7 +1460,7 @@ export class VoiceSession {
       );
       this.latency.spoke();
       this.speakCount += 1;
-      return this.speech.enqueue(text);
+      return this.speech.enqueue(text, this.voiceAgentLink?.currentSpeechPriority());
     });
 
     this.registerVoiceCallerContext?.(agentId, context);

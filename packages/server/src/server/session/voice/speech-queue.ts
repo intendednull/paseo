@@ -1,11 +1,19 @@
 import { v4 as uuidv4 } from "uuid";
 import type { VoiceSpeakReceipt } from "../../voice-types.js";
 
+/**
+ * How queued speech is ordered (LiveKit study #17). "urgent" (a permission request or question
+ * waiting on the user) goes ahead of anything queued that is not urgent. "progress" is replaced
+ * by newer progress, never played stale. Everything else plays in order.
+ */
+export type SpeechPriority = "urgent" | "normal" | "progress";
+
 export interface QueuedUtterance {
   id: string;
   text: string;
   /** When speak queued it (ms since epoch). */
   queuedAt?: number;
+  priority?: SpeechPriority;
 }
 
 /** An utterance a cut stopped partway, with the part the client confirmed playing. */
@@ -57,11 +65,21 @@ export class SpeechQueue {
     return this.current ? { ...this.current, heard: this.currentHeard } : null;
   }
 
-  enqueue(text: string): VoiceSpeakReceipt {
+  enqueue(text: string, priority: SpeechPriority = "normal"): VoiceSpeakReceipt {
     if (this.closed) throw new Error("Voice output is closed");
-    const utterance = { id: uuidv4(), text, queuedAt: Date.now() };
-    const queuedAhead = this.pending.length + (this.current ? 1 : 0);
-    this.pending.push(utterance);
+    const utterance: QueuedUtterance = { id: uuidv4(), text, queuedAt: Date.now(), priority };
+    if (priority === "progress") {
+      // Stale progress is dropped, not played late.
+      for (let i = this.pending.length - 1; i >= 0; i -= 1)
+        if (this.pending[i]!.priority === "progress") this.pending.splice(i, 1);
+    }
+    let at = this.pending.length;
+    if (priority === "urgent") {
+      const firstNotUrgent = this.pending.findIndex((queued) => queued.priority !== "urgent");
+      if (firstNotUrgent !== -1) at = firstNotUrgent;
+    }
+    this.pending.splice(at, 0, utterance);
+    const queuedAhead = at + (this.current ? 1 : 0);
     this.drain();
     return { utteranceId: utterance.id, queuedAhead };
   }
