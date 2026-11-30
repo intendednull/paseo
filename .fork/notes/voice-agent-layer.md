@@ -1,38 +1,64 @@
 # Voice agent layer (design note, 2026-11-29)
 
-## Status (2026-11-30, evening): staged for the concierge's activation bundle
+## Status (2026-11-30, late): live, iterating on operator feedback
 
-- **Pin to apply:** `pin/2026-11-30-4cdd5d68` (gate green, 1091 tests). fly-dev-machine
-  `feat/paseo-voice-agent` HEAD 65cfc64 points at it. The concierge applies it with voxswap
-  streaming and router metrics: an HM switch, a daemon restart, then `realtime: true` in
-  `features.voiceMode.stt` and a reload. The APK and desktop app should be built from the same
-  commit (the caption client needs it). Later commits on the branch are notes-only.
-- **Branch:** `feat/voice-agent` on `feat/offline-finish` (2ef5b63a4), with `feat/streaming-stt`
-  (the streaming-STT lead, agent 7a9e84e2) merged in, so there is one Paseo line.
-- **Built** (each gated, then pinned):
-  - LiveKit-style barge-in: duck at onset, commit on words; reply moments are not backchannels.
-    Native ducking lands within about 0.8 s.
-  - Non-blocking speak; what was heard is tracked per audio chunk; unheard relays are reported.
-  - `show_on_screen` cards in the session's chat.
-  - Structured session results.
-  - Tool preload (no ToolSearch round trip).
-  - Claude-derived voice-agent providers, and spoken plain replies.
-  - Delegation check (Haiku; a note to the voice agent, never a forward).
-  - STT pre-roll; session updates held while the user speaks; per-turn latency records.
-  - Streaming STT: a live voice caption, a 1.5 s final wait, and "didn't catch that".
-  - The end-of-turn decider (SAVA + Namo): on by default, dormant until the voxswap turn model
-    streams signals. The adapter is in voxswap `stt-streaming`; design and results are in
-    `voice-turn-decider.md`.
-- **Defaults:** voice agent Opus 5.5 low (operator); Haiku 5.5 low is the measured faster option.
-  No local model as the voice agent.
-- **After activation, check:**
-  - `voice_turn.latency` lines and `voice_turn.ended_early` / `voice_agent.delegation_check` in
-    daemon.log;
-  - whether the decider's cut-off rate on real use matches the journal's 2.5 per 100.
-- **Open / candidates:**
-  - LiveKit #13 (sub-chunk heard position), #14 (away state), #15 (prefetch on the first worded
-    partial), #17 (speech queue priorities, duplicate tell_session), #19 (dynamic endpointing);
-  - the first PCM chunk of 0.8 s.
+### Pins and activation
+- **Live** (09:59Z, concierge): fly-dev-machine main f4c6179 = Paseo `pin/2026-11-30-4cdd5d68`,
+  plus voxswap streaming with turn signals, `realtime: true` on both STT sites, and router
+  metrics. APK 0.17.4-voiceagent was built from 4cdd5d68.
+- **APK being rebuilt** from `pin/2026-11-30-6ab19728`: phone stutter fix (native module
+  `setPlaybackVolume`, one write per chunk, drain race) and the LiveCaption tail-follow box.
+- **Staged, not live:** `pin/2026-11-30-2f750119`, on fly-dev-machine `feat/paseo-voice-agent`
+  f0a9bbf (branch fast-forwarded to main, then the pin bump). Server-only, on 6ab19728: held
+  actions, the early-end latency back-dating fix, shorter casual prompt plus `speak` style.
+- **In the gate now** (`/tmp/voice-work/gate17.log`, then push only on `exit 0`, tag, restage the
+  branch, and send the concierge a pin note): 79bfda392 (echo guard, barge-in escalation, decider
+  retune to 0.95/0.95/600 ms with scores logged, "prefer to wait" prompt rule, the Datapacket
+  example) and the agent-home commit after it.
+- The concierge picks the daemon restart, likely once agent-home is in. App halves go in the next
+  APK. The rule is in the memory "gate-before-push": push only with `&&` after a gate that exited 0.
+
+### Queue (in order)
+1. Push and stage the gate17 batch, then the pin note: echo, escalation, retune, agent-home.
+2. **Playback timeline** (operator: record both directions). The app records per-reply chunk
+   arrival, start and end, gaps and Android `AudioTrack.getUnderrunCount` (new native
+   `getPlaybackStats`), and sends an opt-in `voice_playback_report`. The daemon writes
+   `$PASEO_HOME/voice-journal/playback/<date>.jsonl` (0700/0600, 30-day pruning) and logs a
+   summary. Also check whether voxswap's realtime streams journal the full input audio (the
+   streaming-STT lead's code). The app half needs the APK.
+3. **Composer during voice mode** (operator): with a voice agent, keep the composer live. Typed text
+   and images go straight to the session; the voice strip and LiveCaption sit above the input
+   (`composer/input/input.tsx` `showOverlay`, `presentation.tsx`: add an above slot). On the
+   server, the link watches the session's `user_message` items (typed; the voice agent's forwards
+   are agent messages) and folds them into the next spoken input as `<typed-to-session>`, or
+   prefixes them to the next relay. Check phone and desktop layouts.
+4. Then LiveKit leftovers: #13 (sub-chunk heard position), #14 (away state), #19 (dynamic
+   endpointing). The local Qwen voice agent is closed (operator: not as the voice agent).
+
+### Open decisions
+- Decider quiet floor: 600 ms (default, 1 journal cut per 120, mean 839 ms) or 800 ms (0 cuts,
+  918 ms mean). Check live with the new `voice_turn.ended_early` scores (turnP/textP/quietMs).
+- Echo guard thresholds: 70% content-word overlap, at least 3 words, a 10 s window. Native AEC is
+  already on; watch `voice_echo.dropped` lines live.
+- Scripts in agent-home: backlog (operator not sold).
+
+### Live-log watch
+A Monitor on `~/.paseo/daemon.log` (re-arm every 30 min) for `voice_turn.latency`,
+`ended_early`, `delegation_check`, `action_held/_released/_dropped_for_review`,
+`voice_echo.dropped`, `Barge-in escalated` and errors.
+
+### Built so far (each gated and pinned)
+- **Barge-in and turns:** LiveKit-style barge-in (duck at onset, commit on words, reply moments)
+  plus sustained-speech escalation; native ducking via player volume.
+- **Speaking:** non-blocking speak; heard tracking; unheard relays; speech priorities; no
+  duplicate forwards; style per reply.
+- **The voice agent's tools and inputs:** `show_on_screen`; structured session results; tool
+  preload; Claude-derived providers; spoken plain replies; delegation check (a note, never a
+  forward); session status line per input; held session actions; agent-home notes.
+- **STT and turn-taking:** STT pre-roll; updates held while the user speaks; latency records;
+  streaming STT merged (from agent 7a9e84e2), live caption, 1.5 s final wait and "didn't catch
+  that"; the end-of-turn decider (SAVA + Namo, voxswap `turn-signals` adapter, written by me and
+  merged into voxswap); the echo guard.
 
 Branch `feat/voice-agent`, cut from `feat/offline-finish` (2ef5b63a4, the staged bundle).
 Plan and prior art: ~/concierge/notes/2026-11-28-paseo-voice-fork-plan.md. User docs:
