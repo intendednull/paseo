@@ -95,6 +95,7 @@ The commit trailers are authoritative; this is the summary.
 | feat(voice): shorter, casual replies with a tone chosen per reply          | upstream's voice agent speaks briefly and passes a TTS style          |
 | feat(voice): echo guard, barge-in escalation, a more patient decider       | upstream guards against echo and cancels on sustained barge-in        |
 | feat(voice): the voice agent's own notes: preferences and memory           | upstream gives its voice agent a notes directory                      |
+| fix(app): prebuffer a reply's start so it plays smoothly                   | upstream prebuffers streamed TTS before playback                      |
 
 ## Branches
 

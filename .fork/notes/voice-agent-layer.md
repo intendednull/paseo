@@ -3,6 +3,7 @@
 ## Status (2026-11-30, late): live, iterating on operator feedback
 
 ### Pins and activation
+
 - **Live** (09:59Z, concierge): fly-dev-machine main f4c6179 = Paseo `pin/2026-11-30-4cdd5d68`,
   plus voxswap streaming with turn signals, `realtime: true` on both STT sites, and router
   metrics. APK 0.17.4-voiceagent was built from 4cdd5d68.
@@ -19,6 +20,15 @@
   APK. The rule is in the memory "gate-before-push": push only with `&&` after a gate that exited 0.
 
 ### Queue (in order)
+0. **Stutter at reply start** (operator, APK voiceagent2: better but still at the start). Measured:
+   Qwen3-TTS does the first 0.5 s at RTF 0.68, the next 0.5 s at about 1.14, then 0.82–0.88, so
+   starting on the 0.8 s first chunk could run dry. voxswap's single TTS worker also queues
+   requests (first byte 0.27–10.9 s). Script: `/tmp/voice-work/tts_rate.py`.
+   - Done (commit "prebuffer a reply's start"): the app starts a reply at 1.2 s buffered, or its
+     last chunk, or 1.5 s after the first chunk; the server logs `voice_tts.stream`
+     (firstAudioMs, rtf, chunks).
+   - Next: the playback timeline (item 2), then gate both and push. The app halves need the APK.
+
 1. Push and stage the gate17 batch, then the pin note: echo, escalation, retune, agent-home.
 2. **Playback timeline** (operator: record both directions). The app records per-reply chunk
    arrival, start and end, gaps and Android `AudioTrack.getUnderrunCount` (new native
@@ -36,6 +46,7 @@
    endpointing). The local Qwen voice agent is closed (operator: not as the voice agent).
 
 ### Open decisions
+
 - Decider quiet floor: 600 ms (default, 1 journal cut per 120, mean 839 ms) or 800 ms (0 cuts,
   918 ms mean). Check live with the new `voice_turn.ended_early` scores (turnP/textP/quietMs).
 - Echo guard thresholds: 70% content-word overlap, at least 3 words, a 10 s window. Native AEC is
@@ -43,11 +54,13 @@
 - Scripts in agent-home: backlog (operator not sold).
 
 ### Live-log watch
+
 A Monitor on `~/.paseo/daemon.log` (re-arm every 30 min) for `voice_turn.latency`,
 `ended_early`, `delegation_check`, `action_held/_released/_dropped_for_review`,
 `voice_echo.dropped`, `Barge-in escalated` and errors.
 
 ### Built so far (each gated and pinned)
+
 - **Barge-in and turns:** LiveKit-style barge-in (duck at onset, commit on words, reply moments)
   plus sustained-speech escalation; native ducking via player volume.
 - **Speaking:** non-blocking speak; heard tracking; unheard relays; speech priorities; no

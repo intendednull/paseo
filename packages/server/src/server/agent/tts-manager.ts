@@ -173,6 +173,31 @@ function splitTextForTts(text: string): TtsSegment[] {
 }
 
 /**
+ * How fast a provider streams a segment: time to first audio, and the real-time factor after it.
+ * An RTF near or above 1 starves playback (logged as `voice_tts.stream`).
+ */
+function createStreamTiming() {
+  const start = Date.now();
+  let firstAudioMs: number | null = null;
+  let bytes = 0;
+  return {
+    received(length: number): void {
+      firstAudioMs ??= Date.now() - start;
+      bytes += length;
+    },
+    summary() {
+      const audioSeconds = bytes / TTS_PCM_BYTES_PER_SECOND;
+      const wallSeconds = (Date.now() - start - (firstAudioMs ?? 0)) / 1000;
+      return {
+        firstAudioMs,
+        audioSeconds: Number(audioSeconds.toFixed(2)),
+        rtf: audioSeconds > 0 ? Number((wallSeconds / audioSeconds).toFixed(2)) : null,
+      };
+    },
+  };
+}
+
+/**
  * Per-session TTS manager
  * Handles TTS audio generation and playback confirmation tracking
  */
@@ -496,6 +521,7 @@ export class TTSManager {
 
       if (format.startsWith("pcm")) {
         // Stream: emit growing, sample-aligned chunks as the provider produces audio.
+        const timing = createStreamTiming();
         let pending = Buffer.alloc(0);
         let target = Math.round(TTS_PCM_FIRST_CHUNK_SECONDS * TTS_PCM_BYTES_PER_SECOND);
         const maxChunk = Math.round(TTS_PCM_MAX_CHUNK_SECONDS * TTS_PCM_BYTES_PER_SECOND);
@@ -504,7 +530,9 @@ export class TTSManager {
             this.logger.debug("Aborted during audio stream");
             break;
           }
-          pending = Buffer.concat([pending, Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)]);
+          const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+          timing.received(bytes.length);
+          pending = Buffer.concat([pending, bytes]);
           while (pending.length - TTS_PCM_TAIL_BYTES >= target) {
             const size = target - (target % 2);
             emitChunk(pending.subarray(0, size), false);
@@ -517,6 +545,10 @@ export class TTSManager {
         } else if (!abortSignal.aborted && chunkIndex > 0) {
           emitChunk(Buffer.alloc(2), true);
         }
+        this.logger.info(
+          { ...timing.summary(), chunks: chunkIndex, aborted: abortSignal.aborted },
+          "voice_tts.stream",
+        );
       } else {
         // Compressed formats are not split mid-stream: collect, then emit once.
         const buffers: Buffer[] = [];
