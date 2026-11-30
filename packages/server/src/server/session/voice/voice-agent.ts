@@ -179,6 +179,8 @@ function mergeNotifications(
 }
 
 const DELEGATION_CHECK_GRACE_MS = 500;
+const HELD_GUIDANCE =
+  "Held, not done yet: the user is still talking. When they finish you'll get their words and this action, and decide again; if their speech was only noise it runs as issued. Don't tell the user it's done.";
 const PROGRESS_RELAY_LEAD = "Progress from the session agent (still working):";
 /** A tell_session repeating one this recent is not sent again (LiveKit study #17). */
 const DUPLICATE_TELL_MS = 120_000;
@@ -337,6 +339,8 @@ interface VoiceAgentLinkOptions {
    * models (a local Qwen, measured 2026-11-30) answer well but never call the tool.
    */
   speakUnspokenReply?: (text: string) => void;
+  /** Whether the user's turn is open (speaking, or paused within it): session actions wait. */
+  userTurnOpen?: () => boolean;
   /** Scheduling seam for tests. */
   now?: () => number;
 }
@@ -368,6 +372,9 @@ export class VoiceAgentLink {
   private lastUserTurn: SpokenTurn | null = null;
   private disposed = false;
   private readonly speakUnspokenReply: ((text: string) => void) | undefined;
+  private readonly userTurnOpen: (() => boolean) | undefined;
+  /** Session actions issued while the user's turn was open. */
+  private heldActions: Array<{ description: string; run: () => Promise<unknown> }> = [];
   /** The warm-up turn's "ready" is not for the user. */
   private warmUpPending = true;
   /**
@@ -396,6 +403,7 @@ export class VoiceAgentLink {
     this.sessionAgentId = options.sessionAgentId;
     this.voiceAgentId = options.voiceAgentId;
     this.speakUnspokenReply = options.speakUnspokenReply;
+    this.userTurnOpen = options.userTurnOpen;
     this.now = options.now ?? Date.now;
     this.startedAt = this.now();
   }
@@ -418,39 +426,31 @@ export class VoiceAgentLink {
   /** Register the bridge for the voice agent's id before calling start. */
   readonly bridge: VoiceAgentToolBridge = {
     tellSession: async (message, when) => {
-      const key = normalizeForDuplicate(message);
-      const now = this.now();
-      const previous = this.recentTells.get(key);
-      if (previous !== undefined && now - previous < DUPLICATE_TELL_MS && when === "queue") {
-        return {
-          guidance:
-            "Not sent: you forwarded the same request moments ago and the session has it. Tell the user it's in hand.",
-        };
-      }
-      this.recentTells.set(key, now);
-      for (const [other, at] of this.recentTells)
-        if (now - at >= DUPLICATE_TELL_MS) this.recentTells.delete(other);
-      return {
-        guidance: await this.host.sendAgentMessage({
-          recipientId: this.sessionAgentId,
-          senderId: this.voiceAgentId,
-          text: message,
-          behavior: when,
-        }),
-      };
+      if (
+        this.holdIfUserTurnOpen(`tell_session "${message}" (${when})`, () =>
+          this.sendTell(message, when),
+        )
+      )
+        return { guidance: HELD_GUIDANCE };
+      return this.sendTell(message, when);
     },
     getSessionStatus: () => this.sessionStatus(),
     getSessionActivity: (limit) =>
       this.host.getActivity(this.sessionAgentId, limit ?? DEFAULT_ACTIVITY_ENTRIES),
-    answerPermission: (answer) => this.answerPermission(answer),
+    answerPermission: async (answer) => {
+      if (
+        this.holdIfUserTurnOpen(
+          `answer_permission ${answer.requestId}: ${answer.decision}${answer.message ? ` ("${answer.message}")` : ""}`,
+          () => this.answerPermission(answer),
+        )
+      )
+        return { ok: false, message: HELD_GUIDANCE };
+      return this.answerPermission(answer);
+    },
     stopSession: async () => {
-      this.stopRequested = true;
-      const stopped = await this.host.cancelRun(this.sessionAgentId);
-      if (!stopped) this.stopRequested = false;
-      return {
-        stopped,
-        message: stopped ? "Stopped the session's running turn." : "The session was not working.",
-      };
+      if (this.holdIfUserTurnOpen("stop_session", () => this.stopSessionNow()))
+        return { stopped: false, message: HELD_GUIDANCE };
+      return this.stopSessionNow();
     },
     showOnScreen: async ({ title, content }) => {
       await this.host.showInChat(this.sessionAgentId, {
@@ -460,6 +460,78 @@ export class VoiceAgentLink {
       return { shown: true };
     },
   };
+
+  /**
+   * While the user's turn is open (speaking, or just paused), an action on the session waits: the
+   * rest of their words may change it. Returns true when it was held.
+   */
+  private holdIfUserTurnOpen(description: string, run: () => Promise<unknown>): boolean {
+    if (!this.userTurnOpen?.()) return false;
+    this.heldActions.push({ description, run });
+    this.logger.info({ action: description }, "voice_agent.action_held");
+    return true;
+  }
+
+  /** The user's turn ended without words (noise, a backchannel): run what was held, in order. */
+  releaseHeldActions(): void {
+    const held = this.heldActions.splice(0);
+    for (const action of held) {
+      this.logger.info({ action: action.description }, "voice_agent.action_released");
+      void action
+        .run()
+        .catch((error) =>
+          this.logger.warn({ err: error, action: action.description }, "Held action failed"),
+        );
+    }
+  }
+
+  /**
+   * The user's turn ended with words: nothing held runs. The voice agent gets the held actions with
+   * the new words and decides again (re-issue, change or drop).
+   */
+  takeHeldActionsForReview(): string | undefined {
+    const held = this.heldActions.splice(0);
+    if (!held.length) return undefined;
+    for (const action of held)
+      this.logger.info({ action: action.description }, "voice_agent.action_dropped_for_review");
+    return held.map((action) => `- ${action.description}`).join("\n");
+  }
+
+  private async sendTell(
+    message: string,
+    when: VoiceAgentTellBehavior,
+  ): Promise<{ guidance: string }> {
+    const key = normalizeForDuplicate(message);
+    const now = this.now();
+    const previous = this.recentTells.get(key);
+    if (previous !== undefined && now - previous < DUPLICATE_TELL_MS && when === "queue") {
+      return {
+        guidance:
+          "Not sent: you forwarded the same request moments ago and the session has it. Tell the user it's in hand.",
+      };
+    }
+    this.recentTells.set(key, now);
+    for (const [other, at] of this.recentTells)
+      if (now - at >= DUPLICATE_TELL_MS) this.recentTells.delete(other);
+    return {
+      guidance: await this.host.sendAgentMessage({
+        recipientId: this.sessionAgentId,
+        senderId: this.voiceAgentId,
+        text: message,
+        behavior: when,
+      }),
+    };
+  }
+
+  private async stopSessionNow(): Promise<{ stopped: boolean; message: string }> {
+    this.stopRequested = true;
+    const stopped = await this.host.cancelRun(this.sessionAgentId);
+    if (!stopped) this.stopRequested = false;
+    return {
+      stopped,
+      message: stopped ? "Stopped the session's running turn." : "The session was not working.",
+    };
+  }
 
   async start(): Promise<void> {
     const subject = this.host.describeAgent(this.sessionAgentId);

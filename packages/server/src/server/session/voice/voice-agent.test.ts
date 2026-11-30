@@ -96,10 +96,15 @@ function createHost() {
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 
-async function startLink(settings: Partial<VoiceAgentSettings> = {}, now?: () => number) {
+async function startLink(
+  settings: Partial<VoiceAgentSettings> = {},
+  now?: () => number,
+  userTurnOpen?: () => boolean,
+) {
   const fake = createHost();
   const spoken: string[] = [];
   const link = new VoiceAgentLink({
+    ...(userTurnOpen ? { userTurnOpen } : {}),
     speakUnspokenReply: (text) => spoken.push(text),
     host: fake.host,
     logger: pino({ level: "silent" }),
@@ -609,6 +614,33 @@ describe("VoiceAgentLink", () => {
     emit(SESSION_ID, { type: "turn_completed", provider: "claude" });
     await settle();
     expect(link.statusLine()).toBe("Session idle; last turn: done, Fixed the flaky test.");
+  });
+
+  test("session actions wait while the user's turn is open; noise releases them", async () => {
+    let open = true;
+    const { link, sent } = await startLink({}, undefined, () => open);
+    const held = await link.bridge.tellSession("Run the tests.", "queue");
+    expect(held.guidance).toContain("Held");
+    expect(sent).toEqual([]);
+    open = false;
+    link.releaseHeldActions();
+    await settle();
+    expect(sent.map((message) => message.text)).toEqual(["Run the tests."]);
+  });
+
+  test("yes… actually no: a held approval is dropped and the voice agent decides again", async () => {
+    let open = true;
+    const { link, state, responses } = await startLink({}, Date.now, () => open);
+    state.pending = [bash];
+    const held = await link.bridge.answerPermission({ requestId: "perm-1", decision: "allow" });
+    expect(held.ok).toBe(false);
+    open = false;
+    expect(link.takeHeldActionsForReview()).toBe("- answer_permission perm-1: allow");
+    link.releaseHeldActions(); // nothing left to run
+    await settle();
+    expect(responses).toEqual([]);
+    await link.bridge.answerPermission({ requestId: "perm-1", decision: "deny" });
+    expect(responses.map((response) => response.response.behavior)).toEqual(["deny"]);
   });
 
   test("dispose stops relaying and removes the agent", async () => {
