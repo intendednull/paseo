@@ -91,7 +91,19 @@ the voice agent's tools.
   Both prompts dropped "the user cannot see your chat messages". The voice agent uses
   show_on_screen. Single-agent mode puts details in its chat messages, which do show.
   Live: "put the readme text on screen" produced a "Voice: README.md" card and one spoken line.
-  The voice agent calls ToolSearch first, because Claude Code defers MCP tools, which costs a round trip.
+- No ToolSearch: Claude Code defers MCP tools behind a ToolSearch call, a model round trip
+  before each first use (first speak, first tell_session). The voice agent sets
+  `eagerPaseoTools`, which marks its injected Paseo MCP server `alwaysLoad`, a per-server option
+  the bundled Claude Code (SDK 0.3.326) supports. Other agents keep deferral.
+  Measured, Opus 5.5 low, transcript to speak, turns 1 / 2 / 3:
+
+  | run    | turn 1 | turn 2 | turn 3 | ToolSearch calls |
+  | ------ | ------ | ------ | ------ | ---------------- |
+  | before | 6.07 s | 7.64 s | 2.79 s | -                |
+  | before | 4.21 s | 5.65 s | 2.36 s | 2                |
+  | after  | 2.31 s | 2.84 s | 2.19 s | 0                |
+  | after  | 2.71 s | 2.99 s | 2.10 s | 0                |
+
 - Structured results (report rec 4): `session-result.ts` records the turn's tool calls and builds
   `<session-result>` by fixed rules, not a model call, on finish, failure and an outside stop:
   - verdict: done, needs_you (the reply ends on a question), failed or stopped;
@@ -99,9 +111,9 @@ the voice agent's tools.
   - at most 3 facts: last check passed or failed, files changed, commands run or failed;
   - decision: the closing question;
   - artifacts: changed files and links, for show_on_screen.
-  The full reply follows, marked for detail only, and `get_session_status` carries `lastResult`.
-  Live: "add a hello line to the readme and cat it" was relayed as "Done. The session added a Hello
-  line to the README and cat confirms it…".
+    The full reply follows, marked for detail only, and `get_session_status` carries `lastResult`.
+    Live: "add a hello line to the readme and cat it" was relayed as "Done. The session added a Hello
+    line to the README and cat confirms it…".
 - What was heard: the TTS manager counts confirmed audio per chunk and maps played seconds to a
   word prefix. Replies are one TTS segment (up to 4000 chars), so segment-level counting would be
   too coarse. A worded transcript sends the cut as `<unheard-speech>` ("heard about: … but not:

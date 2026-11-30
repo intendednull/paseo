@@ -687,6 +687,12 @@ export interface AgentSessionConfig {
    * They are used for ephemeral system tasks like commit/PR generation.
    */
   internal?: boolean;
+  /**
+   * Load the daemon's own MCP tools up front rather than on demand. Claude Code defers MCP tools
+   * behind a ToolSearch call, a model round trip before each first use; an agent with a few tools
+   * it always needs, such as the voice agent, should not pay it.
+   */
+  eagerPaseoTools?: boolean;
 }
 
 export interface AgentLaunchContext {

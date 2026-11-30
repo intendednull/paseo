@@ -24,6 +24,17 @@ describe("withRuntimePaseoMcpServer", () => {
     });
   });
 
+  test("an agent that wants its Paseo tools up front gets them always loaded", () => {
+    const result = withRuntimePaseoMcpServer({
+      config: { ...BASE_CONFIG, eagerPaseoTools: true },
+      agentId: "agent-1",
+      mcpBaseUrl: "http://127.0.0.1:6767/mcp/agents",
+      mcpAuthToken: null,
+    });
+
+    expect(result.mcpServers?.paseo).toMatchObject({ type: "http", alwaysLoad: true });
+  });
+
   test("omits the header when no token is available", () => {
     const result = withRuntimePaseoMcpServer({
       config: BASE_CONFIG,
