@@ -77,6 +77,7 @@ The commit trailers are authoritative; this is the summary.
 | feat(voice): duck on barge-in; resume on a backchannel or a false start    | upstream ducks playback on barge-in and resumes on backchannel |
 | fix(voice): abort the TTS request when its audio stream closes early       | upstream's OpenAI TTS cancels the request on stream close      |
 | feat(voice): the voice agent shows paths, diffs and logs on screen         | upstream lets a voice agent post a card to the session's chat  |
+| feat(voice): relay a session turn as a structured result                   | upstream summarises session turns for its voice agent          |
 
 ## Branches
 

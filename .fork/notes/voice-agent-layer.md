@@ -92,6 +92,16 @@ the voice agent's tools.
   show_on_screen. Single-agent mode puts details in its chat messages, which do show.
   Live: "put the readme text on screen" produced a "Voice: README.md" card and one spoken line.
   The voice agent calls ToolSearch first, because Claude Code defers MCP tools, which costs a round trip.
+- Structured results (report rec 4): `session-result.ts` records the turn's tool calls and builds
+  `<session-result>` by fixed rules, not a model call, on finish, failure and an outside stop:
+  - verdict: done, needs_you (the reply ends on a question), failed or stopped;
+  - headline: the reply's first sentence;
+  - at most 3 facts: last check passed or failed, files changed, commands run or failed;
+  - decision: the closing question;
+  - artifacts: changed files and links, for show_on_screen.
+  The full reply follows, marked for detail only, and `get_session_status` carries `lastResult`.
+  Live: "add a hello line to the readme and cat it" was relayed as "Done. The session added a Hello
+  line to the README and cat confirms it…".
 - What was heard: the TTS manager counts confirmed audio per chunk and maps played seconds to a
   word prefix. Replies are one TTS segment (up to 4000 chars), so segment-level counting would be
   too coarse. A worded transcript sends the cut as `<unheard-speech>` ("heard about: … but not:

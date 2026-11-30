@@ -192,6 +192,35 @@ describe("VoiceAgentLink", () => {
     expect(notifications[2]!.text).toContain("in plain words");
   });
 
+  test("a finished turn comes with a structured result to speak from", async () => {
+    const { emit, notifications, state, link } = await startLink();
+    state.lastReply = "Fixed the flaky test. Want me to open a PR?";
+    emit(SESSION_ID, { type: "turn_started", provider: "claude" });
+    emit(SESSION_ID, {
+      type: "timeline",
+      provider: "claude",
+      item: {
+        type: "tool_call",
+        callId: "c1",
+        name: "Edit",
+        status: "completed",
+        error: null,
+        detail: { type: "edit", filePath: "/repo/src/clock.test.ts" },
+      },
+    });
+    emit(SESSION_ID, { type: "turn_completed", provider: "claude" });
+    await settle();
+    const text = notifications[0]!.text;
+    expect(text).toContain("verdict: needs_you");
+    expect(text).toContain("headline: Fixed the flaky test.");
+    expect(text).toContain("- Changed 1 file: clock.test.ts");
+    expect(text).toContain("decision: Want me to open a PR?");
+    expect(text).toContain("- /repo/src/clock.test.ts");
+    await expect(link.bridge.getSessionStatus()).resolves.toMatchObject({
+      lastResult: { verdict: "needs_you" },
+    });
+  });
+
   test("stays quiet about progress by default and relays it on the configured interval", async () => {
     const quiet = await startLink();
     quiet.state.lastReply = "Halfway there.";
@@ -367,6 +396,7 @@ describe("VoiceAgentLink", () => {
           command: "rm -rf build",
         },
       ],
+      lastResult: null,
       lastReply: "Running the suite now.",
       recentActivity: "activity(8)",
     });
