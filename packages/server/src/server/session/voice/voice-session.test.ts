@@ -962,6 +962,7 @@ describe("VoiceSession end-of-turn decider", () => {
       undefined,
       () => ({
         ...DEFAULT_TURN_DECIDER_SETTINGS,
+        enabled: true,
         minQuietMs: 0,
       }),
     );

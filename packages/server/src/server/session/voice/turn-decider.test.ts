@@ -4,6 +4,7 @@ import { DEFAULT_TURN_DECIDER_SETTINGS, TurnEndDecider } from "./turn-decider.js
 /** The timing tests use the first operating point (0.9 / 0.9 / 400 ms), not the shipped one. */
 const TEST_SETTINGS = {
   ...DEFAULT_TURN_DECIDER_SETTINGS,
+  enabled: true,
   audioThreshold: 0.9,
   textThreshold: 0.9,
   minQuietMs: 400,
@@ -27,11 +28,15 @@ function harness(settings = TEST_SETTINGS) {
     decider,
     /** Move the clock, firing any re-check that falls due. */
     at: (ms: number) => {
-      now = ms;
-      for (const timer of timers.splice(0))
+      for (const timer of timers.splice(0)) {
         if (timer.cancelled) continue;
-        else if (timer.at <= now) timer.run();
-        else timers.push(timer);
+        if (timer.at > ms) timers.push(timer);
+        else {
+          now = timer.at;
+          timer.run();
+        }
+      }
+      now = ms;
     },
     ended: () => ended,
   };
@@ -150,5 +155,18 @@ describe("TurnEndDecider", () => {
     decider.onSignal({ speech: 0.9, turn: 0.2 });
     at(1000);
     expect(ended()).toBe(0);
+  });
+
+  test("off by default: it never ends a turn, but logs when it would have", () => {
+    expect(DEFAULT_TURN_DECIDER_SETTINGS.enabled).toBe(false);
+    const { decider, at, ended } = harness(DEFAULT_TURN_DECIDER_SETTINGS);
+    decider.onTranscript("Push the branch to origin.", 0.99);
+    at(0);
+    decider.onSignal({ speech: 0.1, turn: 0.97 });
+    at(700);
+    expect(ended()).toBe(0);
+    expect(decider.summary()).toMatchObject({ wouldEndAtQuietMs: 600, shadowResumes: 0 });
+    decider.onSignal({ speech: 0.9, turn: 0.1 }); // the user carried on
+    expect(decider.summary()).toMatchObject({ wouldEndAtQuietMs: null, shadowResumes: 1 });
   });
 });
