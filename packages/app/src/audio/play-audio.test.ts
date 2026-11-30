@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import { createPlayAudio } from "./play-audio";
-import { playPcm16, parsePcmSampleRate, resampleToPcm16 } from "./pcm";
+import { playPcm16, parsePcmSampleRate, resampleToPcm16, scalePcm16 } from "./pcm";
 import { playFile, type FilePlaybackStatus, type FilePlayer } from "./file-playback";
 
 const source = { base64: "UklGRg==", mimeType: "audio/wav" };
@@ -199,4 +199,10 @@ test("voice playback shares PCM sample-rate parsing", () => {
   expect(parsePcmSampleRate("audio/PCM;RATE=48000")).toBe(48000);
   expect(parsePcmSampleRate("audio/pcm")).toBeNull();
   expect(parsePcmSampleRate("audio/pcm;rate=0")).toBeNull();
+});
+
+test("scales PCM for ducked native playback", () => {
+  const pcm = new Uint8Array(new Int16Array([1000, -2000, 32767]).buffer);
+  expect(Array.from(new Int16Array(scalePcm16(pcm, 0.25).buffer))).toEqual([250, -500, 8192]);
+  expect(scalePcm16(pcm, 1)).toBe(pcm);
 });

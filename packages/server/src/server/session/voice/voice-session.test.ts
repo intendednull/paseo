@@ -449,7 +449,7 @@ describe("VoiceSession voice agent layer", () => {
       return { id: agentId } as unknown as ManagedAgent;
     };
 
-    await voiceSession.handleSetVoiceMode(true, VOICE_AGENT_ID, "req-1", true);
+    await voiceSession.handleSetVoiceMode(true, VOICE_AGENT_ID, "req-1", { voiceAgent: true });
     expect(host.emitted).toContainEqual({
       type: "set_voice_mode_response",
       payload: expect.objectContaining({
@@ -495,7 +495,7 @@ describe("VoiceSession voice agent layer", () => {
       return { id: agentId } as unknown as ManagedAgent;
     };
 
-    await voiceSession.handleSetVoiceMode(true, VOICE_AGENT_ID, "req-1", true);
+    await voiceSession.handleSetVoiceMode(true, VOICE_AGENT_ID, "req-1", { voiceAgent: true });
     const response = host.emitted.find((message) => message.type === "set_voice_mode_response");
     expect(response?.payload).toMatchObject({ accepted: true, agentId: VOICE_AGENT_ID });
     expect(response?.payload).not.toHaveProperty("voiceAgentId");
@@ -558,9 +558,110 @@ describe("VoiceSession non-blocking speak", () => {
     await vi.waitFor(() => expect(host.spokenInput).toHaveLength(1));
     const unheard = host.spokenContexts[0]?.unheardSpeech ?? "";
     expect(unheard).toContain(
-      'Cut off while playing (the user heard only the start): "A long first answer."',
+      'Cut off at the start (the user heard almost none of it): "A long first answer."',
     );
     expect(unheard).toContain('Never played (the user did not hear it): "And a second part."');
+    await voiceSession.cleanup();
+  });
+});
+
+function bargeInStates(host: FakeVoiceHost): string[] {
+  return host.emitted.flatMap((message) =>
+    message.type === "voice_input_state" && message.payload.bargeIn
+      ? [message.payload.bargeIn]
+      : [],
+  );
+}
+
+function isSpokenActivity(message: SessionOutboundMessage): boolean {
+  return message.type === "activity_log" && message.payload.type === "assistant";
+}
+
+function audioIds(host: FakeVoiceHost): string[] {
+  return host.emitted.flatMap((message) =>
+    message.type === "audio_output" ? [message.payload.id] : [],
+  );
+}
+
+// One second of 24 kHz PCM per chunk, streamed whole.
+const PCM_SECOND = Buffer.alloc(48000);
+const streamingTts: TextToSpeechProvider = {
+  async synthesizeSpeech() {
+    return {
+      stream: Readable.from([PCM_SECOND, PCM_SECOND, PCM_SECOND, PCM_SECOND]),
+      format: "pcm;rate=24000",
+    };
+  },
+};
+
+async function startSoftPlayback() {
+  const setup = createVoiceSession(streamingTts);
+  await setup.voiceSession.handleSetVoiceMode(true, VOICE_AGENT_ID, undefined, {
+    softBargeIn: true,
+  });
+  await setup.speak({
+    text: "The build passed and the deploy is next, then I will tidy the branch.",
+    callerAgentId: VOICE_AGENT_ID,
+  });
+  await vi.waitFor(() => expect(audioIds(setup.host).length).toBeGreaterThan(1));
+  return setup;
+}
+
+describe("VoiceSession soft barge-in", () => {
+  test("a backchannel over playback ducks it, then lets it carry on", async () => {
+    const { voiceSession, detector, sttSession, host } = await startSoftPlayback();
+    await speakTranscript(detector, sttSession, "Mm-hm.");
+    await vi.waitFor(() => expect(bargeInStates(host)).toEqual(["pending", "dismissed"]));
+    expect(host.spokenInput).toHaveLength(0);
+    for (const id of audioIds(host)) voiceSession.handleAudioPlayed(id);
+    await vi.waitFor(() => expect(host.emitted.some(isSpokenActivity)).toBe(true));
+    await voiceSession.cleanup();
+  });
+
+  test("a worded reply over playback takes the turn and says what was heard", async () => {
+    const { voiceSession, detector, sttSession, host } = await startSoftPlayback();
+    voiceSession.handleAudioPlayed(audioIds(host)[0]!);
+    await speakTranscript(detector, sttSession, "Wait, which branch?");
+    await vi.waitFor(() => expect(host.spokenInput).toHaveLength(1));
+    expect(bargeInStates(host)).toEqual(["pending", "committed"]);
+    expect(host.spokenContexts[0]?.unheardSpeech).toMatch(
+      /^Cut off partway\. The user heard about: "The build[^"]*" but not: "[^"]*tidy the branch\."/,
+    );
+    await voiceSession.cleanup();
+  });
+
+  test("speech that runs on over playback commits before the transcript", async () => {
+    const { voiceSession, detector, sttSession, host } = await startSoftPlayback();
+    voiceSession.handleAudioPlayed(audioIds(host)[0]!);
+    detector.emit("speech_started");
+    await vi.waitFor(() => expect(bargeInStates(host)).toEqual(["pending", "committed"]), {
+      timeout: 2000,
+    });
+
+    // It was noise after all: the rest of the reply plays again.
+    const before = audioIds(host).length;
+    detector.emit("speech_stopped");
+    await settle();
+    sttSession.emitCommitted({ segmentId: "noise", previousSegmentId: null });
+    sttSession.emitTranscript({
+      segmentId: "noise",
+      transcript: "",
+      isFinal: true,
+      isLowConfidence: false,
+    });
+    await vi.waitFor(() => expect(audioIds(host).length).toBeGreaterThan(before));
+    expect(host.spokenInput).toHaveLength(0);
+    await voiceSession.cleanup();
+  });
+
+  test("a client that did not ask for it gets a hard stop", async () => {
+    const { voiceSession, detector, host, speak } = createVoiceSession(streamingTts);
+    await voiceSession.handleSetVoiceMode(true, VOICE_AGENT_ID);
+    await speak({ text: "Hello there.", callerAgentId: VOICE_AGENT_ID });
+    await vi.waitFor(() => expect(audioIds(host).length).toBeGreaterThan(0));
+    detector.emit("speech_started");
+    await settle();
+    expect(bargeInStates(host)).toEqual([]);
     await voiceSession.cleanup();
   });
 });

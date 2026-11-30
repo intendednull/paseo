@@ -25,6 +25,7 @@ import {
 } from "../../voice-config.js";
 import type { VoiceCallerContext, VoiceSpeakHandler } from "../../voice-types.js";
 import { SpeechQueue, describeSpeechCut } from "./speech-queue.js";
+import { isBackchannel } from "./spoken-consent.js";
 import { VoiceAgentLink, type VoiceAgentHost, type VoiceAgentSettings } from "./voice-agent.js";
 import type { ManagedAgent } from "../../agent/agent-manager.js";
 import type { AgentSessionConfig } from "../../agent/agent-sdk-types.js";
@@ -41,6 +42,10 @@ const MIN_STREAMING_SEGMENT_BYTES = Math.round(
   PCM_BYTES_PER_MS * MIN_STREAMING_SEGMENT_DURATION_MS,
 );
 const AgentIdSchema = z.guid();
+/** Speech over playback this long is a barge-in, whatever its words turn out to be. */
+const BARGE_IN_COMMIT_MS = 500;
+/** After short speech over playback, how long ducked playback waits for a transcript. */
+const BARGE_IN_RESUME_MS = 2000;
 
 type ProcessingPhase = "idle" | "transcribing";
 
@@ -229,6 +234,15 @@ export class VoiceSession {
   private voiceAgentLink: VoiceAgentLink | null = null;
   /** The current user turn's start, and whether it began over the agent's speech. */
   private speechStart: { at: number; overSpeech: boolean } | null = null;
+  /** The client ducks on speech over playback and waits for us to commit or dismiss. */
+  private softBargeIn = false;
+  /** VAD: the user is speaking now (speechInProgress lasts until the transcript). */
+  private userSpeaking = false;
+  /** Speech started over playback; playback is ducked until it is committed or dismissed. */
+  private pendingBargeIn: {
+    commitTimer: NodeJS.Timeout | null;
+    resumeTimer: NodeJS.Timeout | null;
+  } | null = null;
 
   constructor(options: VoiceSessionOptions) {
     const { host, logger, sessionId, sttLanguage, tts, stt, voice, voiceBridge, dictation } =
@@ -249,8 +263,14 @@ export class VoiceSession {
     this.ttsManager = new TTSManager(this.sessionId, this.sessionLogger, tts);
     this.voiceAgentOptions = options.voiceAgent;
     this.speech = new SpeechQueue({
-      play: (text, signal) =>
-        this.ttsManager.generateAndWaitForPlayback(text, (msg) => this.emit(msg), signal, true),
+      play: (text, signal, onHeard) =>
+        this.ttsManager.generateAndWaitForPlayback(
+          text,
+          (msg) => this.emit(msg),
+          signal,
+          true,
+          onHeard,
+        ),
       onPlayed: (utterance) => {
         this.sessionLogger.info({ textLength: utterance.text.length }, "Voice speech played");
         this.voiceAgentLink?.notePlayed();
@@ -407,8 +427,10 @@ export class VoiceSession {
     enabled: boolean,
     agentId?: string,
     requestId?: string,
-    wantsVoiceAgent = false,
+    options: { voiceAgent?: boolean; softBargeIn?: boolean } = {},
   ): Promise<void> {
+    const wantsVoiceAgent = options.voiceAgent === true;
+    this.softBargeIn = enabled && options.softBargeIn === true;
     const startedAt = Date.now();
     try {
       this.sessionLogger.info(
@@ -668,6 +690,8 @@ export class VoiceSession {
     this.speech.takeCut();
     // Speech in progress must not outlive the mode: its hold would keep the next one mute,
     // and its flag would make the next barge-in a no-op.
+    this.clearPendingBargeIn();
+    this.userSpeaking = false;
     this.clearSpeechInProgress("voice mode disabled");
     this.speech.release();
 
@@ -746,12 +770,6 @@ export class VoiceSession {
           // Voice STT providers return final transcripts only. Use the detector's
           // confirmed speech event so interruption does not wait for transcription.
           this.sessionLogger.debug("Voice VAD speech_started");
-          this.emit({
-            type: "voice_input_state",
-            payload: {
-              isSpeaking: true,
-            },
-          });
           await this.handleVoiceSpeechStart();
         },
         onPartialTranscript: async ({ segmentId, transcript }) => {
@@ -830,13 +848,52 @@ export class VoiceSession {
   }
 
   private handleVoiceSpeechStopped(): void {
+    this.userSpeaking = false;
     this.sessionLogger.info("voice_input_state emitting isSpeaking=false");
+    this.emitVoiceInputState();
+    const pending = this.pendingBargeIn;
+    if (pending) {
+      // Short speech over playback: wait for the transcript, but not for long.
+      if (pending.commitTimer) clearTimeout(pending.commitTimer);
+      pending.commitTimer = null;
+      pending.resumeTimer = setTimeout(
+        () => this.dismissBargeIn("no transcript in time"),
+        BARGE_IN_RESUME_MS,
+      );
+    }
+  }
+
+  private emitVoiceInputState(bargeIn?: "pending" | "committed" | "dismissed"): void {
     this.emit({
       type: "voice_input_state",
-      payload: {
-        isSpeaking: false,
-      },
+      payload: { isSpeaking: this.userSpeaking, ...(bargeIn ? { bargeIn } : {}) },
     });
+  }
+
+  private clearPendingBargeIn(): boolean {
+    const pending = this.pendingBargeIn;
+    if (!pending) return false;
+    this.pendingBargeIn = null;
+    if (pending.commitTimer) clearTimeout(pending.commitTimer);
+    if (pending.resumeTimer) clearTimeout(pending.resumeTimer);
+    return true;
+  }
+
+  /** The user took the turn: stop speech, and tell a soft client to stop and drop its queue. */
+  private commitBargeIn(reason: string): void {
+    this.clearPendingBargeIn();
+    this.speech.stop();
+    this.ttsManager.cancelPendingPlaybacks(reason);
+    if (this.softBargeIn) this.emitVoiceInputState("committed");
+    this.sessionLogger.debug({ reason }, "Barge-in committed");
+  }
+
+  /** A false start or a backchannel over playback: let speech carry on. */
+  private dismissBargeIn(reason: string): void {
+    if (!this.clearPendingBargeIn()) return;
+    this.speech.release();
+    this.emitVoiceInputState("dismissed");
+    this.sessionLogger.debug({ reason }, "Barge-in dismissed; playback resumes");
   }
 
   private async ensureAudioBufferForFormat(
@@ -1118,6 +1175,31 @@ export class VoiceSession {
     }
   }
 
+  /** Speech that does not take the turn: no words, filler, or a backchannel over playback. */
+  private falseStartKind(transcriptText: string): "empty" | "backchannel" | null {
+    if (!transcriptText || isFillerOnlyTranscript(transcriptText)) return "empty";
+    const overPlayback = this.softBargeIn && this.speechStart?.overSpeech === true;
+    return overPlayback && isBackchannel(transcriptText) ? "backchannel" : null;
+  }
+
+  private async resumeAfterFalseStart(
+    kind: "empty" | "backchannel",
+    transcriptLength: number,
+  ): Promise<void> {
+    this.sessionLogger.info(
+      { transcriptLength, kind },
+      "Empty, filler or backchannel transcription, agent run left running",
+    );
+    this.speechStart = null;
+    // A false barge-in: resume what was ducked, and play again what never got to start.
+    this.dismissBargeIn(kind === "backchannel" ? "backchannel" : "empty transcript");
+    this.speech.restoreCut();
+    this.speech.release();
+    this.setPhase("idle");
+    this.clearSpeechInProgress("empty transcription");
+    await this.flushPendingAudioSegments("empty transcription");
+  }
+
   private async handleTranscriptionResultPayload(
     result: VoiceTranscriptionResultPayload,
   ): Promise<void> {
@@ -1140,22 +1222,14 @@ export class VoiceSession {
       },
     });
 
-    if (!transcriptText || isFillerOnlyTranscript(transcriptText)) {
-      this.sessionLogger.info(
-        { transcriptLength: transcriptText.length },
-        "Empty or filler transcription (false positive), agent run left running",
-      );
-      // A false barge-in: play again what the user never got to hear.
-      this.speech.restoreUnplayed();
-      this.speech.release();
-      this.setPhase("idle");
-      this.clearSpeechInProgress("empty transcription");
-      await this.flushPendingAudioSegments("empty transcription");
+    const falseStart = this.falseStartKind(transcriptText);
+    if (falseStart) {
+      await this.resumeAfterFalseStart(falseStart, transcriptText.length);
       return;
     }
 
     // Has content: the user took the turn. Speech queued meanwhile is stale; tell the agent.
-    this.speech.stop();
+    this.commitBargeIn("the user took the turn");
     this.ttsDebugStreams.clear();
     this.speech.release();
     const listeningAgentId = this.listeningAgentId;
@@ -1308,8 +1382,10 @@ export class VoiceSession {
     const hadActiveStream = this.host.hasActiveAgentRun(this.voiceModeAgentId);
 
     this.speechInProgress = true;
-    this.speechStart = { at: Date.now(), overSpeech: !this.speech.isIdle };
-    this.sessionLogger.debug("Voice speech detected – stopping playback");
+    this.userSpeaking = true;
+    const overSpeech = !this.speech.isIdle;
+    this.speechStart = { at: Date.now(), overSpeech };
+    this.sessionLogger.debug("Voice speech detected");
 
     if (this.pendingAudioSegments.length > 0) {
       this.sessionLogger.debug(
@@ -1331,9 +1407,25 @@ export class VoiceSession {
 
     this.clearBufferTimeout();
 
-    // Stop playback on any detected speech, but leave the agent's run alone until the
+    // Speech over playback, with a client that can duck: hold the queue, keep the current
+    // utterance playing quietly, and commit only on sustained speech or a worded transcript.
+    if (overSpeech && this.softBargeIn) {
+      this.speech.hold();
+      this.pendingBargeIn = {
+        commitTimer: setTimeout(
+          () => this.commitBargeIn("sustained speech over playback"),
+          BARGE_IN_COMMIT_MS,
+        ),
+        resumeTimer: null,
+      };
+      this.emitVoiceInputState("pending");
+      return;
+    }
+
+    // Otherwise stop playback on any detected speech, but leave the agent's run alone until the
     // transcript has words (handleTranscriptionResultPayload), so background noise no
     // longer cancels the reply's work.
+    this.emitVoiceInputState();
     this.speech.stop();
     this.speech.hold();
     this.ttsManager.cancelPendingPlaybacks("voice speech detected");
@@ -1470,6 +1562,7 @@ export class VoiceSession {
     if (this.closed) return;
     this.closed = true;
     this.speech.close();
+    this.clearPendingBargeIn();
     this.clearBufferTimeout();
     this.pendingAudioSegments = [];
     this.audioBuffer = null;

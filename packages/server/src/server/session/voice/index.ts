@@ -109,12 +109,10 @@ export class VoiceSessions {
       case "audio_played":
         return voice.handleAudioPlayed(message.id);
       case "set_voice_mode":
-        return voice.handleSetVoiceMode(
-          message.enabled,
-          message.agentId,
-          message.requestId,
-          message.voiceAgent === true,
-        );
+        return voice.handleSetVoiceMode(message.enabled, message.agentId, message.requestId, {
+          voiceAgent: message.voiceAgent === true,
+          softBargeIn: message.softBargeIn === true,
+        });
       case "dictation_stream_start":
         return voice.handleDictationStreamStart(message);
       case "dictation_stream_chunk":

@@ -74,6 +74,8 @@ The commit trailers are authoritative; this is the summary.
 | fix(server): intent waiting on an absent host stops protecting its caller  | upstream keeps remote finish subscriptions across host absence |
 | test(server): an absent host's observation retries never wake it           | upstream wakes offline connected hosts before routing work     |
 | feat(voice): a voice agent talks while the session agent works             | upstream separates the voice talker from the working agent     |
+| feat(voice): duck on barge-in; resume on a backchannel or a false start    | upstream ducks playback on barge-in and resumes on backchannel |
+| fix(voice): abort the TTS request when its audio stream closes early       | upstream's OpenAI TTS cancels the request on stream close      |
 
 ## Branches
 

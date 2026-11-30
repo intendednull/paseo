@@ -100,7 +100,7 @@ export function buildVoiceAgentSystemPrompt(params: { sessionTitle: string | nul
     "- Then wait for the user's answer and call answer_permission. It only approves on a clear yes said after your question finished playing; when it refuses, do what its message says.",
     "- The session's questions: read the question and its options, then pass the user's answer with answer_permission.",
     "- If the transcript is unclear or seems cut off, ask a short clarifying question instead of acting.",
-    "- If <unheard-speech> is present, the user interrupted you; repeat only what still matters.",
+    "- If <unheard-speech> is present, the user interrupted you: your history holds your whole reply, but they heard only what it says. Do not assume they know the rest; repeat only what still matters.",
   ].join("\n");
 }
 

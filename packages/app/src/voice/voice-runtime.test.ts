@@ -20,6 +20,7 @@ function createAudioEngineMock(): AudioEngine {
     stop: vi.fn(),
     clearQueue: vi.fn(),
     isPlaying: vi.fn().mockReturnValue(false),
+    duck: vi.fn(),
   };
 }
 
@@ -136,6 +137,35 @@ describe("voice runtime", () => {
 
     expect(runtime.getSnapshot().phase).toBe("playing");
     expect(adapter.setAssistantAudioPlaying).toHaveBeenCalledWith(true);
+  });
+
+  it("ducks on a pending barge-in and stops only when the daemon commits it", async () => {
+    const adapter = createSessionAdapter();
+    const engine = createAudioEngineMock();
+    vi.mocked(engine.play).mockImplementation(() => new Promise<number>(() => {}));
+    const { runtime } = createRuntime({ engine });
+    runtime.registerSession(adapter);
+    await runtime.startVoice("server-1", "agent-1");
+    runtime.handleAudioOutput(
+      "server-1",
+      createAudioPayload({ id: "chunk-0", groupId: "group-1", chunkIndex: 0, isLastChunk: false }),
+    );
+    await vi.waitFor(() => expect(runtime.getSnapshot().phase).toBe("playing"));
+
+    runtime.onServerSpeechStateChanged("server-1", true, "pending");
+    runtime.onServerSpeechStateChanged("server-1", false);
+    expect(vi.mocked(engine.duck).mock.calls).toEqual([[true]]);
+    expect(engine.stop).not.toHaveBeenCalled();
+
+    runtime.onServerSpeechStateChanged("server-1", false, "dismissed");
+    expect(vi.mocked(engine.duck).mock.calls).toEqual([[true], [false]]);
+    expect(engine.stop).not.toHaveBeenCalled();
+
+    runtime.onServerSpeechStateChanged("server-1", true, "pending");
+    runtime.onServerSpeechStateChanged("server-1", true, "committed");
+    expect(engine.stop).toHaveBeenCalled();
+    expect(engine.clearQueue).toHaveBeenCalled();
+    expect(vi.mocked(engine.duck).mock.calls.at(-1)).toEqual([false]);
   });
 
   it("starts playback on the first chunk before isLastChunk arrives", async () => {

@@ -6,6 +6,7 @@ import type {
   AudioEngineOptions,
   AudioPlaybackSource,
 } from "./audio-engine-types";
+import { DUCKED_PLAYBACK_GAIN } from "./audio-engine-types";
 
 import { createPlaybackQueue } from "./playback";
 
@@ -65,6 +66,8 @@ export function createAudioEngine(
     source: MediaStreamAudioSourceNode | null;
     processor: ScriptProcessorNode | null;
     gain: GainNode | null;
+    output: GainNode | null;
+    ducked: boolean;
     started: boolean;
     muted: boolean;
     pcmEndsAt: number;
@@ -76,6 +79,8 @@ export function createAudioEngine(
     source: null,
     processor: null,
     gain: null,
+    output: null,
+    ducked: false,
     started: false,
     muted: false,
     pcmEndsAt: 0,
@@ -87,6 +92,9 @@ export function createAudioEngine(
       const AudioContextCtor = getAudioContextCtor();
       if (!AudioContextCtor) throw new Error("AudioContext unavailable");
       refs.playbackContext = new AudioContextCtor();
+      refs.output = refs.playbackContext.createGain();
+      refs.output.gain.value = refs.ducked ? DUCKED_PLAYBACK_GAIN : 1;
+      refs.output.connect(refs.playbackContext.destination);
     }
     const context = refs.playbackContext;
     if (context.state === "suspended") {
@@ -145,7 +153,7 @@ export function createAudioEngine(
     const durationSec = audioBuffer.duration;
     const source = context.createBufferSource();
     source.buffer = audioBuffer;
-    source.connect(context.destination);
+    source.connect(refs.output ?? context.destination);
     const isPcm = type.startsWith("audio/pcm");
 
     return await new Promise<number>((resolve, reject) => {
@@ -374,5 +382,17 @@ export function createAudioEngine(
     stop: stopPlayback,
     clearQueue: playback.clearQueue,
     isPlaying: playback.isPlaying,
+
+    duck(ducked) {
+      refs.ducked = ducked;
+      const context = refs.playbackContext;
+      if (!context || !refs.output) return;
+      // A short ramp: an instant gain step clicks.
+      refs.output.gain.setTargetAtTime(
+        ducked ? DUCKED_PLAYBACK_GAIN : 1,
+        context.currentTime,
+        0.04,
+      );
+    },
   };
 }

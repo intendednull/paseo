@@ -316,7 +316,10 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
           throw new Error(t("common.errors.daemonUnavailable"));
         }
         // Ask for the voice agent layer; a daemon without it answers in single-agent mode.
-        const response = await client.setVoiceMode(enabled, agentId, { voiceAgent: enabled });
+        const response = await client.setVoiceMode(enabled, agentId, {
+          voiceAgent: enabled,
+          softBargeIn: enabled,
+        });
         return response.voiceAgentId ? { voiceAgentId: response.voiceAgentId } : undefined;
       },
       sendVoiceAudioChunk: async (audioData, mimeType) => {
@@ -642,7 +645,11 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
 
     const unsubVoiceInputState = client.on("voice_input_state", (message) => {
       if (message.type !== "voice_input_state") return;
-      voiceRuntime?.onServerSpeechStateChanged(serverId, message.payload.isSpeaking);
+      voiceRuntime?.onServerSpeechStateChanged(
+        serverId,
+        message.payload.isSpeaking,
+        message.payload.bargeIn,
+      );
     });
 
     const unsubTerminalAttention = onFeed("terminal_attention_required", (message) => {

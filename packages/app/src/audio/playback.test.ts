@@ -97,6 +97,7 @@ test("ending the voice waiting cue leaves a plugin's active audio playing", asyn
     stop: output.stop,
     clearQueue: output.clearQueue,
     isPlaying: output.isPlaying,
+    duck: () => {},
   };
   const runtime = createVoiceRuntime({
     engine,

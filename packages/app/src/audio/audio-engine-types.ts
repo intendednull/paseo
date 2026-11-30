@@ -24,7 +24,12 @@ export interface AudioEngine {
   stop(): void;
   clearQueue(): void;
   isPlaying(): boolean;
+  /** Lower playback while the user may be barging in; false restores it. */
+  duck(ducked: boolean): void;
 }
+
+/** Playback level while ducked: quiet enough to talk over, loud enough to keep following. */
+export const DUCKED_PLAYBACK_GAIN = 0.25;
 
 export interface AudioEngineOptions {
   traceLabel?: string;

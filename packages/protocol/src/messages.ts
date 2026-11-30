@@ -1261,6 +1261,11 @@ export const SetVoiceModeMessageSchema = z.object({
   requestId: z.string().optional(),
   /** The client handles the voice agent layer: a separate agent talks, the session works. */
   voiceAgent: z.boolean().optional(),
+  /**
+   * The client ducks playback when speech starts over it and waits for `voice_input_state.bargeIn`
+   * to stop or resume, instead of stopping on `isSpeaking` at once.
+   */
+  softBargeIn: z.boolean().optional(),
 });
 
 // COMPAT(githubAttachmentKinds): legacy wire attachment retained when
@@ -3928,6 +3933,12 @@ export const VoiceInputStateMessageSchema = z.object({
   type: z.literal("voice_input_state"),
   payload: z.object({
     isSpeaking: z.boolean(),
+    /**
+     * Sent only to clients that asked for `softBargeIn`. "pending": speech started over playback;
+     * duck it. "committed": the user took the turn; stop playback and drop the queue.
+     * "dismissed": a false start or a backchannel; restore playback.
+     */
+    bargeIn: z.enum(["pending", "committed", "dismissed"]).optional(),
   }),
 });
 

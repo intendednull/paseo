@@ -72,9 +72,29 @@ the voice agent's tools.
 ## Behaviour worth knowing
 
 - `speak` queues (`speech-queue.ts`) and returns `{utteranceId, queuedAhead}` at once, in both
-  modes. Barge-in stops the queue and holds new speech while the user talks; a worded transcript
-  reports what was cut (`<unheard-speech>`) with the input, an empty one re-queues what never
-  started.
+  modes.
+- Barge-in (report rec 1), for clients that send `set_voice_mode.softBargeIn`:
+  - Speech over playback holds the queue and sends `voice_input_state.bargeIn: "pending"`, and the
+    client ducks to 0.25. The web engine uses a gain node. Native scales PCM in JS, because the
+    Expo module has no volume control, so the chunk already handed over plays at full level.
+  - It commits (stop, and the client drops its queue) after 500 ms of speech or on a worded
+    transcript. "no", "wait" and "stop" always commit.
+  - It is dismissed (playback restored) on an empty transcript, a backchannel (`isBackchannel`:
+    at most 3 listener words) or no transcript within 2 s.
+  - A false start after a commit re-queues the unheard rest of the cut utterance, so a wrong
+    commit costs a gap, not the answer.
+  - Old clients and old daemons keep the hard stop on `isSpeaking`.
+- What was heard: the TTS manager counts confirmed audio per chunk and maps played seconds to a
+  word prefix. Replies are one TTS segment (up to 4000 chars), so segment-level counting would be
+  too coarse. A worded transcript sends the cut as `<unheard-speech>` ("heard about: … but not:
+  …"). The voice agent's own history can't be trimmed (Claude Code owns it); the prompt tells it
+  to trust `<unheard-speech>` over its history.
+- Live (2026-11-30): the synthetic "Mm-hm" runs about 1 s and the VAD fires about 0.7 s after onset,
+  so it committed at 500 ms. STT's "Uh huh." then counted as a false start and the reply resumed
+  where it was cut. That run also found that a cut never closed the TTS HTTP request (the eager
+  body reader kept reading), so voxswap kept generating and the next reply waited behind it
+  for 20 s or more. Fixed: closing the stream aborts the request, and the next synthesis starts in
+  about 140 ms.
 - The voice agent is created with `allowedTools` for its own tools and Claude built-ins other than
   reads disallowed. A `toolPolicy` would need the Paseo MCP server in the saved config
   (`validateToolPolicyServers`), which the runtime only injects at launch, so it is not used. Any
