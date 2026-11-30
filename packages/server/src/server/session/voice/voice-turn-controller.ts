@@ -88,6 +88,11 @@ export interface VoiceTurnControllerCallbacks {
   /** That detection never confirmed. */
   onSpeechOnsetDropped?(): void;
   onSpeechStarted(): Promise<void>;
+  /**
+   * The words of the turn so far, for a live caption: `stable` will stay, `unstable` may change.
+   * Only providers that stream partials call it before the final.
+   */
+  onCaption?(caption: { stable: string; unstable: string }): void;
   /** `early`: the end-of-turn decider ended it before the detector's silence window. */
   onSpeechStopped(info?: { early: boolean }): Promise<void>;
   onPartialTranscript(input: { segmentId: string; transcript: string }): Promise<void>;
@@ -380,6 +385,26 @@ export function createVoiceTurnController(params: {
     handlePartialSttTranscript(event);
   }
 
+  /** Finals of this turn's earlier segments, so the caption covers the whole turn. */
+  let captionFinals: string[] = [];
+
+  function updateCaption(event: StreamingTranscriptionEvent): void {
+    if (!params.callbacks.onCaption) return;
+    const live =
+      state.status === "capturing" || (currentFinalizingTurn && !currentFinalizingTurn.fired);
+    if (!live) return;
+    if (event.isFinal) {
+      if (event.transcript.trim()) captionFinals.push(event.transcript.trim());
+      params.callbacks.onCaption({ stable: captionFinals.join(" "), unstable: "" });
+      return;
+    }
+    const stable = (event.stable ?? event.transcript).trim();
+    params.callbacks.onCaption({
+      stable: [...captionFinals, stable].filter(Boolean).join(" "),
+      unstable: (event.unstable ?? "").trim(),
+    });
+  }
+
   function createSttSession(): StreamingTranscriptionSession {
     const session = params.stt.createSession({
       logger: params.logger.child({ component: "stt" }),
@@ -387,8 +412,9 @@ export function createVoiceTurnController(params: {
     });
     session.on("transcript", (event) => {
       if (decider && state.status === "capturing" && event.transcript.trim()) {
-        decider.onTranscript(event.transcript, (event as { pEndOfTurn?: number }).pEndOfTurn);
+        decider.onTranscript(event.transcript, event.pEndOfTurn);
       }
+      updateCaption(event);
       handleSttTranscript(event);
     });
     if (decider) {
@@ -483,6 +509,8 @@ export function createVoiceTurnController(params: {
     await params.callbacks.onSpeechStarted();
 
     const startedAt = Date.now();
+    // A new turn starts a new caption; speech merging into a pending turn keeps it.
+    if (!currentFinalizingTurn || currentFinalizingTurn.fired) captionFinals = [];
     decider?.reset();
     endedEarly = false;
     activeTranscriptSegmentId = null;

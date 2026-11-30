@@ -1441,6 +1441,8 @@ export const SetVoiceModeMessageSchema = z.object({
    * to stop or resume, instead of stopping on `isSpeaking` at once.
    */
   softBargeIn: z.boolean().optional(),
+  /** The client shows a live caption from `voice_partial_transcript` while the user talks. */
+  partialCaptions: z.boolean().optional(),
 });
 
 // COMPAT(githubAttachmentKinds): legacy wire attachment retained when
@@ -4388,6 +4390,19 @@ export const VoiceInputStateMessageSchema = z.object({
      * "dismissed": a false start or a backchannel; restore playback.
      */
     bargeIn: z.enum(["pending", "committed", "dismissed"]).optional(),
+  }),
+});
+
+/**
+ * The user's words so far in voice mode, from a streaming STT, for a live caption. Sent only to
+ * clients that set `set_voice_mode.partialCaptions`. `stable` stays; `unstable` may still
+ * change. The final `transcription_result` replaces it.
+ */
+export const VoicePartialTranscriptMessageSchema = z.object({
+  type: z.literal("voice_partial_transcript"),
+  payload: z.object({
+    stable: z.string(),
+    unstable: z.string(),
   }),
 });
 
@@ -8603,6 +8618,7 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
   AudioOutputMessageSchema,
   TranscriptionResultMessageSchema,
   VoiceInputStateMessageSchema,
+  VoicePartialTranscriptMessageSchema,
   DictationStreamAckMessageSchema,
   DictationStreamFinishAcceptedMessageSchema,
   DictationStreamPartialMessageSchema,
