@@ -22,8 +22,9 @@
 - **Open:**
   - the streaming-STT signal contract, proposed to agent 7a9e84e2, with no answer yet;
   - native duck lag (a chunk already handed over plays at full level);
-  - tracking relays the user never heard (LiveKit study #9);
   - delegation recovery (after the decider);
+  - LiveKit #10 (a 1 s wait for a stale final, a "didn't catch that" reprompt): waits for streaming
+    STT. With batch STT a long clip takes seconds to transcribe, so a 1 s cap would drop real turns.
   - the first PCM chunk of 0.8 s.
 
 Branch `feat/voice-agent`, cut from `feat/offline-finish` (2ef5b63a4, the staged bundle).
@@ -102,6 +103,10 @@ the voice agent's tools.
 - Session updates (finish, failure, permission, question) are held while the user speaks. They
   ride along with the user's turn as `<session-updates>`, merged; a false start sends them as
   one merged update instead.
+- Unheard relays (LiveKit study #9): a session update relayed to the voice agent stays "unheard"
+  until speech queued after it plays in full. Otherwise the next spoken input carries it as
+  `<undelivered-updates>`. The warm-up is not a relay; updates held while the user speaks ride
+  along with the user's turn instead.
 - One `voice_turn.latency` log line per turn, back-dated to the true end of speech
   (`speech_stopped` minus the detector's 1 s window). Fields: endpointing, STT, deliver, agent
   (input to first speak), TTS (first speak to first audio, queue wait included) and end to end.

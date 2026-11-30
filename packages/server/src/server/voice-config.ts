@@ -62,6 +62,8 @@ export interface SpokenInputContext {
   sessionUpdates?: string;
   /** The user went on right after their turn was ended early: this continues the last input. */
   continuesPrevious?: boolean;
+  /** Session updates relayed to the voice agent that the user never heard it speak about. */
+  unheardUpdates?: string;
 }
 
 export function wrapSpokenInput(text: string, context: SpokenInputContext = {}): string {
@@ -75,6 +77,11 @@ export function wrapSpokenInput(text: string, context: SpokenInputContext = {}):
   }
   if (context.sessionContext) {
     sections.push(`<session-context>\n${context.sessionContext}\n</session-context>`);
+  }
+  if (context.unheardUpdates) {
+    sections.push(
+      `<undelivered-updates note="you got these session updates, but the user never heard you relay them (they spoke over you, or you had not spoken yet); mention any that still matter">\n${context.unheardUpdates}\n</undelivered-updates>`,
+    );
   }
   if (context.sessionUpdates) {
     sections.push(
