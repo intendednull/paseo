@@ -164,6 +164,20 @@ const FeatureVoiceModeSchema = z
       })
       .strict()
       .optional(),
+    /**
+     * End the user's turn early when audio (SAVA) and text (Namo) end-of-turn signals agree,
+     * instead of after 1 s of silence. Needs a streaming STT that provides the signals.
+     */
+    turnDecider: z
+      .object({
+        enabled: z.boolean().optional(),
+        audioThreshold: z.number().min(0).max(1).optional(),
+        textThreshold: z.number().min(0).max(1).optional(),
+        minQuietMs: z.number().int().min(0).optional(),
+        resumeMergeSeconds: z.number().min(0).optional(),
+      })
+      .strict()
+      .optional(),
     stt: SpeechSttConfigSchema.optional(),
     turnDetection: z
       .object({

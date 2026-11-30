@@ -106,6 +106,29 @@ Paseo 对语音提供一流的支持，可用于口述输入，以及与编程�
 
 `provider` 可以是继承 `claude` 的[自定义 Provider](/docs/custom-providers)，例如通过 llama.cpp 的 Anthropic 兼容 API（`ANTHROPIC_BASE_URL`）运行的本地模型。如果模型用普通文本回复而不调用 `speak`，回复仍会被读出来。在这台笔记本上实测：Haiku 5.5 low 约 1 秒开口，Opus 5.5 low 约 2.5 秒，本地 Qwen3.6-35B-A3B 在提示缓存之后约 1.5–3 秒。
 
+### 轮次结束
+
+默认情况下，静音 1 秒后轮次结束。如果流式 STT 提供轮次结束信号，音频模型（SAVA）和文本模型（Namo）可以更早结束轮次：两者都要同意，并且你已经安静了 400 毫秒。如果你在 1.5 秒内、语音 Agent 还没开口时接着说，你的话会并入同一个请求。没有这些信号时，仍按 1 秒规则。在 `features.voiceMode.turnDecider` 下调整：
+
+```json
+{
+  "version": 1,
+  "features": {
+    "voiceMode": {
+      "turnDecider": {
+        "enabled": true,
+        "audioThreshold": 0.9,
+        "textThreshold": 0.9,
+        "minQuietMs": 400,
+        "resumeMergeSeconds": 1.5
+      }
+    }
+  }
+}
+```
+
+阈值越低、`minQuietMs` 越短，轮次结束得越早，你被打断的次数也越多。
+
 ## OpenAI 语音选项 {#openai-voice-option}
 
 把 Provider 字段设置为 `openai` 并提供 OpenAI 凭据，即可把口述、语音 STT 和语音 TTS 切换到 OpenAI。

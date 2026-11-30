@@ -241,6 +241,7 @@ type LocalSpeechWorkerSessionRequest = Extract<
       | "session.clear"
       | "session.flush"
       | "session.reset"
+      | "session.end_speech"
       | "session.close";
   }
 >;
@@ -275,6 +276,11 @@ function handleSessionRequest(message: LocalSpeechWorkerSessionRequest): void {
     case "session.reset":
       if (session && "reset" in session) {
         session.reset();
+      }
+      break;
+    case "session.end_speech":
+      if (session && "endSpeech" in session) {
+        session.endSpeech?.();
       }
       break;
   }

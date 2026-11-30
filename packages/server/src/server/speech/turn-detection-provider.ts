@@ -12,6 +12,11 @@ export interface TurnDetectionSession {
   flush(): void;
   reset(): void;
   close(): void;
+  /**
+   * Optional: end the current speech now (emit "speech_stopped") instead of after the full
+   * silence window, when an end-of-turn decider is confident the user has finished.
+   */
+  endSpeech?(): void;
 
   /**
    * Optional: the first detection, before speech is confirmed (Silero confirms after 800 ms).

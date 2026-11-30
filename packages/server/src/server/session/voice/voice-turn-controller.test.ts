@@ -13,6 +13,7 @@ import type {
   TurnDetectionSession,
 } from "../../speech/turn-detection-provider.js";
 import { createVoiceTurnController } from "./voice-turn-controller.js";
+import { DEFAULT_TURN_DECIDER_SETTINGS } from "./turn-decider.js";
 
 class FakeTurnDetectionSession extends EventEmitter implements TurnDetectionSession {
   public readonly requiredSampleRate = 16000;
@@ -590,5 +591,41 @@ describe("voice turn controller", () => {
     expect(firstSession?.closeCount).toBe(1);
     expect(harness.sttSessions).toHaveLength(2);
     expect(harness.sttSessions[1]?.connectCount).toBe(1);
+  });
+
+  it("ends the turn early when the stream's end-of-turn signals agree", async () => {
+    const detector = new FakeTurnDetectionSession();
+    const ended: boolean[] = [];
+    const detectorWithEnd = Object.assign(detector, {
+      endSpeech: () => detector.emit("speech_stopped"),
+    });
+    const sttSessions: FakeSttSession[] = [];
+    const controller = createVoiceTurnController({
+      logger: pino({ level: "silent" }),
+      turnDetection: createFakeTurnDetectionProvider(detectorWithEnd),
+      stt: createFakeSttProvider(sttSessions),
+      turnDecider: { ...DEFAULT_TURN_DECIDER_SETTINGS, minQuietMs: 0 },
+      callbacks: {
+        onSpeechStarted: async () => {},
+        onSpeechStopped: async (info) => {
+          ended.push(info?.early ?? false);
+        },
+        onPartialTranscript: async () => {},
+        onFinalTranscript: async () => {},
+        onError: () => {},
+      },
+    });
+    await controller.start();
+    detector.emit("speech_started");
+    await settleSerialQueue();
+    const stt = sttSessions[0]!;
+    stt.emitTranscript({
+      segmentId: "s1",
+      transcript: "Push the branch.",
+      isFinal: false,
+      pEndOfTurn: 0.97,
+    } as never);
+    stt.emit("turn_signal", { speech: 0.1, turn: 0.95 });
+    await vi.waitFor(() => expect(ended).toEqual([true]));
   });
 });

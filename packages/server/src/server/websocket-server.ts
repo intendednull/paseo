@@ -104,6 +104,7 @@ import {
   DEFAULT_VOICE_AGENT_SETTINGS,
   type VoiceAgentSettings,
 } from "./session/voice/voice-agent.js";
+import type { TurnDeciderSettings } from "./session/voice/turn-decider.js";
 import {
   computeNotificationPlan,
   isPushEligibleAttentionReason,
@@ -633,6 +634,7 @@ export class VoiceAssistantWebSocketServer {
   private readonly voiceSpeakHandlers = new Map<string, VoiceSpeakHandler>();
   private readonly voiceCallerContexts = new Map<string, VoiceCallerContext>();
   private voiceAgentSettings: VoiceAgentSettings | null = null;
+  private turnDeciderSettings: TurnDeciderSettings | null = null;
   private readonly workspaceSetupObservation = new WorkspaceSetupObservation();
   private readonly workspaceSetupRuntime: WorkspaceSetupRuntime;
   // One lane per workspace and per checkout across the daemon, so archive, undo, and restore
@@ -1790,6 +1792,7 @@ export class VoiceAssistantWebSocketServer {
       },
       voiceAgentSettings: () =>
         this.voiceAgentSettings ?? { ...DEFAULT_VOICE_AGENT_SETTINGS, enabled: false },
+      ...(this.turnDeciderSettings ? { turnDeciderSettings: () => this.turnDeciderSettings! } : {}),
       dictation:
         this.dictation || this.speech
           ? {
@@ -2371,6 +2374,10 @@ export class VoiceAssistantWebSocketServer {
 
   public setVoiceAgentSettings(settings: VoiceAgentSettings): void {
     this.voiceAgentSettings = settings;
+  }
+
+  public setTurnDeciderSettings(settings: TurnDeciderSettings): void {
+    this.turnDeciderSettings = settings;
   }
 
   public resolveVoiceSpeakHandler(callerAgentId: string): VoiceSpeakHandler | null {

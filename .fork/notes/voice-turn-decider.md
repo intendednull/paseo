@@ -1,6 +1,7 @@
 # End-of-turn decider (design note, 2026-11-30)
 
-Status: measured offline (see Results); building next. Builds on `feat/voice-agent`. Operator idea, 2026-11-30, relayed by the concierge.
+Status: daemon side built (2026-11-30), on by default and dormant until a streaming STT provides
+signals. See Results and Built. Builds on `feat/voice-agent`. Operator idea, 2026-11-30, relayed by the concierge.
 
 ## Problem
 
@@ -177,6 +178,28 @@ Python service that already hosts the speech models), beside streaming STT. One 
 would produce partials, per-frame speech and turn p, and a Namo p per partial. The daemon gets a
 turn-detection provider that consumes that stream and applies the policy. It falls back to
 Silero plus 1 s whenever the stream is missing or late.
+
+## Built (daemon side)
+
+- `session/voice/turn-decider.ts` (`TurnEndDecider`): the gated policy, settings
+  `features.voiceMode.turnDecider`. Defaults, chosen as "on, tuned cautious" (operator,
+  2026-11-30):
+  - `audioThreshold` 0.9, `textThreshold` 0.9, `minQuietMs` 400, `resumeMergeSeconds` 1.5.
+  - On the journal (120 turns): 2.5 turns cut per 100; 64 of 117 ends fast; wait p50 480 ms,
+    p90 1000 ms, mean 685 ms. 300 ms of quiet doubles the cut-offs (5.0) for 48 ms less mean wait.
+  - Sweep: `/tmp/voice-work/eval/tune.py`.
+- Signals: the turn controller reads optional events from the streaming STT session:
+  - `turn_signal {speech, turn}` (SAVA);
+  - `pEndOfTurn` on a transcript event (Namo).
+    The contract was proposed to the streaming-STT lead. With no signals it never fires.
+- An early end calls the detector's optional `endSpeech()` (Silero, through the worker), so the
+  rest of the pipeline (commit, transcript, delivery) is unchanged. The controller reports
+  `onSpeechStopped({early})`.
+- Resume-merge: speech within `resumeMergeSeconds` of an early end, before any speak call, is
+  sent as `<spoken-input continues-previous="true">`. Its worded transcript interrupts the voice
+  agent's turn, as any does.
+- The text gate needs the words at the pause, so it pays off only with streaming partials: with
+  batch STT a transcript comes about 0.6 s after a commit.
 
 ## Inputs still to come
 

@@ -72,6 +72,8 @@ export class SherpaSileroVadSession extends EventEmitter implements TurnDetectio
   private readonly silenceMs: number;
   private connected = false;
   private phase: VadPhase = { state: "idle" };
+  /** The turn decider asked to end this speech; honoured at its next silence. */
+  private endRequested = false;
   private windowTimestamp = 0;
   private readonly logger;
 
@@ -178,7 +180,20 @@ export class SherpaSileroVadSession extends EventEmitter implements TurnDetectio
     }
   }
 
+  /** End the current speech now if it is in silence, or at its next silence. */
+  endSpeech(): void {
+    if (this.phase.state === "ending") {
+      this.logger.debug("[VAD] ending → idle (ended early by the turn decider)");
+      this.phase = { state: "idle" };
+      this.endRequested = false;
+      this.emit("speech_stopped");
+      return;
+    }
+    if (this.phase.state === "speaking") this.endRequested = true;
+  }
+
   reset(): void {
+    this.endRequested = false;
     try {
       this.vad.reset();
       this.inputBuffer.reset();
@@ -241,12 +256,20 @@ export class SherpaSileroVadSession extends EventEmitter implements TurnDetectio
       }
 
       case "ending": {
+        if (this.endRequested) {
+          this.endRequested = false;
+          this.logger.debug("[VAD] ending → idle (ended early by the turn decider)");
+          this.phase = { state: "idle" };
+          this.emit("speech_stopped");
+          break;
+        }
         if (detected) {
           this.logger.debug(
             { elapsed: now - this.phase.startedAt },
             "[VAD] ending → speaking (speech resumed)",
           );
           this.phase = { state: "speaking" };
+          this.endRequested = false;
           break;
         }
         const elapsed = now - this.phase.startedAt;

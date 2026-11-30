@@ -81,6 +81,7 @@ The commit trailers are authoritative; this is the summary.
 | perf(voice): load the voice agent's Paseo tools up front                   | upstream loads a voice agent's tools without tool search       |
 | feat(voice): any Claude-derived voice agent; speak replies it didn't speak | upstream supports local models as voice agents                 |
 | feat(voice): LiveKit-style barge-in, reply moments, held updates           | upstream ducks on onset, commits on words, holds updates       |
+| feat(voice): end the turn early when audio and text signals agree          | upstream has a semantic end-of-turn decider                    |
 
 ## Branches
 

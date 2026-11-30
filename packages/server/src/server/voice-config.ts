@@ -60,10 +60,16 @@ export interface SpokenInputContext {
   sessionContext?: string;
   /** Session updates that arrived while the user was speaking. */
   sessionUpdates?: string;
+  /** The user went on right after their turn was ended early: this continues the last input. */
+  continuesPrevious?: boolean;
 }
 
 export function wrapSpokenInput(text: string, context: SpokenInputContext = {}): string {
-  const sections = [`<spoken-input>\n${text}\n</spoken-input>`];
+  const sections = [
+    context.continuesPrevious
+      ? `<spoken-input continues-previous="true" note="the user paused, then went on: this continues their last input. Treat both as one request, and don't answer the first part on its own.">\n${text}\n</spoken-input>`
+      : `<spoken-input>\n${text}\n</spoken-input>`,
+  ];
   if (context.unheardSpeech) {
     sections.push(`<unheard-speech>\n${context.unheardSpeech}\n</unheard-speech>`);
   }
