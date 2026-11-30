@@ -1612,6 +1612,14 @@ function createToolCatalog(
             .trim()
             .min(1, "text is required")
             .max(4000, "text must be 4000 characters or fewer"),
+          style: z
+            .string()
+            .trim()
+            .max(80)
+            .optional()
+            .describe(
+              "How to say this reply, a few words for the voice: e.g. 'warm, upbeat', 'calm, apologetic', 'curious'. One per reply.",
+            ),
         },
         outputSchema: {
           ok: z.boolean(),
@@ -1638,6 +1646,7 @@ function createToolCatalog(
         try {
           receipt = await handler({
             text: args.text,
+            ...(args.style ? { style: args.style } : {}),
             callerAgentId,
             signal: context?.signal,
           });

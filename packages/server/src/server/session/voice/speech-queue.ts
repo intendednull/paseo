@@ -14,6 +14,8 @@ export interface QueuedUtterance {
   /** When speak queued it (ms since epoch). */
   queuedAt?: number;
   priority?: SpeechPriority;
+  /** How to say it (tone), passed to TTS. */
+  style?: string;
 }
 
 /** An utterance a cut stopped partway, with the part the client confirmed playing. */
@@ -32,7 +34,12 @@ interface SpeechQueueDependencies {
    * Play one utterance; resolves when playback ends or the signal aborts it. `onHeard` gets the
    * prefix of the text the client has played so far, each time it grows.
    */
-  play(text: string, signal: AbortSignal, onHeard: (heardPrefix: string) => void): Promise<void>;
+  play(
+    text: string,
+    signal: AbortSignal,
+    onHeard: (heardPrefix: string) => void,
+    style?: string,
+  ): Promise<void>;
   onPlayed?(utterance: QueuedUtterance): void;
   onError(error: unknown, utterance: QueuedUtterance): void;
 }
@@ -65,9 +72,15 @@ export class SpeechQueue {
     return this.current ? { ...this.current, heard: this.currentHeard } : null;
   }
 
-  enqueue(text: string, priority: SpeechPriority = "normal"): VoiceSpeakReceipt {
+  enqueue(text: string, priority: SpeechPriority = "normal", style?: string): VoiceSpeakReceipt {
     if (this.closed) throw new Error("Voice output is closed");
-    const utterance: QueuedUtterance = { id: uuidv4(), text, queuedAt: Date.now(), priority };
+    const utterance: QueuedUtterance = {
+      id: uuidv4(),
+      text,
+      queuedAt: Date.now(),
+      priority,
+      ...(style ? { style } : {}),
+    };
     if (priority === "progress") {
       // Stale progress is dropped, not played late.
       for (let i = this.pending.length - 1; i >= 0; i -= 1)
@@ -147,9 +160,14 @@ export class SpeechQueue {
       this.currentHeard = "";
       const signal = this.controller.signal;
       try {
-        await this.dependencies.play(utterance.text, signal, (heardPrefix) => {
-          if (!signal.aborted && this.current === utterance) this.currentHeard = heardPrefix;
-        });
+        await this.dependencies.play(
+          utterance.text,
+          signal,
+          (heardPrefix) => {
+            if (!signal.aborted && this.current === utterance) this.currentHeard = heardPrefix;
+          },
+          utterance.style,
+        );
         if (!signal.aborted) this.dependencies.onPlayed?.(utterance);
       } catch (error) {
         if (!signal.aborted) this.dependencies.onError(error, utterance);

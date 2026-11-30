@@ -36,6 +36,8 @@ function estimateHeardWords(wordCount: number, playedSeconds: number, totalSecon
 interface TtsSegment {
   index: number;
   text: string;
+  /** How to say it; one for the whole reply, so every segment carries the same. */
+  instructions?: string;
 }
 
 type PreparedTtsSegment = TtsSegment & {
@@ -207,6 +209,8 @@ export class TTSManager {
      * confirms. Estimated from played audio time, so it lands within a few words.
      */
     onHeard?: (heardPrefix: string) => void,
+    /** How to say the whole reply (tone, pace), for TTS providers that take instructions. */
+    style?: string,
   ): Promise<void> {
     const ttsStartMs = Date.now();
     this.logger.info(
@@ -219,6 +223,7 @@ export class TTSManager {
     );
 
     const segments = splitTextForTts(text);
+    if (style) for (const segment of segments) segment.instructions = style;
     this.logger.info(
       {
         segmentCount: segments.length,
@@ -335,7 +340,10 @@ export class TTSManager {
     }
 
     const synthStart = Date.now();
-    const { stream, format } = await tts.synthesizeSpeech(segment.text);
+    const { stream, format } = await tts.synthesizeSpeech(
+      segment.text,
+      segment.instructions ? { instructions: segment.instructions } : undefined,
+    );
     this.logger.info(
       {
         segmentIndex: segment.index,

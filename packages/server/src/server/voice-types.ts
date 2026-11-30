@@ -7,6 +7,8 @@ export interface VoiceSpeakReceipt {
 
 export type VoiceSpeakHandler = (params: {
   text: string;
+  /** How to say it (tone), for the whole reply. */
+  style?: string;
   callerAgentId: string;
   signal?: AbortSignal;
 }) => Promise<VoiceSpeakReceipt>;

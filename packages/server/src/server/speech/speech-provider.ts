@@ -88,5 +88,9 @@ export interface SpeechStreamResult {
 }
 
 export interface TextToSpeechProvider {
-  synthesizeSpeech(text: string): Promise<SpeechStreamResult>;
+  /**
+   * `instructions`: how to say it (tone, pace), for providers that take it (OpenAI-compatible
+   * `instructions`; voxswap maps it to Qwen3-TTS `instruct`). Others ignore it.
+   */
+  synthesizeSpeech(text: string, options?: { instructions?: string }): Promise<SpeechStreamResult>;
 }
