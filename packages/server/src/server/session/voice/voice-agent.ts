@@ -4,10 +4,20 @@ import type {
   AgentPermissionResponse,
   AgentSessionConfig,
   AgentStreamEvent,
+  AgentTimelineItem,
+  ToolCallDetail,
 } from "../../agent/agent-sdk-types.js";
 import { VOICE_AGENT_TOOL_NAMES } from "../../agent/tools/voice-agent-tools.js";
 import { buildVoiceAgentSystemPrompt } from "../../voice-config.js";
 import { classifySpokenConsent } from "./spoken-consent.js";
+import { randomUUID } from "node:crypto";
+import {
+  DELEGATION_CHECKER_SYSTEM_PROMPT,
+  buildDelegationCheckPrompt,
+  describeDelegationCheck,
+  parseDelegationVerdict,
+  type DelegationExchange,
+} from "./delegation-check.js";
 import { SessionTurnRecorder, formatSessionResult, type SessionResult } from "./session-result.js";
 import type {
   VoiceAgentPermissionAnswer,
@@ -23,6 +33,8 @@ export interface VoiceAgentSettings {
   thinkingOptionId: string | null;
   /** 0: speak only on finish, failure, permission and question. */
   progressUpdateMs: number;
+  /** The delegation checker's model (provider claude); null turns the check off. */
+  delegationCheckModel: string | null;
 }
 
 export const DEFAULT_VOICE_AGENT_SETTINGS: VoiceAgentSettings = {
@@ -31,6 +43,7 @@ export const DEFAULT_VOICE_AGENT_SETTINGS: VoiceAgentSettings = {
   model: "claude-opus-5-5",
   thinkingOptionId: "low",
   progressUpdateMs: 0,
+  delegationCheckModel: "claude-haiku-5-5",
 };
 
 export interface VoiceAgentSubject {
@@ -78,6 +91,8 @@ export interface VoiceAgentHost {
   cancelRun(agentId: string): Promise<boolean>;
   /** The built-in provider a provider id runs on ("claude" for a profile extending it). */
   providerAdapter(provider: string): string;
+  /** Run one prompt on an agent and resolve with its final text. */
+  runOnce(agentId: string, prompt: string): Promise<string>;
   /** Add a card to an agent's chat; it never reaches the agent itself. */
   showInChat(agentId: string, card: { title: string; markdown: string }): Promise<void>;
 }
@@ -113,6 +128,16 @@ const CLAUDE_DISALLOWED_TOOLS = [
   "CronCreate",
   "CronDelete",
   "RemoteTrigger",
+];
+
+/** The delegation checker only reads its prompt: every tool is off, the daemon's included. */
+const CHECKER_DISALLOWED_TOOLS = [
+  ...CLAUDE_DISALLOWED_TOOLS,
+  "Read",
+  "Grep",
+  "Glob",
+  "LS",
+  "mcp__paseo",
 ];
 
 const REPLY_LIMIT = 3000;
@@ -152,8 +177,41 @@ function mergeNotifications(
   };
 }
 
-function isSpeakTool(name: string): boolean {
-  return name.trim().replace(/^mcp__paseo__/, "") === "speak";
+const DELEGATION_CHECK_GRACE_MS = 500;
+const DELEGATING_TOOLS = new Set(["tell_session", "answer_permission", "stop_session"]);
+
+interface VoiceTurn {
+  /** speak calls by call id (a call is reported again as it completes). */
+  spoken: Map<string, string>;
+  /** What it looked at itself (reads and searches), by call id. */
+  looked: Map<string, string>;
+  text: string[];
+  delegated: boolean;
+}
+
+function newVoiceTurn(): VoiceTurn {
+  return { spoken: new Map(), looked: new Map(), text: [], delegated: false };
+}
+
+function recordVoiceTurnItem(turn: VoiceTurn, item: AgentTimelineItem): void {
+  if (item.type === "assistant_message") {
+    turn.text.push(item.text);
+    return;
+  }
+  if (item.type !== "tool_call" || item.agentMessage) return;
+  const bare = item.name.trim().replace(/^mcp__paseo__/, "");
+  if (DELEGATING_TOOLS.has(bare)) turn.delegated = true;
+  if (bare === "speak") turn.spoken.set(item.callId, speakText(item.detail));
+  if (item.detail.type === "read") turn.looked.set(item.callId, `[read ${item.detail.filePath}]`);
+  if (item.detail.type === "search")
+    turn.looked.set(item.callId, `[searched ${item.detail.query}]`);
+}
+
+function speakText(detail: ToolCallDetail): string {
+  if (detail.type !== "unknown") return "";
+  const input = detail.input as { text?: unknown } | string | null;
+  if (typeof input === "string") return input;
+  return typeof input?.text === "string" ? input.text : "";
 }
 
 /** Streamed text chunks, joined; a space between whole sentences that arrive as separate items. */
@@ -301,8 +359,15 @@ export class VoiceAgentLink {
   private unheardRelays: Array<{ sentAt: number; text: string }> = [];
   /** Updates that arrived while the user was speaking; null when not holding. */
   private held: Array<{ event: VoiceAgentNotificationEvent; text: string }> | null = null;
-  /** The voice agent's current turn: whether it called speak, and what it wrote. */
-  private voiceTurn = { spoke: false, text: [] as string[] };
+  /** The voice agent's current turn: what it spoke, wrote, and whether it passed work on. */
+  private voiceTurn = newVoiceTurn();
+  /** The user's words awaiting the voice agent's reply, numbered so a stale check can tell. */
+  private pendingUserWords: { text: string; seq: number } | null = null;
+  private userTurnSeq = 0;
+  private readonly exchanges: Array<{ user: string; voice: string }> = [];
+  private checker: { id: string; ready: Promise<void> } | null = null;
+  private checking = false;
+  private checkTimer: NodeJS.Timeout | null = null;
 
   constructor(options: VoiceAgentLinkOptions) {
     this.host = options.host;
@@ -326,6 +391,8 @@ export class VoiceAgentLink {
   /** The user said something with words. */
   noteUserTurn(turn: SpokenTurn): void {
     this.lastUserTurn = turn;
+    this.userTurnSeq += 1;
+    this.pendingUserWords = { text: turn.text, seq: this.userTurnSeq };
   }
 
   /** Register the bridge for the voice agent's id before calling start. */
@@ -448,6 +515,13 @@ export class VoiceAgentLink {
     if (this.disposed) return;
     this.disposed = true;
     this.unsubscribe();
+    if (this.checkTimer) clearTimeout(this.checkTimer);
+    const checker = this.checker;
+    this.checker = null;
+    if (checker) {
+      await checker.ready.catch(() => undefined);
+      await this.host.disposeAgent(checker.id).catch(() => undefined);
+    }
     await this.host.disposeAgent(this.voiceAgentId);
   }
 
@@ -673,32 +747,115 @@ export class VoiceAgentLink {
     );
   }
 
-  /** Speak, at its end, a voice agent turn that wrote its reply without calling speak. */
+  /**
+   * At the end of each voice agent turn: speak a reply it wrote without calling speak, and check
+   * a reply to the user that passed nothing on.
+   */
   private trackVoiceTurn(event: AgentStreamEvent): void {
     if (event.type === "turn_started") {
-      this.voiceTurn = { spoke: false, text: [] };
+      this.voiceTurn = newVoiceTurn();
       return;
     }
     if (event.type === "timeline") {
-      const { item } = event;
-      if (item.type === "tool_call" && isSpeakTool(item.name)) this.voiceTurn.spoke = true;
-      if (item.type === "assistant_message") this.voiceTurn.text.push(item.text);
+      recordVoiceTurnItem(this.voiceTurn, event.item);
       return;
     }
     if (event.type !== "turn_completed") return;
-    const { spoke, text } = this.voiceTurn;
-    this.voiceTurn = { spoke: false, text: [] };
+    const turn = this.voiceTurn;
+    this.voiceTurn = newVoiceTurn();
     if (this.warmUpPending) {
       this.warmUpPending = false;
       return;
     }
-    const reply = joinReplyText(text);
-    if (spoke || !reply || !this.speakUnspokenReply) return;
-    this.logger.info(
-      { textLength: reply.length },
-      "Voice agent replied without speak; speaking it",
-    );
-    this.speakUnspokenReply(reply);
+    const reply = joinReplyText(turn.text);
+    const spoke = turn.spoken.size > 0;
+    if (!spoke && reply && this.speakUnspokenReply) {
+      this.logger.info(
+        { textLength: reply.length },
+        "Voice agent replied without speak; speaking it",
+      );
+      this.speakUnspokenReply(reply);
+    }
+    const user = this.pendingUserWords;
+    if (!user) return;
+    this.pendingUserWords = null;
+    const voice = [...turn.looked.values(), spoke ? [...turn.spoken.values()].join(" ") : reply]
+      .filter(Boolean)
+      .join(" ");
+    const exchange: DelegationExchange = { history: [...this.exchanges], user: user.text, voice };
+    this.exchanges.push({ user: user.text, voice });
+    if (this.exchanges.length > 6) this.exchanges.shift();
+    if (!turn.delegated) this.scheduleDelegationCheck(exchange, user.seq);
+  }
+
+  private scheduleDelegationCheck(exchange: DelegationExchange, seq: number): void {
+    const model = this.settings.delegationCheckModel;
+    if (!model || this.checking || this.disposed) return;
+    if (this.checkTimer) clearTimeout(this.checkTimer);
+    // LiveKit's grace: the reply's own tool calls may still be landing.
+    this.checkTimer = setTimeout(() => {
+      this.checkTimer = null;
+      void this.runDelegationCheck(model, exchange, seq).catch((error) =>
+        this.logger.warn({ err: error }, "Delegation check failed"),
+      );
+    }, DELEGATION_CHECK_GRACE_MS);
+  }
+
+  private async runDelegationCheck(
+    model: string,
+    exchange: DelegationExchange,
+    seq: number,
+  ): Promise<void> {
+    if (this.checking || this.disposed) return;
+    this.checking = true;
+    const startedAt = this.now();
+    try {
+      const checkerId = await this.ensureChecker(model);
+      const report = await this.host.getLastAssistantMessage(this.sessionAgentId).catch(() => null);
+      const prompt = buildDelegationCheckPrompt({
+        ...exchange,
+        ...(report ? { sessionReport: report } : {}),
+      });
+      const text = await this.host.runOnce(checkerId, prompt);
+      const verdict = parseDelegationVerdict(text);
+      const stale = seq !== this.userTurnSeq;
+      this.logger.info(
+        {
+          delegate: verdict?.delegate ?? null,
+          request: verdict?.request,
+          stale,
+          ms: this.now() - startedAt,
+        },
+        "voice_agent.delegation_check",
+      );
+      if (!verdict?.delegate || stale || this.disposed) return;
+      this.notify("message", describeDelegationCheck(verdict, exchange.user), false);
+    } finally {
+      this.checking = false;
+    }
+  }
+
+  private async ensureChecker(model: string): Promise<string> {
+    if (!this.checker) {
+      const id = randomUUID();
+      const cwd = this.host.describeAgent(this.sessionAgentId)?.cwd ?? process.cwd();
+      this.checker = {
+        id,
+        ready: this.host.createAgent(id, {
+          provider: "claude",
+          cwd,
+          title: "Voice check",
+          internal: true,
+          model,
+          thinkingOptionId: "low",
+          systemPrompt: DELEGATION_CHECKER_SYSTEM_PROMPT,
+          // It only reads the prompt: no built-ins and none of the daemon's tools.
+          providerOptions: { disallowedTools: [...CHECKER_DISALLOWED_TOOLS] },
+        }),
+      };
+    }
+    await this.checker.ready;
+    return this.checker.id;
   }
 
   private onVoiceAgentEvent(event: AgentStreamEvent): void {
