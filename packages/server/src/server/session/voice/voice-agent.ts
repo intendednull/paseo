@@ -8,6 +8,7 @@ import type {
 import { VOICE_AGENT_TOOL_NAMES } from "../../agent/tools/voice-agent-tools.js";
 import { buildVoiceAgentSystemPrompt } from "../../voice-config.js";
 import { classifySpokenConsent } from "./spoken-consent.js";
+import { SessionTurnRecorder, formatSessionResult, type SessionResult } from "./session-result.js";
 import type {
   VoiceAgentPermissionAnswer,
   VoiceAgentTellBehavior,
@@ -234,6 +235,8 @@ export class VoiceAgentLink {
   private lastProgressAt = 0;
   private lastProgressText: string | null = null;
   private stopRequested = false;
+  private readonly turn = new SessionTurnRecorder();
+  private lastResult: SessionResult | null = null;
   private seeded = false;
   private readonly startedAt: number;
   /** When each pending request reached the voice agent. */
@@ -399,6 +402,7 @@ export class VoiceAgentLink {
       pendingPermissions: this.host
         .getPendingPermissions(this.sessionAgentId)
         .map(permissionSummary),
+      lastResult: this.lastResult,
       lastReply: lastReply ? clip(lastReply, STATUS_REPLY_LIMIT) : null,
       recentActivity,
     };
@@ -485,6 +489,7 @@ export class VoiceAgentLink {
   }
 
   private onSessionEvent(event: AgentStreamEvent): void {
+    this.turn.onEvent(event);
     switch (event.type) {
       case "turn_started":
         this.lastProgressAt = this.now();
@@ -493,14 +498,21 @@ export class VoiceAgentLink {
         void this.relayFinish();
         return;
       case "turn_failed":
-        this.notify("errored", `The session agent's turn failed: ${event.error}`);
+        this.relayResult("errored", "The session agent's turn failed.", {
+          verdict: "failed",
+          reply: null,
+          error: event.error,
+        });
         return;
       case "turn_canceled":
         if (this.stopRequested) {
           this.stopRequested = false;
           return;
         }
-        this.notify("message", "The session agent's turn was stopped (not by you).");
+        this.relayResult("message", "The session agent's turn was stopped (not by you).", {
+          verdict: "stopped",
+          reply: null,
+        });
         return;
       case "permission_requested":
         this.notifiedAt.set(event.request.id, this.now());
@@ -517,12 +529,26 @@ export class VoiceAgentLink {
   private async relayFinish(): Promise<void> {
     const reply = await this.host.getLastAssistantMessage(this.sessionAgentId).catch(() => null);
     this.lastProgressText = null;
-    this.notify(
+    this.relayResult(
       "finished",
+      "The session agent finished its turn.",
+      { verdict: "done", reply },
       reply
-        ? `The session agent finished its turn. Its reply:\n<reply>\n${clip(reply, REPLY_LIMIT)}\n</reply>`
-        : "The session agent finished its turn without a reply.",
+        ? `Its full reply, for detail only:\n<reply>\n${clip(reply, REPLY_LIMIT)}\n</reply>`
+        : null,
     );
+  }
+
+  /** Tell the voice agent what a turn came to, as a structured result it speaks briefly from. */
+  private relayResult(
+    event: VoiceAgentNotificationEvent,
+    lead: string,
+    params: Parameters<SessionTurnRecorder["result"]>[0],
+    detail: string | null = null,
+  ): void {
+    const result = this.turn.result(params);
+    this.lastResult = result;
+    this.notify(event, [lead, formatSessionResult(result), detail].filter(Boolean).join("\n"));
   }
 
   private maybeRelayProgress(): void {
