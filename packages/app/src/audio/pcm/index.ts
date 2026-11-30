@@ -109,6 +109,9 @@ interface PcmOutput {
  * timer-driven pieces (fix(app) e1ccfdf1) stuttered on Android whenever the JS thread was busy,
  * so a duck now sets the player's volume natively instead (`setPlaybackVolume`). `gain` scales
  * the PCM only where the module has no volume control.
+ *
+ * The promise resolves after `waitMs(duration)` (default: the chunk's length). The native engine
+ * resolves ahead of the end so the next chunk is already queued when this one runs out.
  */
 export function playPcm16(
   bytes: Uint8Array,
@@ -116,6 +119,7 @@ export function playPcm16(
   signal: AbortSignal,
   output: PcmOutput,
   gain: number | (() => number) = 1,
+  waitMs: (durationSeconds: number) => number = (durationSeconds) => durationSeconds * 1000,
 ): Promise<number> {
   if (signal.aborted) return Promise.reject(new Error("Playback stopped"));
   const level = typeof gain === "function" ? gain() : gain;
@@ -135,7 +139,7 @@ export function playPcm16(
       timeout = setTimeout(() => {
         signal.removeEventListener("abort", abort);
         resolve(duration);
-      }, duration * 1000);
+      }, waitMs(duration));
     } catch (error) {
       signal.removeEventListener("abort", abort);
       reject(error);

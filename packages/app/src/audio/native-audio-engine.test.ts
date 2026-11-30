@@ -1,4 +1,4 @@
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import type { AudioEngineCallbacks } from "./audio-engine-types";
 import { createNativeAudioEngine, type NativeAudioEngineDeps } from "./native-audio-engine";
 
@@ -215,4 +215,50 @@ test("a duck sets the native player's volume at once, for audio already queued",
   await expect.poll(() => writes.length).toBe(1);
   expect(new Int16Array(writes[0]!.buffer, writes[0]!.byteOffset, 1)[0]).toBe(1000);
   engine.stop();
+});
+
+function pcmSeconds(seconds: number) {
+  const pcm = new Uint8Array(Math.round(seconds * 16000) * 2);
+  return {
+    type: "audio/pcm;rate=16000",
+    size: pcm.byteLength,
+    arrayBuffer: async () => pcm.buffer,
+  };
+}
+
+test("the next PCM chunk reaches the native player before the current one runs out", async () => {
+  vi.useFakeTimers();
+  try {
+    const fake = fakeTwoWayAudio();
+    const writes: number[] = [];
+    const releases: number[] = [];
+    const native = {
+      ...fake.native,
+      playPCMData: () => writes.push(Date.now()),
+      releaseAudioSession: () => releases.push(Date.now()),
+    };
+    const engine = createNativeAudioEngine(deps(native), recordingCallbacks);
+    await engine.initialize();
+    const start = Date.now();
+    const first = engine.play(pcmSeconds(1));
+    const second = engine.play(pcmSeconds(1));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(writes).toHaveLength(1);
+
+    // Handed over 250 ms before the first second of audio ends, not after it.
+    await vi.advanceTimersByTimeAsync(760);
+    await first;
+    expect(writes).toHaveLength(2);
+    expect(writes[1]! - start).toBeLessThan(1000);
+
+    // The second chunk resolves early too, but the session is released only once its audio ends.
+    await vi.advanceTimersByTimeAsync(1000);
+    await second;
+    expect(releases.filter((at) => at - start < 2000)).toEqual([]);
+    await vi.advanceTimersByTimeAsync(300);
+    expect(releases.some((at) => at - start >= 2000)).toBe(true);
+    await engine.destroy();
+  } finally {
+    vi.useRealTimers();
+  }
 });
