@@ -10,8 +10,14 @@ import type {
   StreamingTranscriptionSession,
 } from "../../speech/speech-provider.js";
 import type { TurnDetectionProvider } from "../../speech/turn-detection-provider.js";
+import { TurnEndDecider, type TurnDeciderSettings, type TurnSignal } from "./turn-decider.js";
 
 const VOICE_FINAL_TRANSCRIPT_TIMEOUT_MS = 10_000;
+
+/** A streaming STT session that also reports per-frame end-of-turn signals. */
+interface TurnSignalSource {
+  on?(event: "turn_signal", handler: (signal: TurnSignal) => void): unknown;
+}
 /** Audio kept for STT from before speech is confirmed: the 800 ms confirm plus 0.5 s of lead-in. */
 const STT_PRE_ROLL_SECONDS = 1.5;
 
@@ -82,7 +88,8 @@ export interface VoiceTurnControllerCallbacks {
   /** That detection never confirmed. */
   onSpeechOnsetDropped?(): void;
   onSpeechStarted(): Promise<void>;
-  onSpeechStopped(): Promise<void>;
+  /** `early`: the end-of-turn decider ended it before the detector's silence window. */
+  onSpeechStopped(info?: { early: boolean }): Promise<void>;
   onPartialTranscript(input: { segmentId: string; transcript: string }): Promise<void>;
   onFinalTranscript(input: VoiceFinalTranscript): Promise<void>;
   onError(error: Error): void;
@@ -125,11 +132,23 @@ export function createVoiceTurnController(params: {
   turnDetection: TurnDetectionProvider;
   stt: SpeechToTextProvider;
   sttLanguage?: string;
+  /** End turns early on the STT stream's end-of-turn signals, when it provides them. */
+  turnDecider?: TurnDeciderSettings;
   callbacks: VoiceTurnControllerCallbacks;
 }): VoiceTurnController {
   const detector = params.turnDetection.createSession({
     logger: params.logger.child({ component: "turn-detection" }),
   });
+  let endedEarly = false;
+  const decider =
+    params.turnDecider?.enabled && detector.endSpeech
+      ? new TurnEndDecider(params.turnDecider, () => {
+          if (state.status !== "capturing") return;
+          endedEarly = true;
+          params.logger.info("voice_turn.ended_early");
+          detector.endSpeech?.();
+        })
+      : null;
 
   let state: VoiceInputState = { status: "idle" };
   let resampler: Pcm16MonoResampler | null = null;
@@ -366,7 +385,18 @@ export function createVoiceTurnController(params: {
       logger: params.logger.child({ component: "stt" }),
       language: params.sttLanguage ?? "en",
     });
-    session.on("transcript", handleSttTranscript);
+    session.on("transcript", (event) => {
+      if (decider && state.status === "capturing" && event.transcript.trim()) {
+        decider.onTranscript(event.transcript, (event as { pEndOfTurn?: number }).pEndOfTurn);
+      }
+      handleSttTranscript(event);
+    });
+    if (decider) {
+      // Optional stream events (see turn-decider.ts); providers without them never end early.
+      (session as unknown as TurnSignalSource).on?.("turn_signal", (signal) => {
+        if (state.status === "capturing") decider.onSignal(signal);
+      });
+    }
     session.on("committed", ({ segmentId }) => {
       sealedTranscriptSegmentIds.add(segmentId);
       if (state.status === "capturing" && !activeTranscriptSegmentId) {
@@ -453,6 +483,8 @@ export function createVoiceTurnController(params: {
     await params.callbacks.onSpeechStarted();
 
     const startedAt = Date.now();
+    decider?.reset();
+    endedEarly = false;
     activeTranscriptSegmentId = null;
     partialTranscriptFired = false;
     reconnectAttemptedForTurn = false;
@@ -478,6 +510,9 @@ export function createVoiceTurnController(params: {
     const turnId = state.utteranceId;
     const startedAt = state.startedAt;
     const endedAt = Date.now();
+    const early = endedEarly;
+    endedEarly = false;
+    decider?.reset();
 
     state = { status: "listening" };
 
@@ -513,7 +548,7 @@ export function createVoiceTurnController(params: {
       handleSttError(error);
     }
 
-    await params.callbacks.onSpeechStopped();
+    await params.callbacks.onSpeechStopped({ early });
 
     params.logger.info(
       {

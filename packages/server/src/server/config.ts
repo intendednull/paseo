@@ -27,6 +27,10 @@ import {
   DEFAULT_VOICE_AGENT_SETTINGS,
   type VoiceAgentSettings,
 } from "./session/voice/voice-agent.js";
+import {
+  DEFAULT_TURN_DECIDER_SETTINGS,
+  type TurnDeciderSettings,
+} from "./session/voice/turn-decider.js";
 import { mergeHostnames, parseHostnamesEnv, type HostnamesConfig } from "./hostnames.js";
 import { resolveGitProcessPolicy } from "../utils/git-process-scheduler.js";
 import { normalizeDaemonToolGroups, type ResolvedDaemonToolsConfig } from "./tools-config.js";
@@ -459,6 +463,23 @@ function resolveVoiceAgentSettings(
   };
 }
 
+function resolveTurnDeciderSettings(
+  persisted: ReturnType<typeof loadPersistedConfig>,
+): TurnDeciderSettings {
+  const decider = persisted.features?.voiceMode?.turnDecider;
+  const defaults = DEFAULT_TURN_DECIDER_SETTINGS;
+  return {
+    enabled: decider?.enabled ?? defaults.enabled,
+    audioThreshold: decider?.audioThreshold ?? defaults.audioThreshold,
+    textThreshold: decider?.textThreshold ?? defaults.textThreshold,
+    minQuietMs: decider?.minQuietMs ?? defaults.minQuietMs,
+    resumeMergeMs:
+      decider?.resumeMergeSeconds !== undefined
+        ? Math.round(decider.resumeMergeSeconds * 1000)
+        : defaults.resumeMergeMs,
+  };
+}
+
 function resolveVoiceLlmConfig(
   env: NodeJS.ProcessEnv,
   persisted: ReturnType<typeof loadPersistedConfig>,
@@ -753,6 +774,7 @@ export function resolveConfigFromPersisted(
     voiceLlmProviderExplicit: voiceLlm.providerExplicit,
     voiceLlmModel: voiceLlm.model,
     voiceAgent: resolveVoiceAgentSettings(persisted),
+    turnDecider: resolveTurnDeciderSettings(persisted),
     agentProviderSettings: extractAgentProviderSettings(settings.providerOverrides),
     log: resolveLogConfigFromEnv(env, persisted),
     configReload: {

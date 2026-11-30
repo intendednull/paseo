@@ -119,6 +119,33 @@ plain text instead of calling `speak`, the reply is spoken anyway. Measured on t
 low speaks first in about 1 s, Opus 5.5 low in about 2.5 s, and a local Qwen3.6-35B-A3B in about 1.5-3 s
 once its prompt is cached.
 
+### End of turn
+
+By default a turn ends after 1 s of silence. With a streaming STT that sends end-of-turn signals,
+an audio model (SAVA) and a text model (Namo) can end it sooner. Both have to agree, and you have
+to have been quiet for 400 ms. If you carry on within 1.5 s, before the voice agent has said
+anything, your words join the same request. Without those signals, the 1 s rule applies.
+Tune it under `features.voiceMode.turnDecider`:
+
+```json
+{
+  "version": 1,
+  "features": {
+    "voiceMode": {
+      "turnDecider": {
+        "enabled": true,
+        "audioThreshold": 0.9,
+        "textThreshold": 0.9,
+        "minQuietMs": 400,
+        "resumeMergeSeconds": 1.5
+      }
+    }
+  }
+}
+```
+
+Lower thresholds or a shorter `minQuietMs` end turns sooner and cut you off more often.
+
 ## OpenAI Voice Option
 
 Set `provider` to `openai` and enter credentials at each use site that needs them.

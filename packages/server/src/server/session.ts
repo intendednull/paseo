@@ -233,6 +233,7 @@ import {
 } from "./workspace-registry.js";
 import { wrapSpokenInput, type SpokenInputContext } from "./voice-config.js";
 import type { VoiceAgentHost, VoiceAgentSettings } from "./session/voice/voice-agent.js";
+import type { TurnDeciderSettings } from "./session/voice/turn-decider.js";
 import { summarizeAgentActivity } from "./agent/activity-curator.js";
 import { isVoicePermissionAllowed } from "./voice-permission-policy.js";
 import {
@@ -708,6 +709,8 @@ export interface SessionOptions {
   };
   /** Read when voice mode turns on; absent disables the voice agent layer. */
   voiceAgentSettings?: () => VoiceAgentSettings;
+  /** End-of-turn decider settings; absent leaves turns to the detector's silence rule. */
+  turnDeciderSettings?: () => TurnDeciderSettings;
   dictation?: {
     finalTimeoutMs?: number;
     stt?: Resolvable<SpeechToTextProvider | null>;
@@ -1091,6 +1094,7 @@ export class Session {
       voice,
       voiceBridge,
       voiceAgentSettings,
+      turnDeciderSettings,
       dictation,
       serverId,
       daemonVersion,
@@ -1606,6 +1610,7 @@ export class Session {
         voiceBridge,
         dictation,
         voiceAgent: this.createVoiceAgentOptions(voiceAgentSettings),
+        turnDecider: turnDeciderSettings,
       },
       this.delivery,
       () => this.refreshObservationProducers(),

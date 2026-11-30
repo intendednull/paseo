@@ -8,6 +8,7 @@ import { VoiceSession, type VoiceSessionHost, type VoiceSessionOptions } from ".
 import type { VoiceCallerContext } from "../../voice-types.js";
 import type { SpokenInputContext } from "../../voice-config.js";
 import { DEFAULT_VOICE_AGENT_SETTINGS, type VoiceAgentHost } from "./voice-agent.js";
+import { DEFAULT_TURN_DECIDER_SETTINGS } from "./turn-decider.js";
 import type { ManagedAgent } from "../../agent/agent-manager.js";
 import type { AgentPermissionRequest, AgentSessionConfig } from "../../agent/agent-sdk-types.js";
 import { answerFromToolPolicy } from "../../agent/tool-policy.js";
@@ -38,6 +39,9 @@ class FakeVoiceTurnDetectionSession extends EventEmitter implements TurnDetectio
   flush(): void {}
   reset(): void {}
   close(): void {}
+  endSpeech(): void {
+    this.emit("speech_stopped");
+  }
 }
 
 class FakeVoiceSttSession extends EventEmitter implements StreamingTranscriptionSession {
@@ -97,6 +101,7 @@ function createFakeHost(): FakeVoiceHost {
 function createVoiceSession(
   tts: TextToSpeechProvider | null = null,
   voiceAgent?: VoiceSessionOptions["voiceAgent"],
+  turnDecider?: VoiceSessionOptions["turnDecider"],
 ) {
   let speakHandler: VoiceSpeakHandler | undefined;
   const speakHandlers = new Map<string, VoiceSpeakHandler>();
@@ -130,6 +135,7 @@ function createVoiceSession(
     stt,
     voice: { turnDetection },
     ...(voiceAgent ? { voiceAgent } : {}),
+    ...(turnDecider ? { turnDecider } : {}),
   });
   return {
     voiceSession,
@@ -935,6 +941,40 @@ describe("VoiceSession soft barge-in", () => {
     detector.emit("speech_started");
     await settle();
     expect(bargeInStates(host)).toEqual([]);
+    await voiceSession.cleanup();
+  });
+});
+
+describe("VoiceSession end-of-turn decider", () => {
+  test("speech right after an early end continues the same input", async () => {
+    const { voiceSession, detector, sttSession, host } = createVoiceSession(
+      null,
+      undefined,
+      () => ({
+        ...DEFAULT_TURN_DECIDER_SETTINGS,
+        minQuietMs: 0,
+      }),
+    );
+    await voiceSession.handleSetVoiceMode(true, VOICE_AGENT_ID);
+
+    detector.emit("speech_started");
+    await settle();
+    sttSession.emitTranscript({
+      segmentId: "a",
+      transcript: "Push the branch.",
+      isFinal: false,
+      pEndOfTurn: 0.97,
+    } as never);
+    sttSession.emit("turn_signal", { speech: 0.1, turn: 0.95 });
+    await vi.waitFor(() => expect(sttSession.commitCount).toBe(1));
+    sttSession.emitCommitted({ segmentId: "a", previousSegmentId: null });
+    sttSession.emitTranscript({ segmentId: "a", transcript: "Push the branch.", isFinal: true });
+    await vi.waitFor(() => expect(host.spokenInput).toHaveLength(1));
+
+    await speakTranscript(detector, sttSession, "To origin, not upstream.", "b");
+    await vi.waitFor(() => expect(host.spokenInput).toHaveLength(2));
+    expect(host.spokenContexts[0]?.continuesPrevious).toBeUndefined();
+    expect(host.spokenContexts[1]?.continuesPrevious).toBe(true);
     await voiceSession.cleanup();
   });
 });

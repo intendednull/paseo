@@ -30,6 +30,7 @@ import type { VoiceCallerContext, VoiceSpeakHandler } from "../../voice-types.js
 import { SpeechQueue, describeSpeechCut, unheardRest } from "./speech-queue.js";
 import { isBackchannel } from "./spoken-consent.js";
 import { TurnLatencyRecorder } from "./turn-latency.js";
+import type { TurnDeciderSettings } from "./turn-decider.js";
 import { VoiceAgentLink, type VoiceAgentHost, type VoiceAgentSettings } from "./voice-agent.js";
 import type { ManagedAgent } from "../../agent/agent-manager.js";
 import type { AgentSessionConfig } from "../../agent/agent-sdk-types.js";
@@ -187,6 +188,8 @@ export interface VoiceSessionOptions {
     settings: () => VoiceAgentSettings;
     createAgentId?: () => string;
   };
+  /** End-of-turn decider settings; off when absent. */
+  turnDecider?: () => TurnDeciderSettings;
 }
 
 /**
@@ -245,6 +248,12 @@ export class VoiceSession {
   private voiceModeBaseConfig: VoiceModeBaseConfig | null = null;
   private readonly speech: SpeechQueue;
   private readonly voiceAgentOptions: VoiceSessionOptions["voiceAgent"];
+  private readonly turnDeciderSettings: (() => TurnDeciderSettings) | undefined;
+  /** When the decider last ended a turn early, and how many speak calls there had been. */
+  private earlyEnd: { at: number; speakCount: number } | null = null;
+  private speakCount = 0;
+  /** This speech picks up right after an early end: it continues the last input. */
+  private continuesEarlyEnd = false;
   private voiceAgentLink: VoiceAgentLink | null = null;
   /** The current user turn's start, and whether it began over the agent's speech. */
   private speechStart: {
@@ -287,6 +296,7 @@ export class VoiceSession {
       DETECTOR_SILENCE_MS,
     );
     this.voiceAgentOptions = options.voiceAgent;
+    this.turnDeciderSettings = options.turnDecider;
     this.speech = new SpeechQueue({
       play: (text, signal, onHeard) =>
         this.ttsManager.generateAndWaitForPlayback(
@@ -658,6 +668,7 @@ export class VoiceSession {
       voiceAgentId: options.createAgentId?.() ?? uuidv4(),
       speakUnspokenReply: (text) => {
         this.latency.spoke();
+        this.speakCount += 1;
         this.speech.enqueue(text);
       },
     });
@@ -711,11 +722,14 @@ export class VoiceSession {
     });
     const cut = this.speech.takeCut();
     const sessionUpdates = this.voiceAgentLink?.takeHeldNotifications();
+    const continuesPrevious = this.continuesEarlyEnd;
+    this.continuesEarlyEnd = false;
     const sessionContext = await this.voiceAgentLink?.takeSessionContext().catch(() => undefined);
     await this.host.sendSpokenInput(agentId, text, {
       ...(cut ? { unheardSpeech: describeSpeechCut(cut) } : {}),
       ...(sessionContext ? { sessionContext } : {}),
       ...(sessionUpdates ? { sessionUpdates } : {}),
+      ...(continuesPrevious ? { continuesPrevious } : {}),
     });
     this.latency.delivered();
   }
@@ -817,6 +831,7 @@ export class VoiceSession {
       turnDetection,
       stt,
       sttLanguage: this.sttLanguage,
+      ...(this.turnDeciderSettings ? { turnDecider: this.turnDeciderSettings() } : {}),
       callbacks: {
         onSpeechOnset: () => this.handleVoiceSpeechOnset(),
         onSpeechOnsetDropped: () => this.handleVoiceSpeechOnsetDropped(),
@@ -832,7 +847,8 @@ export class VoiceSession {
             "Voice partial transcript",
           );
         },
-        onSpeechStopped: async () => {
+        onSpeechStopped: async (info) => {
+          if (info?.early) this.earlyEnd = { at: Date.now(), speakCount: this.speakCount };
           this.handleVoiceSpeechStopped();
           this.setPhase("transcribing");
           this.emit({
@@ -946,6 +962,20 @@ export class VoiceSession {
     };
     this.voiceAgentLink?.holdNotifications();
     this.emitVoiceInputState("pending");
+  }
+
+  /**
+   * Resume-merge: speech soon after the decider ended a turn early, before the voice agent has
+   * said anything, is the same input continued. It is sent as such, and the voice agent's turn
+   * is interrupted as for any worded transcript.
+   */
+  private resumesEarlyEnd(): boolean {
+    const early = this.earlyEnd;
+    this.earlyEnd = null;
+    const window = this.turnDeciderSettings?.().resumeMergeMs ?? 0;
+    return (
+      early !== null && Date.now() - early.at <= window && this.speakCount === early.speakCount
+    );
   }
 
   /** The detector's first, unconfirmed detection: duck at once rather than 800 ms later. */
@@ -1414,6 +1444,7 @@ export class VoiceSession {
         "Voice speak tool call received by session handler",
       );
       this.latency.spoke();
+      this.speakCount += 1;
       return this.speech.enqueue(text);
     });
 
@@ -1496,6 +1527,7 @@ export class VoiceSession {
     this.userTurn = { ended, end };
     this.userSpeaking = true;
     this.latency.speechStarted();
+    this.continuesEarlyEnd = this.resumesEarlyEnd();
     // Started over playback if it was ducked at onset, even if the utterance has ended since.
     const overSpeech = !this.speech.isIdle || this.pendingBargeIn !== null;
     const playing = this.speech.playing;

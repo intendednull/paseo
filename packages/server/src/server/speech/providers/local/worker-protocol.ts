@@ -65,6 +65,11 @@ export type LocalSpeechWorkerRequest =
       sessionId: string;
     }
   | {
+      type: "session.end_speech";
+      requestId: string;
+      sessionId: string;
+    }
+  | {
       type: "session.close";
       requestId: string;
       sessionId: string;
