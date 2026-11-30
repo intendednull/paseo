@@ -623,6 +623,9 @@ export class VoiceSession {
       settings,
       sessionAgentId: agentId,
       voiceAgentId: options.createAgentId?.() ?? uuidv4(),
+      speakUnspokenReply: (text) => {
+        this.speech.enqueue(text);
+      },
     });
     this.registerVoiceBridgeForAgent(link.voiceAgentId, {
       childAgentDefaultLabels: {},

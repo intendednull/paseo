@@ -405,6 +405,7 @@ function createVoiceAgentHost(overrides: Partial<VoiceAgentHost> = {}) {
     respondToPermission: async () => {},
     cancelRun: async () => false,
     showInChat: async () => {},
+    providerAdapter: (provider) => provider,
     ...overrides,
   };
   return {

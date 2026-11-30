@@ -114,6 +114,26 @@ the voice agent's tools.
     The full reply follows, marked for detail only, and `get_session_status` carries `lastResult`.
     Live: "add a hello line to the readme and cat it" was relayed as "Done. The session added a Hello
     line to the README and cat confirms it…".
+- Model choice, measured 2026-11-30 after the tool preload (transcript to speech, turns 1 / 2 / 3;
+  turn 2 forwards to the session):
+
+  | voice agent                       | turn 1  | turn 2  | turn 3  | notes                                                           |
+  | --------------------------------- | ------- | ------- | ------- | --------------------------------------------------------------- |
+  | Opus 5.5 low (default)            | 2.3-2.7 | 2.8-3.0 | 2.1-2.2 |                                                                 |
+  | Haiku 5.5 low                     | 1.15    | 2.00    | 1.01    |                                                                 |
+  | Qwen3.6-35B-A3B local (llama.cpp) | 2.77    | 6.59    | 1.36    | 17 s cold prefill (10.5k tokens) once; never calls speak itself |
+
+  Qwen runs as a provider that extends claude with `ANTHROPIC_BASE_URL` pointing at llama-server
+  (its Anthropic `/v1/messages` API). The link now resolves the provider's adapter, so a
+  Claude-derived provider gets the same tool limits. Qwen answered well but wrote plain messages
+  instead of calling speak. A voice-agent turn that ends without speak now has its reply spoken
+  (`speakUnspokenReply`), which also guards a rare Claude slip. The warm-up's "ready" is never
+  spoken.
+  Test-harness gotcha: a daemon started from inside a Claude session inherits
+  `CLAUDE_ACCOUNT_ROUTER_ACTIVE`, and the operator's `claude` wrapper then unsets
+  `ANTHROPIC_BASE_URL`, provider overrides included. Start test daemons without the session's
+  `CLAUDE_*` and `ANTHROPIC_BASE_URL` variables.
+
 - What was heard: the TTS manager counts confirmed audio per chunk and maps played seconds to a
   word prefix. Replies are one TTS segment (up to 4000 chars), so segment-level counting would be
   too coarse. A worded transcript sends the cut as `<unheard-speech>` ("heard about: … but not:

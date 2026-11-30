@@ -71,6 +71,7 @@ function createHost() {
     showInChat: async (agentId, card) => {
       shown.push({ agentId, ...card });
     },
+    providerAdapter: (provider) => (provider === "my-claude" ? "claude" : provider),
   };
   return {
     host,
@@ -90,7 +91,9 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 async function startLink(settings: Partial<VoiceAgentSettings> = {}, now?: () => number) {
   const fake = createHost();
+  const spoken: string[] = [];
   const link = new VoiceAgentLink({
+    speakUnspokenReply: (text) => spoken.push(text),
     host: fake.host,
     logger: pino({ level: "silent" }),
     settings: { ...DEFAULT_VOICE_AGENT_SETTINGS, ...settings },
@@ -101,7 +104,7 @@ async function startLink(settings: Partial<VoiceAgentSettings> = {}, now?: () =>
   await link.start();
   await settle();
   const warmUp = fake.notifications.splice(0);
-  return { link, warmUp, ...fake };
+  return { link, warmUp, spoken, ...fake };
 }
 
 const bash: AgentPermissionRequest = {
@@ -114,6 +117,15 @@ const bash: AgentPermissionRequest = {
 };
 
 describe("VoiceAgentLink", () => {
+  test("a provider that extends claude gets the same tool limits", async () => {
+    const { created } = await startLink({ provider: "my-claude", model: "qwen3.6" });
+    expect(created[0]!.config).toMatchObject({
+      provider: "my-claude",
+      eagerPaseoTools: true,
+      providerOptions: { allowedTools: expect.arrayContaining(["mcp__paseo__speak"]) },
+    });
+  });
+
   test("creates an internal agent with the configured model and only its voice tools", async () => {
     const { created } = await startLink();
     expect(created).toHaveLength(1);
@@ -416,6 +428,38 @@ describe("VoiceAgentLink", () => {
       { agentId: SESSION_ID, title: "Voice", markdown: "```\nlog\n```" },
     ]);
     expect(sent).toEqual([]);
+  });
+
+  test("a reply written without speak is spoken; the warm-up's ready and spoken turns are not", async () => {
+    const { emit, spoken } = await startLink();
+    const turn = (...items: AgentStreamEvent[]) => {
+      emit(VOICE_ID, { type: "turn_started", provider: "claude" });
+      for (const item of items) emit(VOICE_ID, item);
+      emit(VOICE_ID, { type: "turn_completed", provider: "claude" });
+    };
+    const said = (text: string): AgentStreamEvent => ({
+      type: "timeline",
+      provider: "claude",
+      item: { type: "assistant_message", text },
+    });
+    turn(said("ready"));
+    turn(said("Just one line."), said("Want it on screen?"));
+    turn(
+      {
+        type: "timeline",
+        provider: "claude",
+        item: {
+          type: "tool_call",
+          callId: "s1",
+          name: "mcp__paseo__speak",
+          status: "completed",
+          error: null,
+          detail: { type: "unknown", input: "Sure.", output: null },
+        },
+      },
+      said("Done."),
+    );
+    expect(spoken).toEqual(["Just one line. Want it on screen?"]);
   });
 
   test("dispose stops relaying and removes the agent", async () => {

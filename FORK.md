@@ -79,6 +79,7 @@ The commit trailers are authoritative; this is the summary.
 | feat(voice): the voice agent shows paths, diffs and logs on screen         | upstream lets a voice agent post a card to the session's chat  |
 | feat(voice): relay a session turn as a structured result                   | upstream summarises session turns for its voice agent          |
 | perf(voice): load the voice agent's Paseo tools up front                   | upstream loads a voice agent's tools without tool search       |
+| feat(voice): any Claude-derived voice agent; speak replies it didn't speak | upstream supports local models as voice agents                 |
 
 ## Branches
 

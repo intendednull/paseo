@@ -7075,6 +7075,11 @@ export class AgentManager {
     }
   }
 
+  /** The built-in provider a provider id runs on, e.g. "claude" for a profile extending it. */
+  getProviderAdapter(provider: AgentProvider): AgentProvider {
+    return this.adapterOf(provider);
+  }
+
   /** The adapter a provider id runs on: a custom provider is named by the one it extends. */
   private adapterOf(provider: AgentProvider): AgentProvider {
     return resolveAdapter({
