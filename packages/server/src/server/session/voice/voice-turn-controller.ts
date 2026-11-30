@@ -12,6 +12,32 @@ import type {
 import type { TurnDetectionProvider } from "../../speech/turn-detection-provider.js";
 
 const VOICE_FINAL_TRANSCRIPT_TIMEOUT_MS = 10_000;
+/** Audio kept for STT from before speech is confirmed: the 800 ms confirm plus 0.5 s of lead-in. */
+const STT_PRE_ROLL_SECONDS = 1.5;
+
+function sttBytesPerSecond(session: StreamingTranscriptionSession | null): number {
+  return (session?.requiredSampleRate ?? 16000) * 2;
+}
+
+/** The last `seconds` of PCM16 pushed, oldest dropped first. */
+function createPcmRing(seconds: number) {
+  let chunks: Buffer[] = [];
+  let bytes = 0;
+  return {
+    push(chunk: Buffer, bytesPerSecond: number): void {
+      chunks.push(chunk);
+      bytes += chunk.length;
+      const limit = Math.round(seconds * bytesPerSecond);
+      while (bytes - chunks[0]!.length >= limit) bytes -= chunks.shift()!.length;
+    },
+    take(): Buffer {
+      const out = Buffer.concat(chunks);
+      chunks = [];
+      bytes = 0;
+      return out;
+    },
+  };
+}
 
 const FILLER_WORDS = new Set([
   "uh",
@@ -51,6 +77,10 @@ type VoiceInputState =
     };
 
 export interface VoiceTurnControllerCallbacks {
+  /** The detector's first, unconfirmed detection, when it reports one. */
+  onSpeechOnset?(): void;
+  /** That detection never confirmed. */
+  onSpeechOnsetDropped?(): void;
   onSpeechStarted(): Promise<void>;
   onSpeechStopped(): Promise<void>;
   onPartialTranscript(input: { segmentId: string; transcript: string }): Promise<void>;
@@ -104,6 +134,15 @@ export function createVoiceTurnController(params: {
   let state: VoiceInputState = { status: "idle" };
   let resampler: Pcm16MonoResampler | null = null;
   let sttSession: StreamingTranscriptionSession | null = null;
+  const sttPreRoll = createPcmRing(STT_PRE_ROLL_SECONDS);
+
+  function appendToStt(session: StreamingTranscriptionSession | null, pcm16: Buffer): void {
+    try {
+      session?.appendPcm16(pcm16);
+    } catch (error) {
+      handleSttError(error);
+    }
+  }
   let sttResampler: Pcm16MonoResampler | null = null;
   let inputRate = detector.requiredSampleRate;
   let sttInputRate = 0;
@@ -407,6 +446,9 @@ export function createVoiceTurnController(params: {
     if (state.status === "capturing") {
       return;
     }
+    // The detector confirms speech late (Silero: 800 ms in), so the pre-roll holds its start.
+    const preRoll = sttPreRoll.take();
+    if (sttSession && preRoll.length > 0) appendToStt(sttSession, preRoll);
 
     await params.callbacks.onSpeechStarted();
 
@@ -481,6 +523,12 @@ export function createVoiceTurnController(params: {
     );
   }
 
+  detector.on("speech_onset", () => {
+    params.callbacks.onSpeechOnset?.();
+  });
+  detector.on("speech_onset_dropped", () => {
+    params.callbacks.onSpeechOnsetDropped?.();
+  });
   detector.on("speech_started", () => {
     void runSerial(handleSpeechStarted);
   });
@@ -507,6 +555,7 @@ export function createVoiceTurnController(params: {
         resampler = null;
         sttResampler = null;
         sttSession = null;
+        sttPreRoll.take();
         currentFinalizingTurn = null;
         state = { status: "idle" };
       });
@@ -546,11 +595,13 @@ export function createVoiceTurnController(params: {
         }
 
         if (sttPcm16 && sttPcm16.length > 0) {
-          try {
-            currentSttSession?.appendPcm16(sttPcm16);
-          } catch (error) {
-            handleSttError(error);
+          if (state.status === "listening") {
+            // Between turns, keep only a pre-roll: STT would otherwise get every second of
+            // silence and noise since the last commit (up to 88 s seen in the journal).
+            sttPreRoll.push(sttPcm16, sttBytesPerSecond(currentSttSession));
+            return;
           }
+          appendToStt(currentSttSession, sttPcm16);
         }
       });
     },

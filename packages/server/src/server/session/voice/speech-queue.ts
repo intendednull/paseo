@@ -50,6 +50,11 @@ export class SpeechQueue {
     return this.current === null && this.pending.length === 0;
   }
 
+  /** The utterance playing now and the prefix of it heard so far, if any. */
+  get playing(): InterruptedUtterance | null {
+    return this.current ? { ...this.current, heard: this.currentHeard } : null;
+  }
+
   enqueue(text: string): VoiceSpeakReceipt {
     if (this.closed) throw new Error("Voice output is closed");
     const utterance = { id: uuidv4(), text };
@@ -142,7 +147,7 @@ function clip(text: string): string {
 }
 
 /** The text after the heard part, when the heard part is a prefix of it (modulo whitespace). */
-function unheardRest(utterance: InterruptedUtterance): string {
+export function unheardRest(utterance: InterruptedUtterance): string {
   const words = utterance.text.split(/\s+/).filter(Boolean);
   const heardCount = utterance.heard.split(/\s+/).filter(Boolean).length;
   return words.slice(heardCount).join(" ");

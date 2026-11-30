@@ -462,6 +462,26 @@ describe("VoiceAgentLink", () => {
     expect(spoken).toEqual(["Just one line. Want it on screen?"]);
   });
 
+  test("holds session updates while the user speaks, and merges them", async () => {
+    const { link, emit, notifications, state } = await startLink();
+    link.holdNotifications();
+    state.lastReply = "Done.";
+    emit(SESSION_ID, { type: "turn_failed", provider: "claude", error: "rate limited" });
+    emit(SESSION_ID, { type: "permission_requested", provider: "claude", request: bash });
+    expect(notifications).toEqual([]);
+    const merged = link.takeHeldNotifications() ?? "";
+    expect(merged).toContain("2 session updates arrived while the user was speaking");
+    expect(merged).toContain("rate limited");
+    expect(merged).toContain("requestId perm-1");
+
+    link.holdNotifications();
+    emit(SESSION_ID, { type: "turn_failed", provider: "claude", error: "again" });
+    emit(SESSION_ID, { type: "permission_requested", provider: "claude", request: bash });
+    link.releaseNotifications();
+    expect(notifications.map((n) => n.event)).toEqual(["permission-required"]);
+    expect(notifications[0]!.text).toContain("again");
+  });
+
   test("dispose stops relaying and removes the agent", async () => {
     const { link, emit, notifications, disposed, listeners } = await startLink();
     await link.dispose();

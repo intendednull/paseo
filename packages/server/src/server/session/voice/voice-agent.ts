@@ -127,6 +127,31 @@ function clip(text: string, limit: number): string {
     : text;
 }
 
+const NOTIFICATION_PRIORITY: VoiceAgentNotificationEvent[] = [
+  "permission-required",
+  "errored",
+  "finished",
+  "message",
+];
+
+/** Several held updates as one, under the most urgent event; say only what is new. */
+function mergeNotifications(
+  held: Array<{ event: VoiceAgentNotificationEvent; text: string }>,
+): { event: VoiceAgentNotificationEvent; text: string } | null {
+  if (held.length === 0) return null;
+  if (held.length === 1) return held[0]!;
+  const event = NOTIFICATION_PRIORITY.find((candidate) =>
+    held.some((update) => update.event === candidate),
+  )!;
+  return {
+    event,
+    text: [
+      `${held.length} session updates arrived while the user was speaking, oldest first. Say only what is new and still matters, in one go.`,
+      ...held.map((update, index) => `<update n="${index + 1}">\n${update.text}\n</update>`),
+    ].join("\n"),
+  };
+}
+
 function isSpeakTool(name: string): boolean {
   return name.trim().replace(/^mcp__paseo__/, "") === "speak";
 }
@@ -269,6 +294,8 @@ export class VoiceAgentLink {
   private readonly speakUnspokenReply: ((text: string) => void) | undefined;
   /** The warm-up turn's "ready" is not for the user. */
   private warmUpPending = true;
+  /** Updates that arrived while the user was speaking; null when not holding. */
+  private held: Array<{ event: VoiceAgentNotificationEvent; text: string }> | null = null;
   /** The voice agent's current turn: whether it called speak, and what it wrote. */
   private voiceTurn = { spoke: false, text: [] as string[] };
 
@@ -499,8 +526,36 @@ export class VoiceAgentLink {
     }
   }
 
+  /** Session updates wait while the user speaks, so they neither start a turn nor get cut. */
+  holdNotifications(): void {
+    this.held ??= [];
+  }
+
+  /** The held updates, merged, for the user's own turn; nothing is held after. */
+  takeHeldNotifications(): string | undefined {
+    const held = this.held ?? [];
+    this.held = null;
+    return mergeNotifications(held)?.text;
+  }
+
+  /** The user's speech came to nothing: send what was held, merged into one update. */
+  releaseNotifications(): void {
+    const merged = mergeNotifications(this.held ?? []);
+    this.held = null;
+    if (merged) this.notify(merged.event, merged.text);
+  }
+
+  /** A permission request or question is waiting on the user's answer. */
+  hasPendingRequest(): boolean {
+    return this.host.getPendingPermissions(this.sessionAgentId).length > 0;
+  }
+
   private notify(event: VoiceAgentNotificationEvent, text: string): void {
     if (this.disposed) return;
+    if (this.held) {
+      this.held.push({ event, text });
+      return;
+    }
     try {
       this.host.notify({
         recipientId: this.voiceAgentId,

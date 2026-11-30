@@ -283,6 +283,12 @@ export class LocalSpeechWorkerRuntime {
   }
 
   private trackTurnDetectionSession(sessionId: string, session: TurnDetectionSession): void {
+    session.on("speech_onset", () => {
+      this.sendToParent({ type: "session.speech_onset", sessionId });
+    });
+    session.on("speech_onset_dropped", () => {
+      this.sendToParent({ type: "session.speech_onset_dropped", sessionId });
+    });
     session.on("speech_started", () => {
       this.sendToParent({ type: "session.speech_started", sessionId });
     });

@@ -195,6 +195,27 @@ describe("voice turn controller", () => {
     expect(harness.onError).not.toHaveBeenCalled();
   });
 
+  it("between turns, STT gets only a 1.5 s pre-roll, not all the silence since the last commit", async () => {
+    const harness = createControllerHarness();
+    const second = Buffer.alloc(32000); // 1 s of 16 kHz PCM16
+    const chunk = () =>
+      harness.controller.appendClientChunk({
+        audioBase64: second.toString("base64"),
+        format: "audio/pcm;rate=16000;bits=16",
+      });
+
+    await harness.controller.start();
+    for (let i = 0; i < 10; i += 1) await chunk(); // 10 s of silence while listening
+    expect(harness.sttSessions[0]?.appendedChunks ?? []).toEqual([]);
+    harness.detector.emit("speech_started");
+    await settleSerialQueue();
+    await chunk();
+
+    const sent = Buffer.concat(harness.sttSessions[0]!.appendedChunks).length;
+    expect(sent).toBeGreaterThanOrEqual(1.5 * 32000 + 32000);
+    expect(sent).toBeLessThanOrEqual(3 * 32000);
+  });
+
   it("does not barge in on silence-only chunks", async () => {
     const harness = createControllerHarness();
 
