@@ -1431,6 +1431,7 @@ export class Session {
         dictation,
         voiceAgent: this.createVoiceAgentOptions(voiceAgentSettings),
         turnDecider: turnDeciderSettings,
+        playbackJournalDir: join(this.paseoHome, "voice-journal", "playback"),
       },
       this.delivery,
       () => this.refreshObservationProducers(),
@@ -3272,6 +3273,7 @@ export class Session {
       case "voice_audio_chunk":
       case "abort_request":
       case "audio_played":
+      case "voice_playback_report":
       case "set_voice_mode":
       case "dictation_stream_start":
       case "dictation_stream_chunk":

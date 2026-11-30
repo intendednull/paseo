@@ -2085,7 +2085,9 @@ export class VoiceAssistantWebSocketServer {
       desktopManaged: this.daemonRuntimeConfig?.desktopManaged === true,
       ...(this.serverCapabilities ? { capabilities: this.serverCapabilities } : {}),
       features: {
-        ...(this.voiceAgentSettings?.enabled ? { voiceAgent: true } : {}),
+        ...(this.voiceAgentSettings?.enabled
+          ? { voiceAgent: true, voicePlaybackReport: true }
+          : {}),
         connectedHosts: true,
         hostMultiplexing: true,
         // COMPAT(relayProtectedSecurity): added in v0.13.0, remove gate after 2027-04-21.

@@ -75,6 +75,8 @@ export interface VoiceSessionAdapter {
   setVoiceMode(enabled: boolean, agentId?: string): Promise<{ voiceAgentId?: string } | void>;
   sendVoiceAudioChunk(audioData: string, mimeType: string): Promise<void>;
   audioPlayed(chunkId: string): Promise<void>;
+  /** What was played for one reply, for the daemon's playback journal; optional. */
+  reportPlayback?(report: PlaybackTimeline): void;
   abortRequest(): Promise<void>;
   setAssistantAudioPlaying(isPlaying: boolean): void;
 }
@@ -114,6 +116,19 @@ interface RuntimeState {
 
 type AudioOutputPayload = Extract<SessionOutboundMessage, { type: "audio_output" }>["payload"];
 
+export interface PlaybackTimeline {
+  groupId: string;
+  platform?: string;
+  chunks: Array<{
+    index: number;
+    bytes: number;
+    arrivedMs: number;
+    startedMs?: number;
+    endedMs?: number;
+  }>;
+  underruns?: number;
+}
+
 interface StreamingPlaybackChunk {
   id: string;
   chunkIndex: number;
@@ -132,6 +147,10 @@ interface StreamingPlaybackGroup {
   /** When the first chunk arrived, for the prebuffer's wait limit. */
   firstChunkAt: number;
   prebufferTimer: ReturnType<typeof setTimeout> | null;
+  /** Per-chunk arrival, start and end (ms from the first chunk), for the playback report. */
+  timeline: PlaybackTimeline["chunks"];
+  /** The engine's underrun count when the reply started playing. */
+  underrunsAtStart: number | null;
 }
 
 interface RuntimePlaybackState {
@@ -370,6 +389,21 @@ export function createVoiceRuntime(deps: VoiceRuntimeDeps): VoiceRuntime {
     if (group.started && group.isVoiceMode) {
       api.onAssistantAudioFinished(serverId);
     }
+    reportPlayback(group as StreamingPlaybackGroup);
+  }
+
+  /** Send what was played for a finished reply, with the underruns during it when known. */
+  function reportPlayback(group: StreamingPlaybackGroup): void {
+    const adapter = getActiveSession()?.adapter;
+    if (!adapter?.reportPlayback || !group.started || group.timeline.length === 0) return;
+    const now = deps.engine.playbackStats?.()?.underruns;
+    adapter.reportPlayback({
+      groupId: group.groupId,
+      chunks: group.timeline,
+      ...(now !== undefined && group.underrunsAtStart !== null
+        ? { underruns: now - group.underrunsAtStart }
+        : {}),
+    });
   }
 
   async function acknowledgeChunk(chunkId: string): Promise<void> {
@@ -408,6 +442,30 @@ export function createVoiceRuntime(deps: VoiceRuntimeDeps): VoiceRuntime {
     return false;
   }
 
+  /** A reply's first chunk is about to play: note the underrun count and announce it. */
+  function beginGroup(group: StreamingPlaybackGroup, serverId: string): void {
+    if (!group.shouldPlay || group.started || !group.isVoiceMode) return;
+    group.underrunsAtStart = deps.engine.playbackStats?.()?.underruns ?? null;
+    group.started = true;
+    api.onAssistantAudioStarted(serverId);
+  }
+
+  /** Play one chunk, recording when it started and ended for the playback report. */
+  async function playChunkTimed(
+    group: StreamingPlaybackGroup,
+    chunk: StreamingPlaybackChunk,
+  ): Promise<{ ok: true } | { ok: false; error: unknown }> {
+    const mark = group.timeline.find((entry) => entry.index === chunk.chunkIndex);
+    if (mark) mark.startedMs = Date.now() - group.firstChunkAt;
+    try {
+      if (group.shouldPlay) await deps.engine.play(chunk.source);
+      if (mark) mark.endedMs = Date.now() - group.firstChunkAt;
+      return { ok: true };
+    } catch (error) {
+      return { ok: false, error };
+    }
+  }
+
   async function processPlaybackQueue(serverId: string): Promise<void> {
     if (playback.processing) {
       return;
@@ -444,20 +502,10 @@ export function createVoiceRuntime(deps: VoiceRuntimeDeps): VoiceRuntime {
         }
         group.chunks.delete(group.nextChunkToPlay);
 
-        if (group.shouldPlay && !group.started && group.isVoiceMode) {
-          group.started = true;
-          api.onAssistantAudioStarted(serverId);
-        }
-
-        try {
-          if (group.shouldPlay) {
-            await deps.engine.play(nextChunk.source);
-          }
-        } catch (error) {
-          if (generation !== playback.generation) {
-            return;
-          }
-          console.error(`[VoiceRuntime] play error chunk=${group.nextChunkToPlay}:`, error);
+        beginGroup(group, serverId);
+        const played = await playChunkTimed(group, nextChunk);
+        if (!played.ok && generation === playback.generation) {
+          console.error(`[VoiceRuntime] play error chunk=${group.nextChunkToPlay}:`, played.error);
         }
 
         if (generation !== playback.generation) {
@@ -766,6 +814,8 @@ export function createVoiceRuntime(deps: VoiceRuntimeDeps): VoiceRuntime {
           ackedChunkIds: new Set(),
           firstChunkAt: Date.now(),
           prebufferTimer: null,
+          timeline: [],
+          underrunsAtStart: null,
         };
         playback.groups.set(groupId, group);
         playback.orderedGroupIds.push(groupId);
@@ -779,6 +829,12 @@ export function createVoiceRuntime(deps: VoiceRuntimeDeps): VoiceRuntime {
         chunkIndex,
         source: toPlaybackSource(decoded, payload.format),
       });
+      if (group.timeline.length < 500)
+        group.timeline.push({
+          index: chunkIndex,
+          bytes: decoded.byteLength,
+          arrivedMs: Date.now() - group.firstChunkAt,
+        });
       if (payload.isLastChunk) {
         group.finalChunkIndex = chunkIndex;
       }

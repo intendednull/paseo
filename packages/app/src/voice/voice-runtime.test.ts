@@ -209,6 +209,36 @@ describe("voice runtime", () => {
     await vi.waitFor(() => expect(engine.play).toHaveBeenCalledTimes(1));
   });
 
+  it("reports what it played for a finished reply, with the underruns during it", async () => {
+    const adapter = { ...createSessionAdapter(), reportPlayback: vi.fn() };
+    const engine = { ...createAudioEngineMock(), playbackStats: vi.fn() };
+    let underruns = 3;
+    engine.playbackStats.mockImplementation(() => ({ underruns }));
+    vi.mocked(engine.play).mockImplementation(async () => {
+      underruns += 1;
+      return 0.01;
+    });
+    const { runtime } = createRuntime({ engine });
+    runtime.registerSession(adapter);
+    await runtime.startVoice("server-1", "agent-1");
+    runtime.handleAudioOutput(
+      "server-1",
+      createAudioPayload({ id: "a", groupId: "g", chunkIndex: 0, isLastChunk: false }),
+    );
+    runtime.handleAudioOutput(
+      "server-1",
+      createAudioPayload({ id: "b", groupId: "g", chunkIndex: 1, isLastChunk: true }),
+    );
+    await vi.waitFor(() => expect(adapter.reportPlayback).toHaveBeenCalledTimes(1));
+    const report = adapter.reportPlayback.mock.calls[0]![0];
+    expect(report).toMatchObject({ groupId: "g", underruns: 2 });
+    expect(report.chunks.map((chunk: { index: number }) => chunk.index)).toEqual([0, 1]);
+    expect(report.chunks[0]).toMatchObject({
+      arrivedMs: expect.any(Number),
+      endedMs: expect.any(Number),
+    });
+  });
+
   it("starts playback on the first chunk before isLastChunk arrives", async () => {
     const adapter = createSessionAdapter();
     let resolvePlay!: (duration: number) => void;

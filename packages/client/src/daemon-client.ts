@@ -5158,6 +5158,13 @@ export class DaemonClient {
     this.sendSessionMessage({ type: "audio_played", id });
   }
 
+  /** What was played for one voice reply (daemons with `features.voicePlaybackReport`). */
+  voicePlaybackReport(
+    report: Omit<Extract<SessionInboundMessage, { type: "voice_playback_report" }>, "type">,
+  ): void {
+    this.sendSessionMessage({ type: "voice_playback_report", ...report });
+  }
+
   // ============================================================================
   // Git Operations
   // ============================================================================

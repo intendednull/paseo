@@ -20,6 +20,7 @@
   APK. The rule is in the memory "gate-before-push": push only with `&&` after a gate that exited 0.
 
 ### Queue (in order)
+
 0. **Stutter at reply start** (operator, APK voiceagent2: better but still at the start). Measured:
    Qwen3-TTS does the first 0.5 s at RTF 0.68, the next 0.5 s at about 1.14, then 0.82–0.88, so
    starting on the 0.8 s first chunk could run dry. voxswap's single TTS worker also queues
@@ -27,10 +28,17 @@
    - Done (commit "prebuffer a reply's start"): the app starts a reply at 1.2 s buffered, or its
      last chunk, or 1.5 s after the first chunk; the server logs `voice_tts.stream`
      (firstAudioMs, rtf, chunks).
-   - Next: the playback timeline (item 2), then gate both and push. The app halves need the APK.
+   - Done: the playback timeline (`voice_playback_report`, see item 2). Gate both, then push. The
+     app halves need the APK; the server half needs the restart.
 
 1. Push and stage the gate17 batch, then the pin note: echo, escalation, retune, agent-home.
-2. **Playback timeline** (operator: record both directions). The app records per-reply chunk
+2. **Playback timeline: built.** Per reply, the app sends `voice_playback_report` (chunk
+   arrival, start and end, Android underruns from the new native `getPlaybackStats`) to daemons
+   with `features.voicePlaybackReport`. The daemon logs `voice_playback.report` (gaps over 50 ms,
+   max gap, start delay, underruns) and appends to
+   `$PASEO_HOME/voice-journal/playback/<date>.jsonl`. Still to check: whether voxswap's realtime
+   streams journal the full input audio. The original plan follows.
+    The app records per-reply chunk
    arrival, start and end, gaps and Android `AudioTrack.getUnderrunCount` (new native
    `getPlaybackStats`), and sends an opt-in `voice_playback_report`. The daemon writes
    `$PASEO_HOME/voice-journal/playback/<date>.jsonl` (0700/0600, 30-day pruning) and logs a

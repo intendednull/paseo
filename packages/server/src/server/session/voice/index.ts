@@ -9,6 +9,7 @@ type VoiceMessage = Extract<
       | "voice_audio_chunk"
       | "abort_request"
       | "audio_played"
+      | "voice_playback_report"
       | "set_voice_mode"
       | "dictation_stream_start"
       | "dictation_stream_chunk"
@@ -108,6 +109,8 @@ export class VoiceSessions {
         return voice.handleAbort();
       case "audio_played":
         return voice.handleAudioPlayed(message.id);
+      case "voice_playback_report":
+        return voice.handlePlaybackReport(message);
       case "set_voice_mode":
         return voice.handleSetVoiceMode(message.enabled, message.agentId, message.requestId, {
           voiceAgent: message.voiceAgent === true,

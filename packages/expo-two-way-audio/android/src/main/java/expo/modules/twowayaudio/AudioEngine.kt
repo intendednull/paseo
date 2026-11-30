@@ -552,6 +552,12 @@ class AudioEngine (context: Context) {
         Log.d("AudioEngine", "Playback resumed")
     }
 
+    /** Output underruns so far, for the app's playback report. */
+    fun playbackUnderruns(): Int {
+        if (!::audioTrack.isInitialized) return 0
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) audioTrack.underrunCount else 0
+    }
+
     /** Output level, 0..1, applied at once to audio already queued (a barge-in duck). */
     fun setPlaybackVolume(volume: Float) {
         if (!::audioTrack.isInitialized) return

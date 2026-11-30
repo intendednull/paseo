@@ -1,6 +1,6 @@
 import { useRef, ReactNode, useCallback, useEffect } from "react";
 import { Buffer } from "buffer";
-import { AppState } from "react-native";
+import { AppState, Platform } from "react-native";
 import { observeOpenWorkspaceAgentIds } from "@/stores/workspace-layout-store";
 import { useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
@@ -334,6 +334,10 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
           throw new Error(t("common.errors.daemonUnavailable"));
         }
         await client.audioPlayed(chunkId);
+      },
+      reportPlayback: (report) => {
+        if (!client?.getLastServerInfoMessage()?.features?.voicePlaybackReport) return;
+        client.voicePlaybackReport({ ...report, platform: Platform.OS });
       },
       abortRequest: async () => {
         if (!client) {

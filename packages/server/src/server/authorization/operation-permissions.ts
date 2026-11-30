@@ -40,6 +40,7 @@ const INBOUND_PERMISSION = {
   archive_agent_request: ["workspace.write", "hub.execute"],
   archive_workspace_request: ["workspace.manage", "hub.execute"],
   audio_played: "workspace.write",
+  voice_playback_report: "workspace.write",
   branch_suggestions_request: "workspace.read",
   "browser.automation.execute.response": "workspace.write",
   cancel_agent_request: ["workspace.write", "hub.execute"],
