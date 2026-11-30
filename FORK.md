@@ -84,6 +84,7 @@ The commit trailers are authoritative; this is the summary.
 | feat(voice): end the turn early when audio and text signals agree          | upstream has a semantic end-of-turn decider                    |
 | feat(voice): tell the voice agent which relays the user never heard        | upstream tracks undelivered voice relays                       |
 | feat(voice): check replies that passed nothing to the session              | upstream checks its voice agent's missed delegations           |
+| fix(app): duck native voice playback within a second                       | upstream's native engine has output volume or short chunks     |
 
 ## Branches
 

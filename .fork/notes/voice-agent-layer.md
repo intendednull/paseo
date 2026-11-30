@@ -21,7 +21,6 @@
   APK (JS-only changes; old apps keep single-agent voice).
 - **Open:**
   - the streaming-STT signal contract, proposed to agent 7a9e84e2, with no answer yet;
-  - native duck lag (a chunk already handed over plays at full level);
   - LiveKit #10 (a 1 s wait for a stale final, a "didn't catch that" reprompt): waits for streaming
     STT. With batch STT a long clip takes seconds to transcribe, so a 1 s cap would drop real turns.
   - the first PCM chunk of 0.8 s.
@@ -83,7 +82,8 @@ the voice agent's tools.
   - The detector's first, unconfirmed detection (`speech_onset`, before Silero's 800 ms confirm)
     holds the queue and sends `voice_input_state.bargeIn: "pending"`, and the client ducks to 0.25.
     The web engine uses a gain node. Native scales PCM in JS, because the Expo module has no volume
-    control, so the chunk already handed over plays at full level. `speech_onset_dropped` resumes.
+    control. It hands each chunk over in 0.5 s pieces, 0.3 s ahead of playback, so a duck reaches
+    the speaker within about 0.8 s (LiveKit #12; it used to be up to 4 s, one whole chunk). `speech_onset_dropped` resumes.
   - Nothing commits by time. Only a worded transcript commits (stop, and the client drops its
     queue), and only if it is not a backchannel. "no", "wait" and "stop" always commit.
   - It is dismissed (playback restored) on an empty transcript, a backchannel (`isBackchannel`:
