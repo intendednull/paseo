@@ -1,26 +1,37 @@
 # Voice agent layer (design note, 2026-11-29)
 
-## Status (2026-11-30): staged, activation waits on the operator
+## Status (2026-11-30, evening): staged for the concierge's activation bundle
 
-- **Branch:** `feat/voice-agent` on `feat/offline-finish` (2ef5b63a4). Each item was gated, then
-  pushed with a `pin/2026-11-30-*` tag; fly-dev-machine `feat/paseo-voice-agent` carries the
-  latest pin (not merged, not switched).
-- **Built since the first pin:**
+- **Pin to apply:** `pin/2026-11-30-4cdd5d68` (gate green, 1091 tests). fly-dev-machine
+  `feat/paseo-voice-agent` HEAD 65cfc64 points at it. The concierge applies it with voxswap
+  streaming and router metrics: an HM switch, a daemon restart, then `realtime: true` in
+  `features.voiceMode.stt` and a reload. The APK and desktop app should be built from the same
+  commit (the caption client needs it). Later commits on the branch are notes-only.
+- **Branch:** `feat/voice-agent` on `feat/offline-finish` (2ef5b63a4), with `feat/streaming-stt`
+  (the streaming-STT lead, agent 7a9e84e2) merged in, so there is one Paseo line.
+- **Built** (each gated, then pinned):
   - LiveKit-style barge-in: duck at onset, commit on words; reply moments are not backchannels.
-  - Non-blocking speak; what was heard is tracked per audio chunk.
+    Native ducking lands within about 0.8 s.
+  - Non-blocking speak; what was heard is tracked per audio chunk; unheard relays are reported.
   - `show_on_screen` cards in the session's chat.
   - Structured session results.
   - Tool preload (no ToolSearch round trip).
   - Claude-derived voice-agent providers, and spoken plain replies.
+  - Delegation check (Haiku; a note to the voice agent, never a forward).
   - STT pre-roll; session updates held while the user speaks; per-turn latency records.
-  - The end-of-turn decider: daemon side, dormant until streaming STT sends signals. Design
-    and results are in `voice-turn-decider.md`.
+  - Streaming STT: a live voice caption, a 1.5 s final wait, and "didn't catch that".
+  - The end-of-turn decider (SAVA + Namo): on by default, dormant until the voxswap turn model
+    streams signals. The adapter is in voxswap `stt-streaming`; design and results are in
+    `voice-turn-decider.md`.
 - **Defaults:** voice agent Opus 5.5 low (operator); Haiku 5.5 low is the measured faster option.
   No local model as the voice agent.
-- **Activation:** an HM switch (which restarts the daemon), a rebuilt desktop app, and an Android
-  APK (JS-only changes; old apps keep single-agent voice).
-- **Open:**
-  - the streaming-STT signal contract, proposed to agent 7a9e84e2, with no answer yet;
+- **After activation, check:**
+  - `voice_turn.latency` lines and `voice_turn.ended_early` / `voice_agent.delegation_check` in
+    daemon.log;
+  - whether the decider's cut-off rate on real use matches the journal's 2.5 per 100.
+- **Open / candidates:**
+  - LiveKit #13 (sub-chunk heard position), #14 (away state), #15 (prefetch on the first worded
+    partial), #17 (speech queue priorities, duplicate tell_session), #19 (dynamic endpointing);
   - the first PCM chunk of 0.8 s.
 
 Branch `feat/voice-agent`, cut from `feat/offline-finish` (2ef5b63a4, the staged bundle).
