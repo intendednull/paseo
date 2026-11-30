@@ -1,22 +1,18 @@
 # Voice agent layer (design note, 2026-11-29)
 
-## Status: paused 2026-11-29 (operator: token budget to the Datapacket lab round)
+## Status: gated and pinned 2026-11-29; activation waits on the operator
 
-- **Built**, on local branch `feat/voice-agent` (on `feat/offline-finish` 2ef5b63a4):
+- **Built**, on branch `feat/voice-agent` (on `feat/offline-finish` 2ef5b63a4):
   - the voice agent layer: server, protocol, client and app;
   - non-blocking speak in both modes;
   - no thinking cue with a voice agent;
   - a warm-up turn;
   - after the voice UX report, a deterministic consent gate (`spoken-consent.ts`) plus prompt rules for readback and speech shape.
 - **Tested.**
-  - Unit tests: voice 67 pass, mcp-server speak and catalog, app voice-runtime and composer state. Typecheck and lint are clean.
+  - `.fork/gate` passes on 491e6836e (this commit changes only this note).
   - Live, against an isolated daemon on :6791 with voxswap: Q&A, finish relay, and a permission readback approved by voice through the gate (file created). Latency is in the table below.
-- **Gate.** `.fork/gate` ran on 14f8b66c0/baca6c699 plus uncommitted edits. It **failed**: 1 of 999 tests, `voice-session.test.ts` "speech held by a barge-in plays once voice mode is turned on again". That test was added mid-run; the fix (release the hold and clear speech-in-progress on disable) is in the next commit. The voice tests now pass, but the full gate has not been rerun on the final tree.
-- **Pushed: nothing.** No pin tag, and no fly-dev-machine branch (on hold).
-- **Next steps.**
-  1. Rerun `.fork/gate` and push `feat/voice-agent` plus `pin/<date>-<short8>`.
-  2. Stage the fly-dev-machine pin branch on top of `feat/paseo-offline-finish`.
-  3. Activation needs a daemon restart and a rebuilt desktop app. An Android APK rebuild is needed for the layer on the phone; old apps get single-agent mode.
+- **Pushed:** `feat/voice-agent` and its `pin/2026-11-29-*` tag. The fly-dev-machine pin branch is staged on top of `feat/paseo-offline-finish`, not merged.
+- **Activation** needs a daemon restart and a rebuilt desktop app (the operator's call). An Android APK rebuild is needed for the layer on the phone; old apps get single-agent mode.
 - **Open issues and deferrals.**
   - Report rec 1: pause or duck on VAD, and resume. The app still stops playback on `speech_started`; the server re-queues only the utterances that never started.
   - Report rec 4/5: no structured session result yet, and no `show_on_screen`.
