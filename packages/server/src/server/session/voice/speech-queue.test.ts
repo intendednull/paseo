@@ -128,4 +128,28 @@ describe("SpeechQueue", () => {
         'Never played (the user did not hear it): "Next I will deploy."',
     );
   });
+
+  test("urgent speech goes ahead of queued speech, and newer progress replaces stale", async () => {
+    const { queue, playing } = createQueue();
+    queue.enqueue("playing now");
+    await vi.waitFor(() => expect(playing).toHaveLength(1));
+    queue.enqueue("the result");
+    queue.enqueue("progress one", "progress");
+    queue.enqueue("progress two", "progress");
+    expect(queue.enqueue("allow the push?", "urgent").queuedAhead).toBe(1);
+    queue.enqueue("and this too?", "urgent");
+    const order: string[] = [];
+    for (let i = 0; i < 5; i += 1) {
+      await vi.waitFor(() => expect(playing.length).toBe(i + 1));
+      order.push(playing[i]!.text);
+      playing[i]!.finish();
+    }
+    expect(order).toEqual([
+      "playing now",
+      "allow the push?",
+      "and this too?",
+      "the result",
+      "progress two",
+    ]);
+  });
 });

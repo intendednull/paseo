@@ -560,6 +560,43 @@ describe("VoiceAgentLink", () => {
     expect(notifications).toEqual([]);
   });
 
+  test("speech in a turn started by a permission request is urgent; progress is progress", async () => {
+    const { link, emit } = await startLink();
+    const delivered = (event: string, text: string): AgentStreamEvent => ({
+      type: "timeline",
+      provider: "claude",
+      item: {
+        type: "tool_call",
+        callId: `m-${event}`,
+        name: "agent_message",
+        status: "completed",
+        error: null,
+        detail: { type: "unknown", input: null, output: null },
+        agentMessage: { event, sender: { id: SESSION_ID }, text },
+      } as never,
+    });
+    emit(VOICE_ID, { type: "turn_started", provider: "claude" });
+    expect(link.currentSpeechPriority()).toBe("normal");
+    emit(VOICE_ID, delivered("permission-required", "Bash wants to run rm -rf build"));
+    expect(link.currentSpeechPriority()).toBe("urgent");
+    emit(VOICE_ID, { type: "turn_completed", provider: "claude" });
+    emit(VOICE_ID, { type: "turn_started", provider: "claude" });
+    emit(
+      VOICE_ID,
+      delivered("message", "Progress from the session agent (still working):\nhalfway"),
+    );
+    expect(link.currentSpeechPriority()).toBe("progress");
+  });
+
+  test("a repeated tell_session is not sent again; a steer always is", async () => {
+    const { link, sent } = await startLink();
+    await link.bridge.tellSession("Run the tests.", "queue");
+    const again = await link.bridge.tellSession("run the tests", "queue");
+    await link.bridge.tellSession("Run the tests.", "steer");
+    expect(again.guidance).toContain("Not sent");
+    expect(sent.map((message) => message.behavior)).toEqual(["queue", "steer"]);
+  });
+
   test("dispose stops relaying and removes the agent", async () => {
     const { link, emit, notifications, disposed, listeners } = await startLink();
     await link.dispose();
