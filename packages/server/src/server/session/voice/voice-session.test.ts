@@ -761,3 +761,25 @@ describe("VoiceSession live caption", () => {
     ]);
   });
 });
+
+describe("VoiceSession didn't catch that", () => {
+  async function emptyTurn(spanMs: number) {
+    const { voiceSession, detector, sttSession, host } = createVoiceSession(streamingTts);
+    await voiceSession.handleSetVoiceMode(true, VOICE_AGENT_ID);
+    detector.emit("speech_started");
+    await settle();
+    await new Promise((resolve) => setTimeout(resolve, spanMs));
+    detector.emit("speech_stopped");
+    await settle();
+    sttSession.emitCommitted({ segmentId: "x", previousSegmentId: null });
+    sttSession.emitTranscript({ segmentId: "x", transcript: "", isFinal: true });
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    await voiceSession.cleanup();
+    return host.spokenInput.length + audioIds(host).length;
+  }
+
+  test("asks again after real speech with no words, but not after a short noise", async () => {
+    expect(await emptyTurn(50)).toBe(0);
+    expect(await emptyTurn(1800)).toBeGreaterThan(0);
+  });
+});

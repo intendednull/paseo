@@ -46,6 +46,13 @@ const MIN_STREAMING_SEGMENT_BYTES = Math.round(
 const AgentIdSchema = z.guid();
 /** After speech over playback stops, how long ducked playback waits for a transcript. */
 const BARGE_IN_RESUME_MS = 2000;
+/**
+ * Speech this long (speech_started to speech_stopped) that yields no words gets a "didn't catch
+ * that" (LiveKit study #10). It allows for Silero's 800 ms confirm and 1 s silence window, so it
+ * is about 1.5 s of real speech; shorter sounds are taken for noise and get nothing.
+ */
+const DIDNT_CATCH_SPAN_MS = 1700;
+const DIDNT_CATCH_THAT = "Sorry, I didn't catch that.";
 /** Speech that starts within this many words of an utterance's end is a reply to it. */
 const REPLY_WINDOW_WORDS = 3;
 /** The local detector's silence window (Silero's DEFAULT_SILENCE_MS): how late speech_stopped is. */
@@ -252,6 +259,8 @@ export class VoiceSession {
     utterance: { id: string; text: string } | null;
   } | null = null;
   private lastPlayedUtteranceId: string | null = null;
+  /** speech_started to speech_stopped of the last speech, for the "didn't catch that" rule. */
+  private lastSpeechSpanMs = 0;
   private readonly latency: TurnLatencyRecorder;
   /** The client ducks on speech over playback and waits for us to commit or dismiss. */
   private softBargeIn = false;
@@ -910,6 +919,7 @@ export class VoiceSession {
 
   private handleVoiceSpeechStopped(): void {
     this.userSpeaking = false;
+    this.lastSpeechSpanMs = this.speechStart ? Date.now() - this.speechStart.at : 0;
     this.latency.speechStopped();
     this.sessionLogger.info("voice_input_state emitting isSpeaking=false");
     this.emitVoiceInputState();
@@ -1311,6 +1321,7 @@ export class VoiceSession {
       { transcriptLength, kind },
       "Empty, filler or backchannel transcription, agent run left running",
     );
+    const start = this.speechStart;
     this.speechStart = null;
     this.latency.discard();
     this.voiceAgentLink?.releaseNotifications();
@@ -1321,6 +1332,20 @@ export class VoiceSession {
     this.setPhase("idle");
     this.clearSpeechInProgress("empty transcription");
     await this.flushPendingAudioSegments("empty transcription");
+    // Real speech with no words (not noise, not talk over playback): ask again.
+    if (
+      kind === "empty" &&
+      this.isVoiceMode &&
+      start &&
+      !start.overSpeech &&
+      this.lastSpeechSpanMs >= DIDNT_CATCH_SPAN_MS
+    ) {
+      this.sessionLogger.info(
+        { spanMs: this.lastSpeechSpanMs },
+        "Speech without words; reprompting",
+      );
+      this.speech.enqueue(DIDNT_CATCH_THAT);
+    }
   }
 
   private async handleTranscriptionResultPayload(

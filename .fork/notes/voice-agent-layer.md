@@ -21,8 +21,6 @@
   APK (JS-only changes; old apps keep single-agent voice).
 - **Open:**
   - the streaming-STT signal contract, proposed to agent 7a9e84e2, with no answer yet;
-  - LiveKit #10 (a 1 s wait for a stale final, a "didn't catch that" reprompt): waits for streaming
-    STT. With batch STT a long clip takes seconds to transcribe, so a 1 s cap would drop real turns.
   - the first PCM chunk of 0.8 s.
 
 Branch `feat/voice-agent`, cut from `feat/offline-finish` (2ef5b63a4, the staged bundle).
@@ -125,6 +123,10 @@ the voice agent's tools.
   clients that set `set_voice_mode.partialCaptions`. The voice overlay shows it in place of the
   volume meter, the unstable tail dim and italic, until the final arrives. Partials never reach
   the voice agent as messages: a message would start a Claude turn while the user is still talking.
+- Finals (LiveKit #10): a streaming STT (`segmentsItself`) gets at most 1.5 s to deliver a stale
+  final after the turn ends; batch STT keeps 10 s, since a long clip takes seconds to transcribe.
+  About 1.5 s of real speech that yields no words (not over playback) gets "Sorry, I didn't catch
+  that." Shorter sounds are taken for noise.
 - One `voice_turn.latency` log line per turn, back-dated to the true end of speech
   (`speech_stopped` minus the detector's 1 s window). Fields: endpointing, STT, deliver, agent
   (input to first speak), TTS (first speak to first audio, queue wait included) and end to end.
