@@ -58,6 +58,8 @@ import { RealtimeVoiceOverlay } from "@/components/realtime-voice-overlay";
 import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import { useSessionStore } from "@/stores/session-store";
 import { useVoiceOptional } from "@/contexts/voice-context";
+import { requestVoiceCall } from "@/voice/voice-call-request";
+import { confirmMoveVoiceCall } from "@/voice/confirm-move-voice-call";
 import { useToast } from "@/contexts/toast-context";
 import { resolveVoiceUnavailableMessage } from "@/utils/server-info-capabilities";
 import {
@@ -930,7 +932,11 @@ interface ToggleRealtimeVoiceContext {
     | {
         isVoiceSwitching: boolean;
         isVoiceModeForAgent: (serverId: string, agentId: string) => boolean;
-        startVoice: (serverId: string, agentId: string) => Promise<unknown>;
+        isVoiceMode: boolean;
+        activeServerId: string | null;
+        activeAgentId: string | null;
+        startVoice: (serverId: string, agentId: string) => Promise<void>;
+        moveVoice: (serverId: string, agentId: string) => Promise<void>;
       }
     | null
     | undefined;
@@ -961,7 +967,12 @@ function toggleRealtimeVoiceImpl(ctx: ToggleRealtimeVoiceContext): void {
     return;
   }
   ctx.exitFullscreen();
-  void ctx.voice.startVoice(ctx.voiceServerId, ctx.voiceAgentId).catch((error) => {
+  void requestVoiceCall({
+    voice: ctx.voice,
+    serverId: ctx.voiceServerId,
+    agentId: ctx.voiceAgentId,
+    confirmMove: confirmMoveVoiceCall,
+  }).catch((error) => {
     console.error("[MessageInput] Failed to start realtime voice", error);
     const message = extractErrorMessage(error);
     if (message && message.trim().length > 0) {

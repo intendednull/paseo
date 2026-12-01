@@ -170,6 +170,12 @@ export const zhCN: TranslationResources = {
       muteVoice: "静音",
       dictation: "听写",
       interruptBeforeVoice: "启动语音模式前请先中断 Agent",
+      call: {
+        moveTitle: "移动语音通话？",
+        moveMessage: "语音正在与另一个会话通话。要把通话移到此会话吗？",
+        moveConfirm: "移动通话",
+        moveCancel: "取消",
+      },
     },
     attachments: {
       addImage: "添加图片",

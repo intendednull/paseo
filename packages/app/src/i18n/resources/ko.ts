@@ -170,6 +170,12 @@ export const ko: TranslationResources = {
       muteVoice: "음성 음소거",
       dictation: "받아쓰기",
       interruptBeforeVoice: "음성 모드를 시작하기 전에 에이전트를 중단하세요",
+      call: {
+        moveTitle: "음성 통화를 옮길까요?",
+        moveMessage: "다른 세션과 음성 통화 중입니다. 이 세션으로 통화를 옮길까요?",
+        moveConfirm: "통화 옮기기",
+        moveCancel: "취소",
+      },
     },
     attachments: {
       addImage: "이미지 추가",

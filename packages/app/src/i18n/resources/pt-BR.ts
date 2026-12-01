@@ -171,6 +171,12 @@ export const ptBR: TranslationResources = {
       muteVoice: "Silenciar voz",
       dictation: "Ditado",
       interruptBeforeVoice: "Interrompa o agente antes de iniciar o modo de voz",
+      call: {
+        moveTitle: "Mover a chamada de voz?",
+        moveMessage: "A voz está em uma chamada com outra sessão. Mover a chamada para esta?",
+        moveConfirm: "Mover chamada",
+        moveCancel: "Cancelar",
+      },
     },
     attachments: {
       addImage: "Adicionar imagem",

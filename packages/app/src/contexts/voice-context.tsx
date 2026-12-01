@@ -20,6 +20,7 @@ import {
 
 interface VoiceContextValue extends VoiceRuntimeSnapshot {
   startVoice: (serverId: string, agentId: string) => Promise<void>;
+  moveVoice: (serverId: string, agentId: string) => Promise<void>;
   stopVoice: () => Promise<void>;
   isVoiceModeForAgent: (serverId: string, agentId: string) => boolean;
   toggleMute: () => void;
@@ -76,6 +77,7 @@ export function useVoiceOptional(): VoiceContextValue | null {
     return {
       ...snapshot,
       startVoice: runtime.startVoice,
+      moveVoice: runtime.moveVoice,
       stopVoice: runtime.stopVoice,
       isVoiceModeForAgent: runtime.isVoiceModeForAgent,
       toggleMute: runtime.toggleMute,
