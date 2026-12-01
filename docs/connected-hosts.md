@@ -5,7 +5,9 @@ Connect A to B through `paseo --host A host` or `paseo.hosts`. Consumers select 
 `registrationId` created before B is reachable.
 
 The app adds every host in a connected daemon's directory to its saved hosts as a routed
-connection, and drops that connection once the registration is gone. A producer whose hosts are
+connection, and drops that connection once the registration is gone or the origin is no longer a
+saved host. A host left with no connection is forgotten; one you also paired directly keeps that
+pairing. A producer whose hosts are
 short-lived sets `ephemeral=true` in the registration metadata (fly-dispatch's `managed-by` stamp
 counts too). Host pickers list those under Ephemeral and hide the ones offline for more than 30
 minutes behind a toggle (`packages/app/src/hosts/ephemeral.ts`).
