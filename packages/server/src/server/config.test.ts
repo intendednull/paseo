@@ -82,6 +82,26 @@ describe("server config", () => {
     expect(loadConfig(paseoHome, { env: {} }).idleRuntimeCleanup).toBe(false);
   });
 
+  test("voice lock is off (shadow) by default and opts in per mode", async () => {
+    const paseoHome = await mkdtemp(path.join(os.tmpdir(), "paseo-config-voice-lock-"));
+    roots.push(paseoHome);
+    expect(loadConfig(paseoHome, { env: {} }).voiceLock).toEqual({
+      voiceMode: { enabled: false, waitMs: 300 },
+      dictation: { enabled: false, waitMs: 300 },
+    });
+    await writeFile(
+      path.join(paseoHome, "config.json"),
+      JSON.stringify({
+        version: 1,
+        features: { voiceMode: { voiceLock: { enabled: true, waitMs: 500 } } },
+      }),
+    );
+    expect(loadConfig(paseoHome, { env: {} }).voiceLock).toEqual({
+      voiceMode: { enabled: true, waitMs: 500 },
+      dictation: { enabled: false, waitMs: 300 },
+    });
+  });
+
   test("loads the provider catalog refresh timeout", async () => {
     const paseoHome = await mkdtemp(path.join(os.tmpdir(), "paseo-config-provider-timeout-"));
     roots.push(paseoHome);

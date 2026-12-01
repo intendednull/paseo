@@ -98,6 +98,7 @@ function createVoiceSession(
   tts: TextToSpeechProvider | null = null,
   voiceAgent?: VoiceSessionOptions["voiceAgent"],
   turnDecider?: VoiceSessionOptions["turnDecider"],
+  voiceLock?: VoiceSessionOptions["voiceLock"],
 ) {
   let speakHandler: VoiceSpeakHandler | undefined;
   const speakHandlers = new Map<string, VoiceSpeakHandler>();
@@ -132,6 +133,7 @@ function createVoiceSession(
     voice: { turnDetection },
     ...(voiceAgent ? { voiceAgent } : {}),
     ...(turnDecider ? { turnDecider } : {}),
+    ...(voiceLock ? { voiceLock } : {}),
   });
   return {
     voiceSession,
@@ -914,5 +916,90 @@ describe("VoiceSession echo guard and barge-in escalation", () => {
     await new Promise((resolve) => setTimeout(resolve, 300));
     expect(bargeInStates(echo.host)).toEqual(["pending"]);
     await echo.voiceSession.cleanup();
+  });
+});
+
+describe("VoiceSession voice lock", () => {
+  const LOCK_ON = () => ({
+    voiceMode: { enabled: true, waitMs: 300 },
+    dictation: { enabled: true, waitMs: 300 },
+  });
+
+  test("a turn in another voice is dropped with a quiet note; the operator's is delivered", async () => {
+    const { voiceSession, detector, sttSession, host } = createVoiceSession(
+      null,
+      undefined,
+      undefined,
+      LOCK_ON,
+    );
+    await voiceSession.handleSetVoiceMode(true, VOICE_AGENT_ID);
+    const turn = async (segmentId: string, text: string, verdict: "accept" | "reject") => {
+      detector.emit("speech_started");
+      await settle();
+      detector.emit("speech_stopped");
+      await settle();
+      sttSession.emitCommitted({ segmentId, previousSegmentId: null });
+      sttSession.emit("speaker_verdict", {
+        segmentId,
+        verdict,
+        score: verdict === "accept" ? 0.7 : 0.05,
+        partial: false,
+      });
+      sttSession.emitTranscript({ segmentId, transcript: text, isFinal: true });
+      await settle();
+    };
+    await turn("s1", "and now the weather", "reject");
+    await vi.waitFor(() =>
+      expect(host.emitted).toContainEqual(
+        expect.objectContaining({
+          type: "activity_log",
+          payload: expect.objectContaining({
+            content: "Voice lock: ignored speech that didn't sound like you",
+          }),
+        }),
+      ),
+    );
+    expect(host.spokenInput).toEqual([]);
+    expect(host.emitted.some((m) => m.type === "transcription_result")).toBe(false);
+
+    await turn("s2", "ship it", "accept");
+    await vi.waitFor(() =>
+      expect(host.spokenInput).toEqual([{ agentId: VOICE_AGENT_ID, text: "ship it" }]),
+    );
+    await voiceSession.cleanup();
+  });
+
+  test("speech scored as another voice mid-turn does not escalate a barge-in", async () => {
+    const REPLY =
+      "The build passed and the deploy to staging is next, then I will tidy the branch.";
+    const setup = createVoiceSession(
+      streamingTts,
+      undefined,
+      () => ({ ...DEFAULT_TURN_DECIDER_SETTINGS, bargeInCancelMs: 100 }),
+      LOCK_ON,
+    );
+    await setup.voiceSession.handleSetVoiceMode(true, VOICE_AGENT_ID, undefined, {
+      softBargeIn: true,
+    });
+    await setup.speak({ text: REPLY, callerAgentId: VOICE_AGENT_ID });
+    await vi.waitFor(() => expect(audioIds(setup.host).length).toBeGreaterThan(1));
+    setup.detector.emit("speech_started");
+    await settle();
+    setup.sttSession.emit("speaker_verdict", {
+      segmentId: "p",
+      verdict: "reject",
+      score: 0.05,
+      partial: true,
+    });
+    setup.sttSession.emitTranscript({
+      segmentId: "p",
+      transcript: "breaking news from the capital",
+      isFinal: false,
+      stable: "breaking news from",
+      unstable: "the capital",
+    } as never);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(bargeInStates(setup.host)).toEqual(["pending"]);
+    await setup.voiceSession.cleanup();
   });
 });

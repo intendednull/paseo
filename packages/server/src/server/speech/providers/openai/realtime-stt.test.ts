@@ -4,6 +4,7 @@ import { afterEach, describe, expect, test } from "vitest";
 import { WebSocketServer, type WebSocket } from "ws";
 
 import type {
+  StreamingSpeakerVerdictEvent,
   StreamingTranscriptionEvent,
   StreamingTurnSignalEvent,
 } from "../../speech-provider.js";
@@ -11,6 +12,10 @@ import { RealtimeSTT, realtimeUrl } from "./realtime-stt.js";
 
 interface TurnSignalSession {
   on(event: "turn_signal", handler: (payload: StreamingTurnSignalEvent) => void): unknown;
+}
+
+interface SpeakerVerdictSession {
+  on(event: "speaker_verdict", handler: (payload: StreamingSpeakerVerdictEvent) => void): unknown;
 }
 
 interface FakeServer {
@@ -212,6 +217,55 @@ describe("RealtimeSTT", () => {
       isFinal: false,
       pEndOfTurn: 0.97,
     });
+    session.close();
+  });
+
+  test("speaker verdicts land on their segment before or after its final", async () => {
+    const { server, session, committed } = await connected();
+    const verdicts: StreamingSpeakerVerdictEvent[] = [];
+    (session as unknown as SpeakerVerdictSession).on("speaker_verdict", (v) => verdicts.push(v));
+    const ws = server.socket();
+    session.commit();
+    session.commit();
+    ws.send(JSON.stringify({ type: "input_audio_buffer.committed", item_id: "a" }));
+    ws.send(JSON.stringify({ type: "input_audio_buffer.committed", item_id: "b" }));
+    // a: verdict first; b: final first, verdict late
+    ws.send(
+      JSON.stringify({
+        type: "speaker.verify",
+        item_id: "a",
+        score: 0.71,
+        verdict: "accept",
+        threshold: 0.35,
+        speech_ms: 2100,
+      }),
+    );
+    ws.send(JSON.stringify({ type: "transcript.completed", item_id: "a", transcript: "yes" }));
+    ws.send(JSON.stringify({ type: "transcript.completed", item_id: "b", transcript: "tv" }));
+    ws.send(
+      JSON.stringify({ type: "speaker.verify", item_id: "b", score: 0.05, verdict: "reject" }),
+    );
+    ws.send(
+      JSON.stringify({ type: "speaker.verify", item_id: "zz", score: 0.9, verdict: "accept" }),
+    );
+    ws.send(JSON.stringify({ type: "speaker.verify", item_id: "a", score: 0.9, verdict: "maybe" }));
+    ws.send(
+      JSON.stringify({ type: "speaker.partial", audio_ms: 900, score: 0.1, verdict: "reject" }),
+    );
+    await waitFor(() => (verdicts.length >= 3 ? true : undefined));
+    expect(verdicts).toEqual([
+      {
+        segmentId: committed[0]!.segmentId,
+        verdict: "accept",
+        score: 0.71,
+        threshold: 0.35,
+        speechMs: 2100,
+        partial: false,
+      },
+      { segmentId: committed[1]!.segmentId, verdict: "reject", score: 0.05, partial: false },
+      expect.objectContaining({ verdict: "reject", partial: true }),
+    ]);
+    expect(verdicts[2]!.segmentId).not.toBe(committed[1]!.segmentId);
     session.close();
   });
 

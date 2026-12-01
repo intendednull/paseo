@@ -7,6 +7,7 @@ import type {
   SpeechToTextProvider,
   StreamingTranscriptionEvent,
   StreamingTranscriptionSession,
+  StreamingSpeakerVerdictEvent,
   StreamingTurnSignalEvent,
 } from "../../speech-provider.js";
 import type { STTConfig } from "./stt.js";
@@ -26,6 +27,12 @@ import type { STTConfig } from "./stt.js";
  * Optional end-of-turn signals on the same socket (absent unless voxswap runs its turn model):
  * `turn.signal {audio_ms, speech, turn}` becomes a `turn_signal` event, and
  * `turn.text {item_id, rev, p_end_of_turn}` re-emits that partial with `pEndOfTurn`.
+ *
+ * Optional speaker verdicts (absent unless voxswap runs a speaker model for the voice lock):
+ * `speaker.verify {item_id, score, verdict, threshold, speech_ms}` scores a committed item and
+ * `speaker.partial {score, verdict, ...}` the open one; both become `speaker_verdict` events
+ * (session/voice/voice-lock.ts). A verdict can come after its item's final transcript, so
+ * completed items are remembered for a while.
  */
 
 export const REALTIME_SAMPLE_RATE = 16000;
@@ -44,7 +51,14 @@ interface ServerEvent {
   turn?: number;
   p_end_of_turn?: number;
   timings?: Record<string, number>;
+  score?: number | null;
+  verdict?: string;
+  threshold?: number;
+  speech_ms?: number;
 }
+
+const SPEAKER_VERDICTS = new Set(["accept", "reject", "unknown"]);
+const MAX_COMPLETED_ITEMS = 16;
 
 const WS_PROTOCOL: Record<string, string> = { "https:": "wss:", "http:": "ws:" };
 
@@ -72,6 +86,8 @@ class RealtimeSession {
   private closedByUs = false;
   private readonly segments: LocalSegment[] = [{ id: v4(), itemId: null }];
   private readonly byItem = new Map<string, LocalSegment>();
+  /** Segment ids of completed items, for a speaker verdict that comes after the final. */
+  private readonly completedItems = new Map<string, string>();
   private previousCommitted: string | null = null;
 
   constructor(
@@ -185,6 +201,9 @@ class RealtimeSession {
         return this.onTurnText(ev);
       case "turn.signal":
         return this.onTurnSignal(ev);
+      case "speaker.verify":
+      case "speaker.partial":
+        return this.onSpeaker(ev);
       case "input_audio_buffer.committed":
         this.segmentFor(ev.item_id);
         return;
@@ -234,7 +253,35 @@ class RealtimeSession {
     this.emitter.emit("transcript", event);
     const i = this.segments.indexOf(seg);
     if (i >= 0 && i < this.segments.length - 1) this.segments.splice(i, 1);
-    if (seg.itemId) this.byItem.delete(seg.itemId);
+    if (seg.itemId) {
+      this.byItem.delete(seg.itemId);
+      this.completedItems.set(seg.itemId, seg.id);
+      if (this.completedItems.size > MAX_COMPLETED_ITEMS) {
+        const oldest = this.completedItems.keys().next().value;
+        if (oldest !== undefined) this.completedItems.delete(oldest);
+      }
+    }
+  }
+
+  private onSpeaker(ev: ServerEvent): void {
+    if (!ev.verdict || !SPEAKER_VERDICTS.has(ev.verdict)) return;
+    const partial = ev.type === "speaker.partial";
+    let segmentId: string | undefined;
+    if (partial) segmentId = this.current().id;
+    else if (ev.item_id) {
+      // Never binds: the committed event already did, before the item's final.
+      segmentId = this.byItem.get(ev.item_id)?.id ?? this.completedItems.get(ev.item_id);
+    }
+    if (!segmentId) return;
+    const verdict: StreamingSpeakerVerdictEvent = {
+      segmentId,
+      verdict: ev.verdict as StreamingSpeakerVerdictEvent["verdict"],
+      score: typeof ev.score === "number" ? ev.score : null,
+      ...(typeof ev.threshold === "number" ? { threshold: ev.threshold } : {}),
+      ...(typeof ev.speech_ms === "number" ? { speechMs: ev.speech_ms } : {}),
+      partial,
+    };
+    this.emitter.emit("speaker_verdict", verdict);
   }
 
   private onTurnText(ev: ServerEvent): void {

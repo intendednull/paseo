@@ -30,6 +30,7 @@ import { TurnLatencyRecorder } from "./turn-latency.js";
 import { EchoGuard } from "./echo-guard.js";
 import { PlaybackJournal, summarizePlayback, type PlaybackReport } from "./playback-journal.js";
 import type { TurnDeciderSettings } from "./turn-decider.js";
+import type { SpeakerVerdict, VoiceLockConfig } from "./voice-lock.js";
 import { VoiceAgentLink, type VoiceAgentHost, type VoiceAgentSettings } from "./voice-agent.js";
 import type { ManagedAgent } from "../../agent/agent-manager.js";
 import type { AgentSessionConfig } from "../../agent/agent-sdk-types.js";
@@ -56,7 +57,7 @@ const BARGE_IN_RESUME_MS = 2000;
 const DIDNT_CATCH_SPAN_MS = 1700;
 const DIDNT_CATCH_THAT = "Sorry, I didn't catch that.";
 /** Speech that turns out not to take the turn. */
-type FalseStartKind = "empty" | "backchannel" | "echo";
+type FalseStartKind = "empty" | "backchannel" | "echo" | "speaker";
 /** Speech that starts within this many words of an utterance's end is a reply to it. */
 const REPLY_WINDOW_WORDS = 3;
 /** The local detector's silence window (Silero's DEFAULT_SILENCE_MS): how late speech_stopped is. */
@@ -194,6 +195,8 @@ export interface VoiceSessionOptions {
   };
   /** End-of-turn decider settings; off when absent. */
   turnDecider?: () => TurnDeciderSettings;
+  /** Voice lock settings (voice mode and dictation); absent ignores speaker verdicts. */
+  voiceLock?: () => VoiceLockConfig;
   /** Where client playback reports are journaled (`$PASEO_HOME/voice-journal/playback`). */
   playbackJournalDir?: string;
 }
@@ -253,6 +256,9 @@ export class VoiceSession {
   private readonly speech: SpeechQueue;
   private readonly voiceAgentOptions: VoiceSessionOptions["voiceAgent"];
   private readonly turnDeciderSettings: (() => TurnDeciderSettings) | undefined;
+  private readonly voiceLockConfig: (() => VoiceLockConfig) | undefined;
+  /** The speech being captured scored as not the operator's voice (voice lock, mid-turn). */
+  private speakerPartialReject = false;
   /** When the decider last ended a turn early, and how many speak calls there had been. */
   private earlyEnd: { at: number; speakCount: number } | null = null;
   /** The detector heard something it has not confirmed (or dropped) yet. */
@@ -316,6 +322,7 @@ export class VoiceSession {
     );
     this.voiceAgentOptions = options.voiceAgent;
     this.turnDeciderSettings = options.turnDecider;
+    this.voiceLockConfig = options.voiceLock;
     this.playbackJournal = options.playbackJournalDir
       ? new PlaybackJournal(options.playbackJournalDir)
       : null;
@@ -374,6 +381,7 @@ export class VoiceSession {
       stt: dictation?.stt ?? null,
       language: dictation?.sttLanguage,
       finalTimeoutMs: dictation?.finalTimeoutMs,
+      ...(options.voiceLock ? { voiceLock: () => options.voiceLock!().dictation } : {}),
       onIdle: this.onIdle,
     });
   }
@@ -876,7 +884,9 @@ export class VoiceSession {
       stt,
       sttLanguage: this.sttLanguage,
       ...(this.turnDeciderSettings ? { turnDecider: this.turnDeciderSettings() } : {}),
+      ...(this.voiceLockConfig ? { voiceLock: this.voiceLockConfig().voiceMode } : {}),
       callbacks: {
+        onSpeakerPartial: (verdict) => this.handleSpeakerPartial(verdict),
         onSpeechOnset: () => this.handleVoiceSpeechOnset(),
         onCaption: (caption) => {
           this.lastPartialText = `${caption.stable} ${caption.unstable}`.trim();
@@ -889,6 +899,7 @@ export class VoiceSession {
           // Voice STT providers return final transcripts only. Use the detector's
           // confirmed speech event so interruption does not wait for transcription.
           this.sessionLogger.debug("Voice VAD speech_started");
+          this.speakerPartialReject = false;
           await this.handleVoiceSpeechStart();
         },
         onPartialTranscript: async ({ segmentId, transcript }) => {
@@ -922,7 +933,12 @@ export class VoiceSession {
           durationMs,
           avgLogprob,
           isLowConfidence,
+          voiceLock,
         }) => {
+          if (voiceLock?.enforced && voiceLock.verdict === "reject") {
+            await this.dropOtherVoice(voiceLock.segments.map((s) => s.score));
+            return;
+          }
           const requestId = uuidv4();
           const transcriptText = isLowConfidence ? "" : transcript.trim();
           if (isLowConfidence) {
@@ -1096,6 +1112,10 @@ export class VoiceSession {
 
   private maybeEscalateBargeIn(): void {
     if (!this.pendingBargeIn || !this.userSpeaking || !this.lastPartialText) return;
+    if (this.speakerPartialReject) {
+      this.sessionLogger.info("voice_lock.escalation_held");
+      return;
+    }
     const echo = this.echoGuard.check(this.lastPartialText);
     if (echo.echo) {
       this.sessionLogger.info(
@@ -1429,6 +1449,37 @@ export class VoiceSession {
       });
       throw error;
     }
+  }
+
+  /**
+   * Voice lock, mid-turn: speech that so far is not the operator's voice does not escalate a
+   * barge-in (a TV, another person, the agent's own voice through a speaker). The turn's final
+   * verdict decides what happens to its words.
+   */
+  private handleSpeakerPartial(verdict: SpeakerVerdict): void {
+    if (!this.voiceLockConfig?.().voiceMode.enabled || verdict.verdict !== "reject") return;
+    if (!this.speakerPartialReject) {
+      this.sessionLogger.info({ score: verdict.score }, "voice_lock.partial_reject");
+    }
+    this.speakerPartialReject = true;
+  }
+
+  /**
+   * Voice lock: a turn whose every worded segment is another voice is dropped like a false start
+   * (no interrupt, no delivery, playback resumes), with a quiet note in the activity log.
+   */
+  private async dropOtherVoice(scores: Array<number | null>): Promise<void> {
+    this.sessionLogger.info({ scores }, "voice_lock.dropped");
+    this.emit({
+      type: "activity_log",
+      payload: {
+        id: uuidv4(),
+        timestamp: new Date(),
+        type: "system",
+        content: "Voice lock: ignored speech that didn't sound like you",
+      },
+    });
+    await this.resumeAfterFalseStart("speaker", 0);
   }
 
   /** Speech that does not take the turn: no words, filler, or a backchannel over playback. */

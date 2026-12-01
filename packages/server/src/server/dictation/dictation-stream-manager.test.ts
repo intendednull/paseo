@@ -631,3 +631,64 @@ it("closes every dictation stream when one provider cleanup fails", async () => 
   expect(second.closed).toBe(true);
   expect(manager.hasDemand).toBe(false);
 });
+
+describe("DictationStreamManager voice lock", () => {
+  async function dictate(enabled: boolean) {
+    const session = new FakeRealtimeSession();
+    (session as { segmentsItself?: boolean }).segmentsItself = true;
+    const emitted: Array<{ type: string; payload: unknown }> = [];
+    const manager = new DictationStreamManager({
+      logger: pino({ level: "silent" }),
+      emit: (message) => emitted.push(message),
+      sessionId: "s1",
+      stt: new FakeSttProvider(session),
+      voiceLock: () => ({ enabled, waitMs: 300 }),
+    });
+    await manager.handleStart("d1", "audio/pcm;rate=24000;bits=16");
+    await manager.handleChunk({
+      dictationId: "d1",
+      seq: 0,
+      audioBase64: buildPcmBase64(2000, 24000),
+      format: "audio/pcm;rate=24000;bits=16",
+    });
+    session.emitCommitted("seg-1");
+    session.emit("speaker_verdict", {
+      segmentId: "seg-1",
+      verdict: "accept",
+      score: 0.7,
+      partial: false,
+    });
+    session.emitTranscript("seg-1", "Ship it.", true);
+    session.emitCommitted("seg-2");
+    session.emit("speaker_verdict", {
+      segmentId: "seg-2",
+      verdict: "reject",
+      score: 0.1,
+      partial: false,
+    });
+    session.emitTranscript("seg-2", "And now the weather.", true);
+    await tick();
+    const partials = emitted.filter((m) => m.type === "dictation_stream_partial");
+    await manager.handleFinish("d1", 0);
+    await tick();
+    session.emitCommitted("seg-3");
+    session.emitTranscript("seg-3", "", true);
+    await tick();
+    const final = emitted.find((m) => m.type === "dictation_stream_final");
+    return {
+      partial: (partials.at(-1)?.payload as { text?: string } | undefined)?.text,
+      final: (final?.payload as { text?: string } | undefined)?.text,
+    };
+  }
+
+  it("drops segments in another voice when enabled", async () => {
+    expect(await dictate(true)).toEqual({ partial: "Ship it.", final: "Ship it." });
+  });
+
+  it("keeps every segment in shadow", async () => {
+    expect(await dictate(false)).toEqual({
+      partial: "Ship it. And now the weather.",
+      final: "Ship it. And now the weather.",
+    });
+  });
+});

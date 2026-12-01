@@ -1,6 +1,7 @@
 import { unarchiveWorkspaceAgents } from "./workspace-archive-service.js";
 import type { VoiceAgentSettings } from "./session/voice/voice-agent.js";
 import type { TurnDeciderSettings } from "./session/voice/turn-decider.js";
+import type { VoiceLockConfig } from "./session/voice/voice-lock.js";
 import { createRestartRecovery } from "./agent/restart-recovery/index.js";
 import { sendPromptToAgent, unarchiveAgentState } from "./agent/agent-prompt.js";
 import { createChangeRequestWatches } from "./agent/change-request-watches/index.js";
@@ -485,6 +486,7 @@ export interface PaseoDaemonConfig {
   voiceLlmModel?: string | null;
   voiceAgent?: VoiceAgentSettings;
   turnDecider?: TurnDeciderSettings;
+  voiceLock?: VoiceLockConfig;
   dictationFinalTimeoutMs?: number;
   downloadTokenTtlMs?: number;
   agentProviderSettings?: AgentProviderRuntimeSettingsMap;
@@ -1984,6 +1986,7 @@ export async function createPaseoDaemon(
             );
             if (config.voiceAgent) wsServer.setVoiceAgentSettings(config.voiceAgent);
             if (config.turnDecider) wsServer.setTurnDeciderSettings(config.turnDecider);
+            if (config.voiceLock) wsServer.setVoiceLockConfig(config.voiceLock);
             wsServer.setHostWakeHandler(
               (event, options) => pluginRuntime.hostRouteOffline(event, options),
               config.hostWakeTimeoutMs,

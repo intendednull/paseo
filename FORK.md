@@ -103,6 +103,7 @@ The commit trailers are authoritative; this is the summary.
 | fix(voice): the end-of-turn decider re-checks in steady quiet              | upstream's end-of-turn decider handles change-only signals            |
 | fix(voice): a late streaming final falls back to the latest partial        | upstream keeps the words when a streaming final is late               |
 | feat(voice): session results wait in the voice agent's inbox               | upstream's voice agent queues session results instead of pushing them |
+| feat(voice): voice lock: act only on the operator's voice                  | upstream verifies the speaker before acting on voice input            |
 
 ## Branches
 
