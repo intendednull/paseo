@@ -95,6 +95,23 @@ conversation-journal.ts`) writes `$PASEO_HOME/voice-journal/conversations/<sessi
   (the plugin SDK has no open-local-file call; paths are copyable text), and voice settings in
   the host's voice settings tab (voice picker, decider, voice lock, barge-in, brevity).
 
+- **Directed speech** (operator, 2026-12-01: Higgs Audio v3 is the daily voice). Voice-agnostic:
+  voxswap's `/v1/models` entry carries `direction` (contract with the voxswap TTS lead, tts-clone
+  d96506b): syntax, categories with `placement` `sentence_start|inline`, per-value
+  `value_placement` (pause inline), sfx `attach: onomatopoeia`, plus the model's own `rules` and
+  `examples`. `OpenAITTS.directionCaps()` reads it (60 s cache); voice mode reads it before the
+  voice agent exists, so its prompt teaches that vocabulary (none: no section). Each speak splits
+  (`directed-text.ts`) into `plain` (caption, journal, Voice tab, echo guard, heard prefix, cut
+  notes, delegation check) and `directed`. The parser mirrors voxswap's sanitizer so valid text
+  passes both unchanged: sentence tags only at a sentence start, inline tags never inside a word,
+  sfx only with its sound attached, one tag per slot at one spot; dropped tags log
+  `voice_direction.dropped`. A reply with no lead gets tags from its `style` (the comparison
+  worker's mapping). Tuning lives in agent-home `preferences.md` "## Voice direction" (seeded, and
+  appended once to older files): `Delivery tags`, `Sound effects` (off by default) and `Avoid` are
+  enforced in code (`parseDirectionPolicy`, read in full each input); the rest (sarcastic, dry
+  delivery; drop the act when something broke) guides the voice agent. Voices without caps: all
+  tags stripped, style still sent as instructions.
+
 ### Open decisions
 
 - App prebuffer (1.2 s) once the TTS speed lead's audio.cpp Q8_0 talker goes live (staged by

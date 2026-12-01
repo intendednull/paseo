@@ -16,6 +16,8 @@ export interface QueuedUtterance {
   priority?: SpeechPriority;
   /** How to say it (tone), passed to TTS. */
   style?: string;
+  /** What the TTS model gets when it differs from `text` (directed speech: delivery tags). */
+  ttsText?: string;
 }
 
 /** An utterance a cut stopped partway, with the part the client confirmed playing. */
@@ -39,6 +41,7 @@ interface SpeechQueueDependencies {
     signal: AbortSignal,
     onHeard: (heardPrefix: string) => void,
     style?: string,
+    ttsText?: string,
   ): Promise<void>;
   onPlayed?(utterance: QueuedUtterance): void;
   onError(error: unknown, utterance: QueuedUtterance): void;
@@ -72,7 +75,12 @@ export class SpeechQueue {
     return this.current ? { ...this.current, heard: this.currentHeard } : null;
   }
 
-  enqueue(text: string, priority: SpeechPriority = "normal", style?: string): VoiceSpeakReceipt {
+  enqueue(
+    text: string,
+    priority: SpeechPriority = "normal",
+    style?: string,
+    ttsText?: string,
+  ): VoiceSpeakReceipt {
     if (this.closed) throw new Error("Voice output is closed");
     const utterance: QueuedUtterance = {
       id: uuidv4(),
@@ -80,6 +88,7 @@ export class SpeechQueue {
       queuedAt: Date.now(),
       priority,
       ...(style ? { style } : {}),
+      ...(ttsText && ttsText !== text ? { ttsText } : {}),
     };
     if (priority === "progress") {
       // Stale progress is dropped, not played late.
@@ -169,6 +178,7 @@ export class SpeechQueue {
               this.currentHeard = heardPrefix;
           },
           utterance.style,
+          utterance.ttsText,
         );
         if (!signal.aborted) this.dependencies.onPlayed?.(utterance);
       } catch (error) {

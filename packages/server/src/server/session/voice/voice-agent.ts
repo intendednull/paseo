@@ -10,10 +10,11 @@ import type {
 import { VOICE_AGENT_TOOL_NAMES } from "../../agent/tools/voice-agent-tools.js";
 import { SessionInbox, type InboxItem } from "./session-inbox.js";
 import type { ConversationEntry } from "./conversation-journal.js";
+import { plainText, type DirectionCaps } from "./directed-text.js";
 import { buildVoiceAgentSystemPrompt } from "../../voice-config.js";
 import { classifySpokenConsent } from "./spoken-consent.js";
 import type { SpeechPriority } from "./speech-queue.js";
-import { VoiceAgentHome } from "./voice-agent-home.js";
+import { PREFERENCES_FILE, VoiceAgentHome } from "./voice-agent-home.js";
 import { randomUUID } from "node:crypto";
 import {
   DELEGATION_CHECKER_SYSTEM_PROMPT,
@@ -355,6 +356,8 @@ interface VoiceAgentLinkOptions {
   conversationQuiet?: () => boolean;
   /** The conversation journal behind the Voice tab. */
   onConversation?: (entry: ConversationEntry) => void;
+  /** The voice's delivery tags (directed speech): taught in the prompt; null or absent, none. */
+  direction?: DirectionCaps | null;
   /** Scheduling seams for tests. */
   now?: () => number;
   schedule?: (run: () => void, ms: number) => () => void;
@@ -408,6 +411,7 @@ export class VoiceAgentLink {
   /** The user asked to hear the next result the moment it lands (tell_session notify_when_done). */
   private tellOnArrival = false;
   private readonly onConversation: (entry: ConversationEntry) => void;
+  private readonly direction: DirectionCaps | null;
   /** The user's words awaiting the voice agent's reply, numbered so a stale check can tell. */
   private pendingUserWords: { text: string; seq: number } | null = null;
   private userTurnSeq = 0;
@@ -433,6 +437,7 @@ export class VoiceAgentLink {
     this.startedAt = this.now();
     const conversationQuiet = options.conversationQuiet;
     this.onConversation = options.onConversation ?? (() => {});
+    this.direction = options.direction ?? null;
     this.inbox = new SessionInbox({
       logger: this.logger,
       quiet: () => !this.voiceAgentBusy && (conversationQuiet?.() ?? true),
@@ -533,6 +538,12 @@ export class VoiceAgentLink {
   }
 
   /** Preferences and the memory index, read now, for the next input (no restart to change). */
+  /** The whole preferences file (the per-input copy is capped), for the direction policy. */
+  async readPreferences(): Promise<string | undefined> {
+    if (!this.home) return undefined;
+    return this.home.read(PREFERENCES_FILE).catch(() => undefined);
+  }
+
   async loadHome(): Promise<{ preferences: string; index: string } | undefined> {
     if (!this.home) return undefined;
     try {
@@ -636,7 +647,10 @@ export class VoiceAgentLink {
       cwd: subject.cwd,
       title: "Voice",
       internal: true,
-      systemPrompt: buildVoiceAgentSystemPrompt({ sessionTitle: subject.title }),
+      systemPrompt: buildVoiceAgentSystemPrompt({
+        sessionTitle: subject.title,
+        direction: this.direction,
+      }),
       // Its tools are few and always needed: no ToolSearch round trip before the first speak.
       eagerPaseoTools: true,
       ...(this.settings.model ? { model: this.settings.model } : {}),
@@ -1082,7 +1096,11 @@ export class VoiceAgentLink {
     const user = this.pendingUserWords;
     if (!user) return;
     this.pendingUserWords = null;
-    const voice = [...turn.looked.values(), spoke ? [...turn.spoken.values()].join(" ") : reply]
+    const voice = [
+      ...turn.looked.values(),
+      // What the user heard: delivery tags (directed speech) are not part of it.
+      plainText(spoke ? [...turn.spoken.values()].join(" ") : reply, this.direction),
+    ]
       .filter(Boolean)
       .join(" ");
     const exchange: DelegationExchange = { history: [...this.exchanges], user: user.text, voice };

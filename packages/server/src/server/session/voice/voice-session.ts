@@ -30,6 +30,15 @@ import { TurnLatencyRecorder } from "./turn-latency.js";
 import { EchoGuard } from "./echo-guard.js";
 import { PlaybackJournal, summarizePlayback, type PlaybackReport } from "./playback-journal.js";
 import { ConversationJournal } from "./conversation-journal.js";
+import {
+  DEFAULT_DIRECTION_POLICY,
+  directedForTts,
+  parseDirectedText,
+  parseDirectionPolicy,
+  plainText,
+  type DirectionCaps,
+  type DirectionPolicy,
+} from "./directed-text.js";
 import type { TurnDeciderSettings } from "./turn-decider.js";
 import type { SpeakerVerdict, VoiceLockConfig } from "./voice-lock.js";
 import { VoiceAgentLink, type VoiceAgentHost, type VoiceAgentSettings } from "./voice-agent.js";
@@ -263,6 +272,10 @@ export class VoiceSession {
   private readonly conversationJournalDir: string | null;
   /** The voice conversation of the session agent in voice mode, for the Voice tab. */
   private conversation: ConversationJournal | null = null;
+  /** The TTS model's delivery tags, read when voice mode turns on (null: none, tags stripped). */
+  private directionCaps: DirectionCaps | null = null;
+  /** The operator's "Voice direction" preferences, read with each spoken input. */
+  private directionPolicy: DirectionPolicy = DEFAULT_DIRECTION_POLICY;
   /** The last delivered final was assembled from partials (its final came too late). */
   private finalFromPartials = false;
   /** The speech being captured scored as not the operator's voice (voice lock, mid-turn). */
@@ -336,17 +349,18 @@ export class VoiceSession {
       : null;
     this.conversationJournalDir = options.conversationJournalDir ?? null;
     this.speech = new SpeechQueue({
-      play: (text, signal, onHeard, style) =>
+      play: (text, signal, onHeard, style, ttsText) =>
         this.playHeardByEchoGuard(text, () =>
           this.ttsManager.generateAndWaitForPlayback(
-            text,
+            ttsText ?? text,
             (msg) => {
               if (msg.type === "audio_output") this.latency.audioSent();
               this.emit(msg);
             },
             signal,
             true,
-            onHeard,
+            // The heard prefix is of the TTS text; what the user heard has no tags.
+            ttsText ? (prefix) => onHeard(plainText(prefix, this.directionCaps)) : onHeard,
             style,
           ),
         ),
@@ -708,10 +722,18 @@ export class VoiceSession {
     if (!options || !settings?.enabled) return null;
     await this.host.loadAgent(agentId);
     if (this.closed) throw new Error("Voice source is closed");
+    // Before the voice agent exists: its prompt teaches the tags only if the voice takes them.
+    this.directionCaps = await this.ttsManager.directionCaps();
+    if (this.directionCaps)
+      this.sessionLogger.info(
+        { categories: Object.keys(this.directionCaps.categories) },
+        "voice_direction.caps",
+      );
     const link = new VoiceAgentLink({
       host: options.host,
       logger: this.sessionLogger,
       settings,
+      direction: this.directionCaps,
       sessionAgentId: agentId,
       voiceAgentId: options.createAgentId?.() ?? uuidv4(),
       ...(options.homeDir ? { homeDir: options.homeDir } : {}),
@@ -721,8 +743,14 @@ export class VoiceSession {
       speakUnspokenReply: (text) => {
         this.latency.spoke();
         this.speakCount += 1;
-        this.conversation?.append({ kind: "voice", text });
-        this.speech.enqueue(text);
+        const parsed = parseDirectedText(text, this.directionCaps, this.directionPolicy);
+        this.conversation?.append({ kind: "voice", text: parsed.plain });
+        this.speech.enqueue(
+          parsed.plain,
+          "normal",
+          undefined,
+          directedForTts(parsed, this.directionCaps, undefined, this.directionPolicy),
+        );
       },
     });
     this.registerVoiceBridgeForAgent(link.voiceAgentId, {
@@ -732,6 +760,8 @@ export class VoiceSession {
     });
     try {
       await link.start();
+      // The operator's direction preferences apply from the first reply, not the first input.
+      this.directionPolicy = parseDirectionPolicy(await link.readPreferences());
     } catch (error) {
       this.unregisterVoiceSpeakHandler?.(link.voiceAgentId);
       this.unregisterVoiceCallerContext?.(link.voiceAgentId);
@@ -822,6 +852,7 @@ export class VoiceSession {
     const sessionInbox = link.inboxForInput();
     const sessionStatus = link.statusLine();
     const home = await link.loadHome();
+    this.directionPolicy = parseDirectionPolicy(await link.readPreferences());
     const sessionContext = await link.takeSessionContext().catch(() => undefined);
     return {
       ...(sessionContext ? { sessionContext } : {}),
@@ -1707,8 +1738,16 @@ export class VoiceSession {
       );
       this.latency.spoke();
       this.speakCount += 1;
-      this.conversation?.append({ kind: "voice", text });
-      return this.speech.enqueue(text, this.voiceAgentLink?.currentSpeechPriority(), style);
+      const parsed = parseDirectedText(text, this.directionCaps, this.directionPolicy);
+      if (parsed.dropped.length)
+        this.sessionLogger.info({ dropped: parsed.dropped }, "voice_direction.dropped");
+      this.conversation?.append({ kind: "voice", text: parsed.plain });
+      return this.speech.enqueue(
+        parsed.plain,
+        this.voiceAgentLink?.currentSpeechPriority(),
+        style,
+        directedForTts(parsed, this.directionCaps, style, this.directionPolicy),
+      );
     });
 
     this.registerVoiceCallerContext?.(agentId, context);

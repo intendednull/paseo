@@ -1,3 +1,6 @@
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { Readable } from "node:stream";
 import type { VoiceSpeakHandler } from "../../voice-types.js";
 import { EventEmitter } from "node:events";
@@ -11,6 +14,7 @@ import { DEFAULT_VOICE_AGENT_SETTINGS, type VoiceAgentHost } from "./voice-agent
 import { DEFAULT_TURN_DECIDER_SETTINGS } from "./turn-decider.js";
 import type { ManagedAgent } from "../../agent/agent-manager.js";
 import type { AgentStreamEvent } from "../../agent/agent-sdk-types.js";
+import { parseDirectionCaps } from "../../speech/direction-caps.js";
 import type { SessionOutboundMessage } from "../../messages.js";
 import type {
   SpeechToTextProvider,
@@ -99,6 +103,7 @@ function createVoiceSession(
   voiceAgent?: VoiceSessionOptions["voiceAgent"],
   turnDecider?: VoiceSessionOptions["turnDecider"],
   voiceLock?: VoiceSessionOptions["voiceLock"],
+  overrides: Partial<VoiceSessionOptions> = {},
 ) {
   let speakHandler: VoiceSpeakHandler | undefined;
   const speakHandlers = new Map<string, VoiceSpeakHandler>();
@@ -134,6 +139,7 @@ function createVoiceSession(
     ...(voiceAgent ? { voiceAgent } : {}),
     ...(turnDecider ? { turnDecider } : {}),
     ...(voiceLock ? { voiceLock } : {}),
+    ...overrides,
   });
   return {
     voiceSession,
@@ -1001,5 +1007,114 @@ describe("VoiceSession voice lock", () => {
     await new Promise((resolve) => setTimeout(resolve, 300));
     expect(bargeInStates(setup.host)).toEqual(["pending"]);
     await setup.voiceSession.cleanup();
+  });
+});
+
+describe("VoiceSession directed speech", () => {
+  test("the voice gets its delivery tags; the journal never does", async () => {
+    const root = await mkdtemp(join(tmpdir(), "voice-directed-"));
+    try {
+      const said: string[] = [];
+      const tts: TextToSpeechProvider = {
+        async synthesizeSpeech(text) {
+          said.push(text);
+          return { stream: Readable.from([PCM_SECOND]), format: "pcm;rate=24000" };
+        },
+        async directionCaps() {
+          return parseDirectionCaps({
+            open: "<|",
+            close: "|>",
+            categories: {
+              emotion: { values: ["happy"], placement: "sentence_start" },
+              prosody: { values: ["pause"], value_placement: { pause: "inline" } },
+            },
+          });
+        },
+      };
+      const voiceAgent = createVoiceAgentHost();
+      const setup = createVoiceSession(tts, voiceAgent.options, undefined, undefined, {
+        conversationJournalDir: root,
+      });
+      await setup.voiceSession.handleSetVoiceMode(true, VOICE_AGENT_ID, "req-1", {
+        voiceAgent: true,
+      });
+      await setup.speakHandlers.get(SPOKEN_VOICE_AGENT_ID)!({
+        text: "<|emotion:happy|>Done.<|prosody:pause|> Want the details? <|mood:odd|>",
+        callerAgentId: SPOKEN_VOICE_AGENT_ID,
+      });
+      await vi.waitFor(() => expect(said).toHaveLength(1));
+      expect(said[0]).toBe("<|emotion:happy|>Done.<|prosody:pause|> Want the details?");
+      await setup.voiceSession.cleanup();
+
+      const dir = join(root, VOICE_AGENT_ID);
+      const voiceTexts = async () => {
+        const days = (await readdir(dir).catch(() => [])).filter((name) => name.endsWith(".jsonl"));
+        if (!days.length) return [];
+        const lines = (await readFile(join(dir, days[0]!), "utf8")).trim().split("\n");
+        return lines
+          .map((line) => JSON.parse(line) as { kind: string; text?: string })
+          .filter((entry) => entry.kind === "voice")
+          .map((entry) => entry.text);
+      };
+      await vi.waitFor(async () => expect(await voiceTexts()).toEqual(["Done. Want the details?"]));
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("VoiceSession direction preferences", () => {
+  async function sayWithPreferences(preferences: string | null) {
+    const root = await mkdtemp(join(tmpdir(), "voice-direction-prefs-"));
+    const homeDir = join(root, "agent-home");
+    if (preferences !== null) {
+      await mkdir(homeDir, { recursive: true });
+      await writeFile(join(homeDir, "preferences.md"), preferences);
+    }
+    const said: string[] = [];
+    const tts: TextToSpeechProvider = {
+      async synthesizeSpeech(text) {
+        said.push(text);
+        return { stream: Readable.from([PCM_SECOND]), format: "pcm;rate=24000" };
+      },
+      async directionCaps() {
+        return parseDirectionCaps({
+          open: "<|",
+          close: "|>",
+          categories: {
+            emotion: { values: ["amusement"], placement: "sentence_start" },
+            sfx: { values: ["laughter"], placement: "inline", attach: "onomatopoeia" },
+          },
+        });
+      },
+    };
+    const voiceAgent = createVoiceAgentHost();
+    const setup = createVoiceSession(tts, { ...voiceAgent.options, homeDir });
+    try {
+      await setup.voiceSession.handleSetVoiceMode(true, VOICE_AGENT_ID, "req-1", {
+        voiceAgent: true,
+      });
+      await setup.speakHandlers.get(SPOKEN_VOICE_AGENT_ID)!({
+        text: "<|emotion:amusement|>Sure. <|sfx:laughter|>Haha, fine.",
+        callerAgentId: SPOKEN_VOICE_AGENT_ID,
+      });
+      await vi.waitFor(() => expect(said).toHaveLength(1));
+      return said[0];
+    } finally {
+      await setup.voiceSession.cleanup();
+      await rm(root, { recursive: true, force: true });
+    }
+  }
+
+  test("the seeded defaults send no sound effects", async () => {
+    expect(await sayWithPreferences(null)).toBe("<|emotion:amusement|>Sure. Haha, fine.");
+  });
+
+  test("the operator turns sound effects on and avoids an emotion", async () => {
+    expect(
+      await sayWithPreferences(
+        "# How I talk\n\n## Voice direction\n- Sound effects: on\n- Avoid: amusement\n",
+      ),
+    ).toBe("Sure. <|sfx:laughter|>Haha, fine.");
   });
 });

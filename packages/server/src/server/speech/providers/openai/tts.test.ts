@@ -1,3 +1,5 @@
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import pino from "pino";
 import { afterEach, describe, expect, test, vi } from "vitest";
 
@@ -72,5 +74,50 @@ describe("OpenAITTS", () => {
     expect(speechCreateMock.mock.calls[0]?.[0]).toMatchObject({ instructions: "warm, upbeat" });
     await provider.synthesizeSpeech("Plain.");
     expect(speechCreateMock.mock.calls[1]?.[0]).not.toHaveProperty("instructions");
+  });
+
+  test("reads the model's direction caps from <baseUrl>/models, and none from anything else", async () => {
+    let requests = 0;
+    const server = createServer((request, response) => {
+      requests += 1;
+      response.setHeader("Content-Type", "application/json");
+      response.end(
+        JSON.stringify({
+          data: [
+            { id: "sohee", object: "model" },
+            {
+              id: "higgs",
+              object: "model",
+              direction: {
+                open: "<|",
+                close: "|>",
+                separator: ":",
+                categories: { emotion: { values: ["happy"], placement: "start" } },
+              },
+            },
+          ],
+        }),
+      );
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1`;
+    try {
+      const logger = pino({ level: "silent" });
+      const higgs = new OpenAITTS({ apiKey: "k", baseUrl, model: "higgs" }, logger);
+      expect(await higgs.directionCaps()).toMatchObject({
+        open: "<|",
+        close: "|>",
+        separator: ":",
+        categories: { emotion: { values: ["happy"], placement: "sentence_start" } },
+      });
+      await higgs.directionCaps(); // cached
+      expect(requests).toBe(1);
+      const sohee = new OpenAITTS({ apiKey: "k", baseUrl, model: "sohee" }, logger);
+      expect(await sohee.directionCaps()).toBeNull();
+      const openai = new OpenAITTS({ apiKey: "k" }, logger);
+      expect(await openai.directionCaps()).toBeNull();
+    } finally {
+      server.close();
+    }
   });
 });

@@ -86,6 +86,12 @@ whose chat you are in, does the work. You never wait for the session's turn to e
   results it would rather you read land there as cards, each linked to its session. The
   conversation is kept on the daemon host for 30 days, under
   `~/.paseo/voice-journal/conversations/`.
+- With a voice that takes delivery tags (a voxswap model that advertises `direction` caps, such as
+  Higgs Audio v3's `<|emotion:happy|>`), the voice agent directs its own delivery, sparingly.
+  The tags reach only the voice; captions, the Voice tab and everything else show the words.
+  Voices without tags ignore them. Tune it in the "Voice direction" section of
+  `~/.paseo/voice/agent-home/preferences.md`, or just say so ("more expressive", "no sound
+  effects"): `Delivery tags`, `Sound effects` and `Avoid` there are enforced.
 - Permission requests and questions from the session come at once, since the session waits on
   your answer. Beyond that it says nothing unless you ask ("how's it going?", "what exactly did
   it change?").

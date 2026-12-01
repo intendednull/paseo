@@ -2,6 +2,11 @@ import type pino from "pino";
 import { OpenAI } from "openai";
 import { PassThrough, Readable } from "node:stream";
 import type { SpeechStreamResult, TextToSpeechProvider } from "../../speech-provider.js";
+import { parseDirectionCaps, type DirectionCaps } from "../../direction-caps.js";
+
+/** voxswap's caps change only with its config; re-read them at most this often. */
+const DIRECTION_CAPS_TTL_MS = 60_000;
+const DIRECTION_CAPS_TIMEOUT_MS = 2_000;
 
 export type { SpeechStreamResult };
 
@@ -47,6 +52,35 @@ export class OpenAITTS implements TextToSpeechProvider {
 
   public getConfig(): TTSConfig {
     return this.config;
+  }
+
+  private directionCache: { at: number; caps: DirectionCaps | null } | null = null;
+
+  /**
+   * The model's direction caps from `<baseUrl>/models` (voxswap adds `direction` to a model that
+   * takes inline delivery tags). OpenAI itself and any failure mean none.
+   */
+  public async directionCaps(): Promise<DirectionCaps | null> {
+    const cached = this.directionCache;
+    if (cached && Date.now() - cached.at < DIRECTION_CAPS_TTL_MS) return cached.caps;
+    let caps: DirectionCaps | null = null;
+    if (this.config.baseUrl) {
+      try {
+        const response = await fetch(`${this.config.baseUrl.replace(/\/+$/, "")}/models`, {
+          headers: { Authorization: `Bearer ${this.config.apiKey}` },
+          signal: AbortSignal.timeout(DIRECTION_CAPS_TIMEOUT_MS),
+        });
+        if (response.ok) {
+          const body = (await response.json()) as { data?: Array<Record<string, unknown>> };
+          const entry = body.data?.find((model) => model.id === this.config.model);
+          caps = parseDirectionCaps(entry?.direction);
+        }
+      } catch (error) {
+        this.logger.debug({ err: error }, "TTS direction caps unavailable");
+      }
+    }
+    this.directionCache = { at: Date.now(), caps };
+    return caps;
   }
 
   public async synthesizeSpeech(
