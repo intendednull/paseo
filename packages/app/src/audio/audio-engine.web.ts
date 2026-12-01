@@ -339,11 +339,11 @@ export function createAudioEngine(
           const normalized = Math.min(1, Math.max(0, rms * 2));
           callbacks.onVolumeLevel(normalized);
 
+          const pcm = resampleToPcm16(input, context.sampleRate, 16000);
           if (refs.muted) {
+            callbacks.onCaptureData(new Uint8Array(pcm.byteLength));
             return;
           }
-
-          const pcm = resampleToPcm16(input, context.sampleRate, 16000);
           callbacks.onCaptureData(new Uint8Array(pcm.buffer, pcm.byteOffset, pcm.byteLength));
         };
 

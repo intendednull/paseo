@@ -262,3 +262,31 @@ test("the next PCM chunk reaches the native player before the current one runs o
     vi.useRealTimers();
   }
 });
+
+// Muting must not stop the stream: the daemon's turn detector ends a turn only on audio, so a
+// mute mid-turn held the voice agent's replies until the user unmuted (2026-12-01).
+test("muted capture delivers silence of the same length, then the mic again", async () => {
+  const fake = fakeTwoWayAudio();
+  let emitMicrophoneData: ((event: { data: Uint8Array }) => void) | null = null;
+  fake.native.addExpoTwoWayAudioEventListener = ((
+    event: string,
+    listener: (event: { data: Uint8Array }) => void,
+  ) => {
+    if (event === "onMicrophoneData") emitMicrophoneData = listener;
+    return { remove() {} };
+  }) as NativeAudioEngineDeps["native"]["addExpoTwoWayAudioEventListener"];
+  const captured: Uint8Array[] = [];
+  const engine = createNativeAudioEngine(deps(fake.native), {
+    onCaptureData: (pcm) => captured.push(pcm),
+    onVolumeLevel() {},
+  });
+  await engine.startCapture();
+  const speech = new Uint8Array([1, 2, 3, 4]);
+
+  expect(engine.toggleMute()).toBe(true);
+  emitMicrophoneData!({ data: speech });
+  expect(engine.toggleMute()).toBe(false);
+  emitMicrophoneData!({ data: speech });
+
+  expect(captured).toEqual([new Uint8Array(4), speech]);
+});
