@@ -129,6 +129,51 @@ describe("voice runtime", () => {
     expect(runtime.getSnapshot().phase).toBe("waiting");
   });
 
+  it("sends silence while muted so the daemon's turn still ends, and the mic once unmuted", async () => {
+    const adapter = createSessionAdapter();
+    const engine = createAudioEngineMock();
+    let muted = false;
+    engine.toggleMute = vi.fn(() => (muted = !muted));
+    engine.isMuted = vi.fn(() => muted);
+    const { runtime } = createRuntime({ engine });
+    runtime.registerSession(adapter);
+    await runtime.startVoice("server-1", "agent-1");
+    const speech = new Uint8Array([7, 7, 7, 7]);
+
+    runtime.toggleMute();
+    runtime.handleCapturePcm(speech);
+    expect(runtime.getSnapshot().isMuted).toBe(true);
+    expect(adapter.sendVoiceAudioChunk).toHaveBeenLastCalledWith(
+      Buffer.from(new Uint8Array(4)).toString("base64"),
+      "audio/pcm;rate=16000;bits=16",
+    );
+
+    runtime.toggleMute();
+    runtime.handleCapturePcm(speech);
+    expect(adapter.sendVoiceAudioChunk).toHaveBeenLastCalledWith(
+      Buffer.from(speech).toString("base64"),
+      "audio/pcm;rate=16000;bits=16",
+    );
+    expect(adapter.sendVoiceAudioChunk).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps playing replies while muted", async () => {
+    const adapter = createSessionAdapter();
+    const { runtime, engine } = createRuntime();
+    runtime.registerSession(adapter);
+    await runtime.startVoice("server-1", "agent-1");
+
+    runtime.toggleMute();
+    runtime.handleAudioOutput(
+      "server-1",
+      createAudioPayload({ id: "a-0", groupId: "g", chunkIndex: 0, isLastChunk: true }),
+    );
+    await vi.runAllTimersAsync();
+
+    expect(engine.play).toHaveBeenCalledWith(expect.objectContaining({ type: SEGMENT_MIME_TYPE }));
+    expect(adapter.audioPlayed).toHaveBeenCalledWith("a-0");
+  });
+
   it("moves from listening to playing on the first assistant audio", async () => {
     const adapter = createSessionAdapter();
     const { runtime, engine: _engine } = createRuntime();

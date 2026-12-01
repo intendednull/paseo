@@ -109,11 +109,10 @@ export function createNativeAudioEngine(
   const microphoneSubscription = native.addExpoTwoWayAudioEventListener(
     "onMicrophoneData",
     (event: { data: Uint8Array }) => {
-      if (!refs.captureActive || refs.muted) {
+      if (!refs.captureActive) {
         return;
       }
-      const pcm = event.data;
-      callbacks.onCaptureData(pcm);
+      callbacks.onCaptureData(refs.muted ? new Uint8Array(event.data.byteLength) : event.data);
     },
   );
   const volumeSubscription = native.addExpoTwoWayAudioEventListener(
