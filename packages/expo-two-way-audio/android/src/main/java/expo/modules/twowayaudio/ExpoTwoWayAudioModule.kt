@@ -15,6 +15,11 @@ class ExpoTwoWayAudioModule : Module() {
         private const val ON_RECORDING_CHANGE_EVENT = "onRecordingChange"
         private const val ON_AUDIO_INTERRUPTION_EVENT = "onAudioInterruption"
         var audioEngine: AudioEngine? = null
+        /**
+         * A voice call's foreground service holds the microphone: capture and playback go on
+         * while the activity is paused (app in the background, screen off).
+         */
+        @Volatile var keepRunningInBackground = false
     }
 
     override fun definition() = ModuleDefinition {
@@ -35,6 +40,11 @@ class ExpoTwoWayAudioModule : Module() {
 
          Function("releaseAudioSession") {
              audioEngine?.releaseAudioSession()
+             null
+         }
+
+         Function("setBackgroundCapture") { enabled: Boolean ->
+             keepRunningInBackground = enabled
              null
          }
 
