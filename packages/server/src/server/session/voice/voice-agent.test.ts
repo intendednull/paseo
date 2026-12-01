@@ -11,6 +11,7 @@ import {
   DEFAULT_VOICE_AGENT_SETTINGS,
   VoiceAgentLink,
   describePermissionRequest,
+  noNewsReason,
   type VoiceAgentHost,
   type VoiceAgentNotificationEvent,
   type VoiceAgentSettings,
@@ -165,6 +166,7 @@ describe("VoiceAgentLink", () => {
         "mcp__paseo__show_on_screen",
         "mcp__paseo__send_to_operator",
         "mcp__paseo__inbox_read",
+        "mcp__paseo__stay_silent",
         "mcp__paseo__home_list",
         "mcp__paseo__home_read",
         "mcp__paseo__home_write",
@@ -751,6 +753,145 @@ describe("VoiceAgentLink", () => {
     expect(link.inboxForInput()).toContain("vxlan0");
     await expect(link.bridge.inboxRead([1])).resolves.toEqual({ read: 1, left: 0 });
     expect(link.inboxForInput()).toBeUndefined();
+    await link.dispose();
+  });
+
+  test("a session reply with nothing new in it: a bare ack or a repeat of its own message", () => {
+    expect(noNewsReason("Noted.", [])).toBe("ack");
+    expect(noNewsReason("Got it, thanks!", [])).toBe("ack");
+    // "Done." after a request, or a short verdict, is the news itself.
+    expect(noNewsReason("Done.", [])).toBeNull();
+    expect(noNewsReason("Soak passed.", [])).toBeNull();
+    const summary = "Inbox summary: the parser fix landed, tests are green, and the PR is ready.";
+    expect(noNewsReason("The parser fix landed, tests are green", [summary])).toBe("repeat");
+    expect(
+      noNewsReason("Inbox summary: parser fix landed, tests green, and the PR is ready.", [
+        summary,
+      ]),
+    ).toBe("repeat");
+    expect(noNewsReason("The deploy failed on the migration step.", [summary])).toBeNull();
+    expect(noNewsReason(null, [summary])).toBeNull();
+  });
+
+  test("a finish that repeats the session's message or only acks is read without a heads-up", async () => {
+    const entries: Array<Record<string, unknown>> = [];
+    let quiet = true;
+    let now = 0;
+    const timers: Array<{ at: number; run: () => void }> = [];
+    const advance = (ms: number) => {
+      for (const end = now + ms; now < end; ) {
+        now += 50;
+        for (const timer of timers.splice(0)) {
+          if (timer.at <= now) timer.run();
+          else timers.push(timer);
+        }
+      }
+    };
+    const fake = createHost();
+    const link = new VoiceAgentLink({
+      host: fake.host,
+      logger: pino({ level: "silent" }),
+      settings: DEFAULT_VOICE_AGENT_SETTINGS,
+      sessionAgentId: SESSION_ID,
+      voiceAgentId: VOICE_ID,
+      onConversation: (entry) => entries.push(entry),
+      conversationQuiet: () => quiet,
+      now: () => now,
+      schedule: (run, ms) => {
+        const timer = { at: now + ms, run };
+        timers.push(timer);
+        return () => timers.splice(timers.indexOf(timer), 1);
+      },
+    });
+    await link.start();
+    await settle();
+    fake.notifications.splice(0);
+    const summary = "The parser fix landed, tests are green, and the PR is ready for review.";
+    const fromSession = (text: string): AgentStreamEvent => ({
+      type: "timeline",
+      provider: "claude",
+      item: {
+        type: "tool_call",
+        callId: `m-${text.length}`,
+        name: "agent_message",
+        status: "completed",
+        error: null,
+        detail: { type: "unknown", input: null, output: null },
+        agentMessage: { event: "message", sender: { id: SESSION_ID }, text },
+      },
+    });
+    fake.emit(SESSION_ID, { type: "turn_started", provider: "claude" });
+    fake.emit(VOICE_ID, { type: "turn_started", provider: "claude" });
+    fake.emit(VOICE_ID, fromSession(summary));
+    fake.emit(VOICE_ID, { type: "turn_completed", provider: "claude" });
+    fake.state.lastReply = "Parser fix landed, tests are green; the PR is ready for review.";
+    fake.emit(SESSION_ID, { type: "turn_completed", provider: "claude" });
+    await settle();
+    fake.state.lastReply = "Noted, thanks.";
+    fake.emit(SESSION_ID, { type: "turn_started", provider: "claude" });
+    fake.emit(SESSION_ID, { type: "turn_completed", provider: "claude" });
+    await settle();
+    advance(5_000);
+    expect(fake.notifications).toEqual([]);
+    expect(link.inboxForInput()).toBeUndefined();
+    expect(entries.filter((entry) => entry.kind === "inbox")).toEqual([
+      expect.objectContaining({ event: "auto-read", reason: "repeat" }),
+      expect.objectContaining({ event: "auto-read", reason: "ack", headline: "Noted, thanks." }),
+    ]);
+
+    // News still waits in the inbox and gets its heads-up.
+    fake.state.lastReply = "The deploy failed on the migration step.";
+    fake.emit(SESSION_ID, { type: "turn_started", provider: "claude" });
+    fake.emit(SESSION_ID, { type: "turn_completed", provider: "claude" });
+    await settle();
+    quiet = true;
+    advance(2_000);
+    expect(fake.notifications).toHaveLength(1);
+    expect(link.inboxForInput()).toContain("migration step");
+    await link.dispose();
+  });
+
+  test("stay_silent and a bare silence marker speak and show nothing, and leave a silent line", async () => {
+    const entries: Array<Record<string, unknown>> = [];
+    const fake = createHost();
+    const spoken: string[] = [];
+    const link = new VoiceAgentLink({
+      host: fake.host,
+      logger: pino({ level: "silent" }),
+      settings: DEFAULT_VOICE_AGENT_SETTINGS,
+      sessionAgentId: SESSION_ID,
+      voiceAgentId: VOICE_ID,
+      onConversation: (entry) => entries.push(entry),
+      speakUnspokenReply: (text) => spoken.push(text),
+    });
+    await link.start();
+    await settle();
+    const turn = (...items: AgentTimelineItem[]) => {
+      fake.emit(VOICE_ID, { type: "turn_started", provider: "claude" });
+      for (const item of items) fake.emit(VOICE_ID, { type: "timeline", provider: "claude", item });
+      fake.emit(VOICE_ID, { type: "turn_completed", provider: "claude" });
+    };
+    const said = (text: string): AgentTimelineItem => ({ type: "assistant_message", text });
+    turn(said("ready")); // the warm-up
+    turn(
+      {
+        type: "tool_call",
+        callId: "q1",
+        name: "mcp__paseo__stay_silent",
+        status: "completed",
+        error: null,
+        detail: { type: "unknown", input: { reason: "bare ack" }, output: null },
+      },
+      said("Staying quiet, nothing new."),
+    );
+    await link.bridge.staySilent("bare ack");
+    turn(said("."));
+    turn(said("Something new."));
+    expect(spoken).toEqual(["Something new."]);
+    expect(entries.filter((entry) => entry.kind === "silent")).toEqual([
+      { kind: "silent", reason: "bare ack" },
+      { kind: "silent", reason: "marker" },
+    ]);
     await link.dispose();
   });
 

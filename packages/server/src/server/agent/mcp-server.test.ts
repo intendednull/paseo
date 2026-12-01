@@ -8177,6 +8177,7 @@ describe("speak MCP tool", () => {
       "show_on_screen",
       "send_to_operator",
       "inbox_read",
+      "stay_silent",
     ]) {
       expect(lookupTool(server, name), name).toBeDefined();
     }

@@ -37,6 +37,14 @@ async function seedConversation(agentId: string): Promise<string> {
         via: "send_to_operator",
         session: { agentId, title: "Voice transcript" },
       }),
+      line(7, {
+        kind: "inbox",
+        event: "auto-read",
+        ids: [2],
+        headline: "Noted, thanks.",
+        reason: "ack",
+      }),
+      line(8, { kind: "silent", reason: "nothing new" }),
     ].join(""),
   );
   await writeFile(
@@ -80,11 +88,16 @@ test.describe("Voice transcript panel", () => {
         await expect(page.getByText("Soak log")).toBeVisible();
         await expect(page.getByText("From session Voice transcript")).toBeVisible();
         await expect(page.getByText(/and the next one/)).toBeVisible();
+        // Nothing-new items and chosen silence show as dim lines, not as speech.
+        await expect(
+          page.getByText(/Noted, thanks\. \(nothing new: ack, not said\)/),
+        ).toBeVisible();
+        await expect(page.getByText(/voice stayed silent \(nothing new\)/)).toBeVisible();
         await page.screenshot({
           path: testInfo.outputPath(`voice-transcript-${viewport.name}.png`),
         });
 
-        await appendFile(file, line(7, { kind: "voice", text: "Soak passed, want the details?" }));
+        await appendFile(file, line(9, { kind: "voice", text: "Soak passed, want the details?" }));
         await expect(page.getByText("Soak passed, want the details?")).toBeVisible({
           timeout: 10_000,
         });

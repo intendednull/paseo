@@ -203,7 +203,7 @@ function normalizeForDuplicate(message: string): string {
  * item added nothing new (operator, 2026-12-01), so it is not spoken.
  */
 const SILENT_REPLY =
-  /^[\s([<*_.-]*(silent|silence|no reply|no response|nothing (new|to say))[\s)\]>*_./-]*$/i;
+  /^[\s([<*_.…-]*((silent|silence|no reply|no response|nothing (new|to say))[\s)\]>*_./…-]*)?$/i;
 
 const DELEGATING_TOOLS = new Set(["tell_session", "answer_permission", "stop_session"]);
 
@@ -218,6 +218,8 @@ interface VoiceTurn {
   delegated: boolean;
   /** Timing, logged as `voice_agent.turn_timing`: the first timeline item stands in for the
    * first token (providers report whole items), and the first speak for the first sentence. */
+  /** The voice agent called stay_silent: speak and show nothing for this turn. */
+  silent: string | null;
   startedAt: number;
   firstItemAt: number | null;
   firstItemType: string | null;
@@ -231,6 +233,7 @@ function newVoiceTurn(): VoiceTurn {
     looked: new Map(),
     text: [],
     delegated: false,
+    silent: null,
     startedAt: Date.now(),
     firstItemAt: null,
     firstItemType: null,
@@ -254,6 +257,7 @@ function recordVoiceTurnItem(turn: VoiceTurn, item: AgentTimelineItem): void {
   }
   const bare = item.name.trim().replace(/^mcp__paseo__/, "");
   if (DELEGATING_TOOLS.has(bare)) turn.delegated = true;
+  if (bare === "stay_silent") turn.silent ??= silentReason(item.detail);
   if (bare === "speak") {
     turn.spoken.set(item.callId, speakText(item.detail));
     turn.firstSpeakAt ??= Date.now();
@@ -261,6 +265,59 @@ function recordVoiceTurnItem(turn: VoiceTurn, item: AgentTimelineItem): void {
   if (item.detail.type === "read") turn.looked.set(item.callId, `[read ${item.detail.filePath}]`);
   if (item.detail.type === "search")
     turn.looked.set(item.callId, `[searched ${item.detail.query}]`);
+}
+
+function silentReason(detail: ToolCallDetail): string {
+  if (detail.type !== "unknown") return "";
+  const input = detail.input as { reason?: unknown } | null;
+  return typeof input?.reason === "string" ? input.reason : "";
+}
+
+/**
+ * Words a bare acknowledgement is made of ("Noted.", "Got it, thanks."). "Done" and "yes" are not
+ * among them: "Done." after a request is the news the user is waiting for.
+ */
+const ACK_WORDS = new Set(
+  "ok okay k noted thanks thank you ack acknowledged understood got it will do roger sure sounds good on sent cheers".split(
+    " ",
+  ),
+);
+
+function normalise(text: string): string {
+  return text
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\s]/gu, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function wordSet(text: string): Set<string> {
+  return new Set(normalise(text).split(" ").filter(Boolean));
+}
+
+/** Share of distinct words two texts have in common (Jaccard). */
+function overlap(a: Set<string>, b: Set<string>): number {
+  let shared = 0;
+  for (const word of a) if (b.has(word)) shared += 1;
+  const union = a.size + b.size - shared;
+  return union > 0 ? shared / union : 0;
+}
+
+/**
+ * Why a session reply adds nothing new, if it doesn't: a bare ack (at most four words, all ack
+ * words), or a repeat of a message the session already sent the voice agent this turn (contained
+ * in it, or 80% of its words shared).
+ */
+export function noNewsReason(reply: string | null, messages: string[]): "ack" | "repeat" | null {
+  const plain = normalise(reply ?? "");
+  if (!plain) return null;
+  const replyWords = plain.split(" ");
+  if (replyWords.length <= 4 && replyWords.every((word) => ACK_WORDS.has(word))) return "ack";
+  const words = wordSet(plain);
+  const repeated = messages.some(
+    (message) => normalise(message).includes(plain) || overlap(words, wordSet(message)) >= 0.8,
+  );
+  return repeated ? "repeat" : null;
 }
 
 function speakText(detail: ToolCallDetail): string {
@@ -440,6 +497,10 @@ export class VoiceAgentLink {
   private voiceAgentBusy = false;
   /** The user asked to hear the next result the moment it lands (tell_session notify_when_done). */
   private tellOnArrival = false;
+  /** Texts this link sent the voice agent as the session, to tell them from the session's own. */
+  private readonly harnessSent: string[] = [];
+  /** Messages the session agent itself sent the voice agent during its current turn. */
+  private sessionMessages: string[] = [];
   private readonly onConversation: (entry: ConversationEntry) => void;
   private readonly direction: DirectionCaps | null;
   /** The user's words awaiting the voice agent's reply, numbered so a stale check can tell. */
@@ -506,6 +567,11 @@ export class VoiceAgentLink {
       return this.sendTell(message, when);
     },
     inboxRead: async (ids) => this.inbox.markRead(ids?.length ? ids : undefined),
+    staySilent: async (reason) => {
+      this.logger.info({ reason: reason ?? null }, "voice_agent.silent");
+      this.onConversation({ kind: "silent", ...(reason ? { reason } : {}) });
+      return { silent: true };
+    },
     getSessionStatus: () => this.sessionStatus(),
     getSessionActivity: (limit) =>
       this.host.getActivity(this.sessionAgentId, limit ?? DEFAULT_ACTIVITY_ENTRIES),
@@ -942,6 +1008,7 @@ export class VoiceAgentLink {
       ? `<typed-to-session note="the user typed these straight to the session; it has them">\n${typed}\n</typed-to-session>\n${text}`
       : text;
     try {
+      this.rememberSent(withTyped);
       this.host.notify({
         recipientId: this.voiceAgentId,
         senderId: this.sessionAgentId,
@@ -964,6 +1031,7 @@ export class VoiceAgentLink {
     switch (event.type) {
       case "turn_started":
         this.lastProgressAt = this.now();
+        this.sessionMessages = [];
         return;
       case "turn_completed":
         void this.relayFinish();
@@ -1006,6 +1074,9 @@ export class VoiceAgentLink {
   private async relayFinish(): Promise<void> {
     const reply = await this.host.getLastAssistantMessage(this.sessionAgentId).catch(() => null);
     this.lastProgressText = null;
+    // Asked to hear it the moment it's done: even a bare "Done." is worth saying.
+    const noNews = this.tellOnArrival ? null : noNewsReason(reply, this.sessionMessages);
+    this.sessionMessages = [];
     this.relayResult(
       "finished",
       "The session agent finished its turn.",
@@ -1013,6 +1084,7 @@ export class VoiceAgentLink {
       reply
         ? `Its full reply, for detail only:\n<reply>\n${clip(reply, REPLY_LIMIT)}\n</reply>`
         : null,
+      noNews,
     );
   }
 
@@ -1022,14 +1094,16 @@ export class VoiceAgentLink {
     lead: string,
     params: Parameters<SessionTurnRecorder["result"]>[0],
     detail: string | null = null,
+    noNews: string | null = null,
   ): void {
     const result = this.turn.result(params);
     this.lastResult = result;
-    this.queueResult(
-      event,
-      result.headline,
-      [lead, formatSessionResult(result), detail].filter(Boolean).join("\n"),
-    );
+    const text = [lead, formatSessionResult(result), detail].filter(Boolean).join("\n");
+    if (noNews && !this.disposed) {
+      this.inbox.autoRead(event, result.headline, text, noNews);
+      return;
+    }
+    this.queueResult(event, result.headline, text);
   }
 
   /**
@@ -1056,15 +1130,17 @@ export class VoiceAgentLink {
     if (this.disposed) return;
     const lines = items.map((item) => `- [${item.id}] ${item.event}: ${item.headline}`);
     try {
+      const text = [
+        `<session-inbox-heads-up>\n${lines.join("\n")}\n</session-inbox-heads-up>`,
+        "New from the session, waiting in your inbox. In one short line, say what came back and ask if they want it now. Don't read it out: it comes with their next words. If none of it is new (a repeat, a bare ack, a done already told), inbox_read those ids and call stay_silent.",
+      ].join("\n");
+      this.rememberSent(text);
       this.host.notify({
         recipientId: this.voiceAgentId,
         senderId: this.sessionAgentId,
         senderTitle: this.sessionTitle,
         event: "message",
-        text: [
-          `<session-inbox-heads-up>\n${lines.join("\n")}\n</session-inbox-heads-up>`,
-          "New from the session, waiting in your inbox. In one short line, say what came back and ask if they want it now. Don't read it out: it comes with their next words. If none of it is new (a repeat, a bare ack, a done already told), inbox_read those ids and end the turn with no text.",
-        ].join("\n"),
+        text,
       });
     } catch (error) {
       this.logger.warn({ err: error }, "Failed to give the voice agent its inbox heads-up");
@@ -1104,6 +1180,7 @@ export class VoiceAgentLink {
       return;
     }
     if (event.type === "timeline") {
+      this.noteSessionMessage(event.item);
       recordVoiceTurnItem(this.voiceTurn, event.item);
       return;
     }
@@ -1117,8 +1194,11 @@ export class VoiceAgentLink {
     this.logTurnTiming(turn);
     const reply = joinReplyText(turn.text);
     const spoke = turn.spoken.size > 0;
-    if (!spoke && reply && SILENT_REPLY.test(reply)) {
+    if (turn.silent !== null) {
+      // stay_silent: its bridge call already logged and journaled the silence.
+    } else if (!spoke && reply && SILENT_REPLY.test(reply)) {
       this.logger.info({ reply }, "voice_agent.silent");
+      this.onConversation({ kind: "silent", reason: "marker" });
     } else if (!spoke && reply && this.speakUnspokenReply) {
       this.logger.info(
         { textLength: reply.length },
@@ -1140,6 +1220,21 @@ export class VoiceAgentLink {
     this.exchanges.push({ user: user.text, voice });
     if (this.exchanges.length > 6) this.exchanges.shift();
     if (!turn.delegated) this.scheduleDelegationCheck(exchange, user.seq);
+  }
+
+  /** A message the session agent itself sent the voice agent (not one this link sent as it). */
+  private noteSessionMessage(item: AgentTimelineItem): void {
+    if (item.type !== "tool_call" || !item.agentMessage) return;
+    const { event, sender, text } = item.agentMessage;
+    if (event !== "message" || sender.id !== this.sessionAgentId) return;
+    if (this.harnessSent.some((sent) => sent === text || text.endsWith(sent))) return;
+    this.sessionMessages.push(text);
+    if (this.sessionMessages.length > 8) this.sessionMessages.shift();
+  }
+
+  private rememberSent(text: string): void {
+    this.harnessSent.push(text);
+    if (this.harnessSent.length > 16) this.harnessSent.shift();
   }
 
   private logTurnTiming(turn: VoiceTurn): void {
