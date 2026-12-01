@@ -168,6 +168,12 @@ export const en = {
       muteVoice: "Mute voice",
       dictation: "Dictation",
       interruptBeforeVoice: "Interrupt the agent before starting voice mode",
+      call: {
+        moveTitle: "Move the voice call?",
+        moveMessage: "Voice is on a call with another session. Move the call to this one?",
+        moveConfirm: "Move call",
+        moveCancel: "Cancel",
+      },
     },
     attachments: {
       addImage: "Add image",

@@ -172,6 +172,13 @@ export const fr: TranslationResources = {
       muteVoice: "Couper le micro",
       dictation: "Dictée",
       interruptBeforeVoice: "Interrompez l’agent avant de démarrer le mode vocal",
+      call: {
+        moveTitle: "Déplacer l’appel vocal ?",
+        moveMessage:
+          "La voix est en appel avec une autre session. Déplacer l’appel vers celle-ci ?",
+        moveConfirm: "Déplacer l’appel",
+        moveCancel: "Annuler",
+      },
     },
     attachments: {
       addImage: "Ajouter une image",
