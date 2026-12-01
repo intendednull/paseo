@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { wrapSpokenInput } from "./voice-config.js";
+import { buildVoiceAgentSystemPrompt, wrapSpokenInput } from "./voice-config.js";
 
 describe("wrapSpokenInput", () => {
   test("the operator-tone block follows the spoken input only when given", () => {
@@ -10,6 +10,17 @@ describe("wrapSpokenInput", () => {
     expect(lines.slice(0, 3)).toEqual(["<spoken-input>", "ship it", "</spoken-input>"]);
     expect(lines[3]).toMatch(
       /^<operator-tone note="[^"]+">upbeat \(0\.72\); laughed<\/operator-tone>$/,
+    );
+  });
+});
+
+describe("buildVoiceAgentSystemPrompt", () => {
+  test("silence is a valid answer to an item that adds nothing new", () => {
+    const prompt = buildVoiceAgentSystemPrompt({ sessionTitle: "Fix" });
+    expect(prompt).toContain("Saying nothing is a valid answer.");
+    expect(prompt).toContain("end your turn with no text at all");
+    expect(wrapSpokenInput("hi", { sessionInbox: "- [1] finished: done" })).toContain(
+      "one that adds nothing new, inbox_read without saying it",
     );
   });
 });

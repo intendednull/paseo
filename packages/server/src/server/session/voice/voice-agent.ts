@@ -198,6 +198,13 @@ function normalizeForDuplicate(message: string): string {
     .replace(/\s+/g, " ")
     .trim();
 }
+/**
+ * A reply that only marks staying silent ("(silent)", "[no reply]"): the voice agent decided an
+ * item added nothing new (operator, 2026-12-01), so it is not spoken.
+ */
+const SILENT_REPLY =
+  /^[\s([<*_.-]*(silent|silence|no reply|no response|nothing (new|to say))[\s)\]>*_./-]*$/i;
+
 const DELEGATING_TOOLS = new Set(["tell_session", "answer_permission", "stop_session"]);
 
 interface VoiceTurn {
@@ -1056,7 +1063,7 @@ export class VoiceAgentLink {
         event: "message",
         text: [
           `<session-inbox-heads-up>\n${lines.join("\n")}\n</session-inbox-heads-up>`,
-          "New from the session, waiting in your inbox. In one short line, say what came back and ask if they want it now. Don't read it out: it comes with their next words.",
+          "New from the session, waiting in your inbox. In one short line, say what came back and ask if they want it now. Don't read it out: it comes with their next words. If none of it is new (a repeat, a bare ack, a done already told), inbox_read those ids and end the turn with no text.",
         ].join("\n"),
       });
     } catch (error) {
@@ -1110,7 +1117,9 @@ export class VoiceAgentLink {
     this.logTurnTiming(turn);
     const reply = joinReplyText(turn.text);
     const spoke = turn.spoken.size > 0;
-    if (!spoke && reply && this.speakUnspokenReply) {
+    if (!spoke && reply && SILENT_REPLY.test(reply)) {
+      this.logger.info({ reply }, "voice_agent.silent");
+    } else if (!spoke && reply && this.speakUnspokenReply) {
       this.logger.info(
         { textLength: reply.length },
         "Voice agent replied without speak; speaking it",
