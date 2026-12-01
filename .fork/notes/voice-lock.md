@@ -24,6 +24,14 @@ its item's final, so completed items are remembered.
   final text. Dictation does not wait for verdicts.
 - `unknown` (under 1.5 s of speech, or no profile) fails open.
 
+Timing: a streaming final can come 1-50 ms after its commit, while scoring takes about 90 ms.
+- An enabled lock waits up to `waitMs` for the verdict.
+- Shadow never waits. A verdict that comes after its turn went out is logged on arrival, as
+  `voice_turn.voice_lock` with `late: true` and `wouldDrop`. Dictation keeps its STT stream open
+  500 ms after the final for this.
+- Before this fix, the live shadow logs showed every verdict as "missing" (voice lead,
+  2026-12-01).
+
 Settings: `features.voiceMode.voiceLock` and `features.dictation.voiceLock`, each
 `{enabled, waitMs}`. When off, every turn logs `voice_turn.voice_lock` / `dictation.voice_lock`
 with its verdicts and what the lock would have dropped.
