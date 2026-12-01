@@ -19,6 +19,18 @@ describe("PlaybackClock", () => {
     expect(clock.estimate(0, 0.8)).toBeCloseTo(0.5);
   });
 
+  test("a reply announced to start on its first chunk plays from it; buffered audio runs down", () => {
+    let now = 0;
+    const clock = new PlaybackClock(() => now, 1.0);
+    clock.emitted(1.0, false); // the client starts now
+    expect(clock.started()).toBe(true);
+    now = 600;
+    expect(clock.estimate(0, 1.0)).toBeCloseTo(0.6);
+    expect(clock.bufferedAhead(0, 1.0)).toBeCloseTo(0.4);
+    clock.emitted(0.5, false);
+    expect(clock.bufferedAhead(0, 1.0)).toBeCloseTo(0.9);
+  });
+
   test("without a full prebuffer, playback starts after the client's wait", () => {
     const { clock, at } = clockAt();
     at(0);

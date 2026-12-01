@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import pino from "pino";
-import { Readable } from "node:stream";
+import { PassThrough, Readable } from "node:stream";
 
 import { TTSManager } from "./tts-manager.js";
 import type { TextToSpeechProvider } from "../speech/speech-provider.js";
@@ -158,6 +158,72 @@ describe("TTSManager", () => {
       firstByteMs: expect.any(Number),
       firstChunkMs: expect.any(Number),
     });
+  });
+
+  it("starts on the model's declared start buffer and tells the client so on the first chunk", async () => {
+    const second = 24000 * 2;
+    const tts: TextToSpeechProvider = {
+      async synthesizeSpeech() {
+        return {
+          stream: Readable.from(Array.from({ length: 30 }, () => Buffer.alloc(second / 10, 1))),
+          format: "pcm",
+        };
+      },
+      startBufferSeconds: async () => 0.5,
+    };
+    const manager = new TTSManager("s1", pino({ level: "silent" }), tts);
+    const chunks: AudioOutputMessage["payload"][] = [];
+    await manager.generateAndWaitForPlayback(
+      "Hello there.",
+      (msg) => {
+        if (isAudioOutputMessage(msg)) {
+          chunks.push(msg.payload);
+          manager.confirmAudioPlayed(msg.payload.id);
+        }
+      },
+      new AbortController().signal,
+      true,
+    );
+    expect(Buffer.from(chunks[0]!.audio, "base64").length).toBe(second / 2);
+    expect(chunks[0]!.startAfterSeconds).toBe(0.5);
+    expect(chunks.slice(1).every((chunk) => chunk.startAfterSeconds === undefined)).toBe(true);
+  });
+
+  it("sends a partial chunk when the client is about to run dry, instead of waiting for a full one", async () => {
+    vi.useFakeTimers();
+    try {
+      const second = 24000 * 2;
+      const stream = new PassThrough();
+      const tts: TextToSpeechProvider = {
+        synthesizeSpeech: async () => ({ stream, format: "pcm" }),
+        startBufferSeconds: async () => 1.0,
+      };
+      const manager = new TTSManager("s1", pino({ level: "silent" }), tts);
+      const sizes: number[] = [];
+      const abort = new AbortController();
+      const task = manager.generateAndWaitForPlayback(
+        "Hello there.",
+        (msg) => {
+          if (isAudioOutputMessage(msg))
+            sizes.push(Buffer.from(msg.payload.audio, "base64").length);
+        },
+        abort.signal,
+        true,
+      );
+      stream.write(Buffer.alloc(second * 1.4, 1)); // the first chunk (1 s) and 0.4 s more
+      await vi.waitFor(() => expect(sizes).toEqual([second]));
+      // The client started on the first chunk; 0.6 s in it has 0.4 s left: send what is held.
+      await vi.advanceTimersByTimeAsync(400);
+      expect(sizes).toEqual([second]);
+      await vi.advanceTimersByTimeAsync(250);
+      expect(sizes).toEqual([second, second * 0.4 - 2400]);
+      stream.end();
+      await vi.waitFor(() => expect(sizes).toHaveLength(3));
+      abort.abort();
+      await task;
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("prefetches the next segment before current playback completes", async () => {

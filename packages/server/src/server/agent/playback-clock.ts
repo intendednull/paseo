@@ -20,13 +20,20 @@ export class PlaybackClock {
   private emittedSeconds = 0;
   private confirmedAt: number | null = null;
 
-  constructor(private readonly now: () => number = Date.now) {}
+  constructor(
+    private readonly now: () => number = Date.now,
+    /** What the client buffers before it starts (the reply's announced start, or its default). */
+    private readonly clientPrebufferSeconds: number = CLIENT_PREBUFFER_SECONDS,
+  ) {}
 
   emitted(seconds: number, isLastChunk: boolean): void {
     const at = this.now();
     this.firstEmitAt ??= at;
     this.emittedSeconds += seconds;
-    if (this.startAt === null && (this.emittedSeconds >= CLIENT_PREBUFFER_SECONDS || isLastChunk))
+    if (
+      this.startAt === null &&
+      (this.emittedSeconds >= this.clientPrebufferSeconds - 1e-6 || isLastChunk)
+    )
       this.startAt = at;
   }
 
@@ -40,6 +47,18 @@ export class PlaybackClock {
     if (anchor === null) return confirmedSeconds;
     const into = Math.max(0, (this.now() - anchor) / 1000);
     return confirmedSeconds + Math.min(into, playingChunkSeconds);
+  }
+
+  /** Audio sent but not yet played: how long the client can go before it runs dry. */
+  bufferedAhead(confirmedSeconds: number, playingChunkSeconds: number): number {
+    if (this.playbackStart() === null) return this.emittedSeconds;
+    return Math.max(0, this.emittedSeconds - this.estimate(confirmedSeconds, playingChunkSeconds));
+  }
+
+  /** Whether the client has (probably) started playing. */
+  started(): boolean {
+    const start = this.playbackStart();
+    return start !== null && start <= this.now();
   }
 
   private playbackStart(): number | null {

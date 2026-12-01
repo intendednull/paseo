@@ -13,6 +13,12 @@ const sentences = ["First", "Second", "Third"].map(
 const audio = sentences.map((_, index) => Buffer.alloc(192_000, index + 1));
 const requests: string[] = [];
 const server = createServer(async (request, response) => {
+  if (request.method === "GET") {
+    // The model list (direction caps, start buffer): this model declares none.
+    response.writeHead(200, { "Content-Type": "application/json" });
+    response.end(JSON.stringify({ data: [] }));
+    return;
+  }
   const chunks: Buffer[] = [];
   for await (const chunk of request) chunks.push(Buffer.from(chunk));
   const { input } = JSON.parse(Buffer.concat(chunks).toString()) as {

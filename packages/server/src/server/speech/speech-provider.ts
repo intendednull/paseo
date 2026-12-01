@@ -175,4 +175,6 @@ export interface TextToSpeechProvider {
   synthesizeSpeech(text: string, options?: { instructions?: string }): Promise<SpeechStreamResult>;
   /** The inline delivery tags the model understands; absent or null: none (tags are stripped). */
   directionCaps?(): Promise<DirectionCaps | null>;
+  /** Audio the model needs buffered before playback starts (voxswap `prebuffer_ms`); null: unknown. */
+  startBufferSeconds?(): Promise<number | null>;
 }

@@ -42,6 +42,17 @@ function reportPlayed(pending: PendingPlayback): void {
   pending.onPlayedSeconds(played, pending.streamEnded ? pending.emittedSeconds : null);
 }
 
+/** Whether the client will run dry soon: it has started and has less than the low mark left. */
+function runningDry(pending: PendingPlayback): boolean {
+  if (!pending.clock.started()) return false;
+  const playing = pending.chunkSeconds.values().next();
+  const ahead = pending.clock.bufferedAhead(
+    pending.playedSeconds,
+    playing.done ? 0 : playing.value,
+  );
+  return ahead < TTS_FLUSH_LOW_SECONDS;
+}
+
 /** Re-estimates the heard position on a timer while a playback's chunks are out. */
 function createHeardTicker(pending: PendingPlayback): { start(): void; stop(): void } {
   let timer: ReturnType<typeof setInterval> | null = null;
@@ -95,10 +106,21 @@ const MAX_TTS_SEGMENT_CHARS = 4000;
 // on the second chunk. Higgs Audio v3 streams in 1.28 s bursts, and since a chunk goes out only
 // when full, the first-chunk size decides whether later chunks land in time: on recorded Higgs
 // traces under streaming STT, 0.8 s and 1.2 s left mid-reply gaps and 1.0 s none.
-// TODO(voice-stack-capabilities): take it from the TTS model's `prebuffer_ms`, and flush a
-// partial chunk when the client is about to run dry.
+// Now the first chunk is the model's declared start buffer (voxswap `prebuffer_ms`; 1.0 s when it
+// declares none), the client is told to start on it, and a partial chunk goes out whenever the
+// client is about to run dry, so a growing chunk never holds audio the client is waiting for. On
+// the same traces that starts Higgs under streaming STT 0.8 s sooner (2.56 to 1.74 s median from
+// the request) with no gaps (voice-work flush sim, 2026-12-01).
 const TTS_PCM_BYTES_PER_SECOND = 24000 * 2;
 const TTS_PCM_FIRST_CHUNK_SECONDS = 1.0;
+const TTS_START_BUFFER_MIN_SECONDS = 0.2;
+const TTS_START_BUFFER_MAX_SECONDS = 4;
+/** While a reply streams, how often to check whether the client is about to run dry. */
+const TTS_FLUSH_CHECK_MS = 50;
+/** Send what is held once the client has less than this left to play. */
+const TTS_FLUSH_LOW_SECONDS = 0.5;
+/** Not worth a chunk below this. */
+const TTS_FLUSH_MIN_SECONDS = 0.05;
 const TTS_PCM_CHUNK_GROWTH = 1.1;
 const TTS_PCM_MAX_CHUNK_SECONDS = 4;
 // Held back until the stream ends, so the final (isLastChunk) chunk is never empty.
@@ -506,6 +528,78 @@ export class TTSManager {
     this.recentlyClosedAudioIds.set(audioId, now + CLOSED_AUDIO_ID_TTL_MS);
   }
 
+  /**
+   * Emit a PCM stream as growing, sample-aligned chunks while the provider produces it, and send
+   * what is held whenever the client is about to run dry.
+   */
+  private async streamPcm(params: {
+    prepared: PreparedTtsSegment;
+    pendingPlayback: PendingPlayback;
+    abortSignal: AbortSignal;
+    startBuffer: number;
+    audioId: string;
+    emitChunk: (audio: Buffer, isLastChunk: boolean) => void;
+    chunksSent: () => number;
+  }): Promise<void> {
+    const { prepared, pendingPlayback, abortSignal, startBuffer, audioId, emitChunk, chunksSent } =
+      params;
+    const timing = createStreamTiming(prepared);
+    let pending = Buffer.alloc(0);
+    let target = Math.round(startBuffer * TTS_PCM_BYTES_PER_SECOND);
+    const maxChunk = Math.round(TTS_PCM_MAX_CHUNK_SECONDS * TTS_PCM_BYTES_PER_SECOND);
+    const minFlush = Math.round(TTS_FLUSH_MIN_SECONDS * TTS_PCM_BYTES_PER_SECOND);
+    let flushes = 0;
+    // A growing chunk must not hold audio the client is about to need: send what is held.
+    const flushTimer = setInterval(() => {
+      const held = pending.length - TTS_PCM_TAIL_BYTES;
+      if (chunksSent() === 0 || abortSignal.aborted || held < minFlush) return;
+      if (!runningDry(pendingPlayback)) return;
+      const size = held - (held % 2);
+      emitChunk(pending.subarray(0, size), false);
+      pending = pending.subarray(size);
+      flushes += 1;
+    }, TTS_FLUSH_CHECK_MS);
+    const take = (bytes: Buffer) => {
+      timing.received(bytes.length);
+      pending = Buffer.concat([pending, bytes]);
+      while (pending.length - TTS_PCM_TAIL_BYTES >= target) {
+        const size = target - (target % 2);
+        timing.chunkSent();
+        emitChunk(pending.subarray(0, size), false);
+        pending = pending.subarray(size);
+        target = Math.min(maxChunk, Math.round(target * TTS_PCM_CHUNK_GROWTH));
+      }
+    };
+    try {
+      for await (const chunk of prepared.stream) {
+        if (abortSignal.aborted) {
+          this.logger.debug("Aborted during audio stream");
+          break;
+        }
+        take(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+      }
+    } finally {
+      clearInterval(flushTimer);
+    }
+    if (!abortSignal.aborted && pending.length > 0) {
+      timing.chunkSent();
+      emitChunk(pending.subarray(0, pending.length - (pending.length % 2)), true);
+    } else if (!abortSignal.aborted && chunksSent() > 0) {
+      emitChunk(Buffer.alloc(2), true);
+    }
+    this.logger.info(
+      {
+        ...timing.summary(),
+        groupId: audioId,
+        startBufferSeconds: startBuffer,
+        chunks: chunksSent(),
+        flushes,
+        aborted: abortSignal.aborted,
+      },
+      "voice_tts.stream",
+    );
+  }
+
   private async emitPreparedSegment(params: {
     prepared: PreparedTtsSegment;
     emitMessage: (msg: SessionOutboundMessage) => void;
@@ -515,6 +609,8 @@ export class TTSManager {
   }): Promise<void> {
     const { prepared, emitMessage, abortSignal, isVoiceMode, onPlayedSeconds } = params;
     const { stream, format, text } = prepared;
+    const streamed = format.startsWith("pcm");
+    const startBuffer = streamed ? await this.startBufferSeconds() : TTS_PCM_FIRST_CHUNK_SECONDS;
 
     const audioId = uuidv4();
     let playbackResolve!: () => void;
@@ -533,7 +629,7 @@ export class TTSManager {
       chunkSeconds: new Map(),
       emittedSeconds: 0,
       playedSeconds: 0,
-      clock: new PlaybackClock(),
+      clock: streamed ? new PlaybackClock(Date.now, startBuffer) : new PlaybackClock(),
       onPlayedSeconds,
     };
     const heardTicker = createHeardTicker(pendingPlayback);
@@ -575,48 +671,22 @@ export class TTSManager {
             audio: audio.toString("base64"),
             format,
             isVoiceMode,
+            ...(streamed && chunkIndex === 0 ? { startAfterSeconds: startBuffer } : {}),
           },
         });
         chunkIndex += 1;
       };
 
-      if (format.startsWith("pcm")) {
-        // Stream: emit growing, sample-aligned chunks as the provider produces audio.
-        const timing = createStreamTiming(prepared);
-        let pending = Buffer.alloc(0);
-        let target = Math.round(TTS_PCM_FIRST_CHUNK_SECONDS * TTS_PCM_BYTES_PER_SECOND);
-        const maxChunk = Math.round(TTS_PCM_MAX_CHUNK_SECONDS * TTS_PCM_BYTES_PER_SECOND);
-        for await (const chunk of stream) {
-          if (abortSignal.aborted) {
-            this.logger.debug("Aborted during audio stream");
-            break;
-          }
-          const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
-          timing.received(bytes.length);
-          pending = Buffer.concat([pending, bytes]);
-          while (pending.length - TTS_PCM_TAIL_BYTES >= target) {
-            const size = target - (target % 2);
-            timing.chunkSent();
-            emitChunk(pending.subarray(0, size), false);
-            pending = pending.subarray(size);
-            target = Math.min(maxChunk, Math.round(target * TTS_PCM_CHUNK_GROWTH));
-          }
-        }
-        if (!abortSignal.aborted && pending.length > 0) {
-          timing.chunkSent();
-          emitChunk(pending.subarray(0, pending.length - (pending.length % 2)), true);
-        } else if (!abortSignal.aborted && chunkIndex > 0) {
-          emitChunk(Buffer.alloc(2), true);
-        }
-        this.logger.info(
-          {
-            ...timing.summary(),
-            groupId: audioId,
-            chunks: chunkIndex,
-            aborted: abortSignal.aborted,
-          },
-          "voice_tts.stream",
-        );
+      if (streamed) {
+        await this.streamPcm({
+          prepared,
+          pendingPlayback,
+          abortSignal,
+          startBuffer,
+          audioId,
+          emitChunk,
+          chunksSent: () => chunkIndex,
+        });
       } else {
         // Compressed formats are not split mid-stream: collect, then emit once.
         const buffers: Buffer[] = [];
@@ -669,6 +739,16 @@ export class TTSManager {
    * Resolves the corresponding promise
    */
   /** The current TTS model's inline delivery tags (directed speech), or null. */
+  /** The first chunk, and what the client buffers before it starts: the model's own, or 1.0 s. */
+  private async startBufferSeconds(): Promise<number> {
+    const tts = this.resolveTts();
+    const declared = tts?.startBufferSeconds
+      ? await tts.startBufferSeconds().catch(() => null)
+      : null;
+    if (declared === null) return TTS_PCM_FIRST_CHUNK_SECONDS;
+    return Math.min(TTS_START_BUFFER_MAX_SECONDS, Math.max(TTS_START_BUFFER_MIN_SECONDS, declared));
+  }
+
   public async directionCaps(): Promise<DirectionCaps | null> {
     const tts = this.resolveTts();
     if (!tts?.directionCaps) return null;
