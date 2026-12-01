@@ -17,6 +17,11 @@ export interface AudioEngine {
 
   startCapture(): Promise<void>;
   stopCapture(): Promise<void>;
+  /**
+   * Muted, capture keeps delivering chunks of the same length, as silence: the mic's sound never
+   * leaves the engine, and a consumer that keeps time by the stream (the daemon's turn detector)
+   * still sees it end.
+   */
   toggleMute(): boolean;
   isMuted(): boolean;
 

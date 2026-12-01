@@ -765,10 +765,13 @@ export function createVoiceRuntime(deps: VoiceRuntimeDeps): VoiceRuntime {
     },
 
     handleCapturePcm(chunk) {
-      if (!state.snapshot.isVoiceMode || state.snapshot.isMuted) {
+      if (!state.snapshot.isVoiceMode) {
         return;
       }
-      uploader.pushPcmChunk(chunk);
+      // Muted, the daemon still gets the stream's clock as silence: its turn detector ends a
+      // turn only on audio, so a mute mid-turn would otherwise hold replies, heads-ups and
+      // session actions until the user unmuted.
+      uploader.pushPcmChunk(state.snapshot.isMuted ? new Uint8Array(chunk.byteLength) : chunk);
     },
 
     handleCaptureVolume(level) {
