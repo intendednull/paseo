@@ -69,6 +69,7 @@ interface ServerEvent {
   session?: { signals?: unknown };
   labels?: unknown;
   top?: unknown;
+  p?: unknown;
   events?: unknown;
   cues?: unknown;
   model?: unknown;
@@ -337,6 +338,7 @@ class RealtimeSession {
       segmentId,
       labels,
       top: typeof ev.top === "string" ? ev.top : null,
+      ...(typeof ev.top === "string" && typeof ev.p === "number" ? { p: ev.p } : {}),
       ...(typeof ev.speech_ms === "number" ? { speechMs: ev.speech_ms } : {}),
       ...(events.length > 0 ? { events } : {}),
       ...(Object.keys(cues).length > 0 ? { cues } : {}),
