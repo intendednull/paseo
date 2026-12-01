@@ -7,6 +7,8 @@ import { useSessionStore } from "@/stores/session-store";
 import { resolveMarkdownFileDirectory } from "@/components/markdown/image-source";
 import { FileHtmlPreview } from "./html-preview";
 import { useHtmlWithLocalResources } from "./use-html-preview-resources";
+import { localFileToOpen } from "./html-preview-resources";
+import { usePaneContext } from "@/panels/pane-context";
 import { FilePanelLoading } from "./loading";
 import { FileMarkdownPreview } from "./markdown-preview";
 import { TextFilePanel, type TextFilePreviewProps } from "./source/panel";
@@ -60,12 +62,21 @@ function HtmlPreview({ text, params, workspaceId, host }: TextFilePreviewProps) 
     workspaceRoot: workspaceRoot ?? undefined,
   });
   const page = useHtmlWithLocalResources(text, directory, client);
+  const { openFileInWorkspace } = usePaneContext();
+  const pagePath = params.path;
+  const handleMessage = useCallback(
+    (data: unknown) => {
+      const path = localFileToOpen(pagePath, data);
+      if (path) openFileInWorkspace({ location: { path }, disposition: "main" });
+    },
+    [openFileInWorkspace, pagePath],
+  );
   return (
     <View style={styles.container}>
       {page.pending ? (
         <FilePanelLoading />
       ) : (
-        <FileHtmlPreview html={page.html} testID="file-html-preview" />
+        <FileHtmlPreview html={page.html} testID="file-html-preview" onMessage={handleMessage} />
       )}
     </View>
   );

@@ -1,6 +1,7 @@
 import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import { useEffect, useMemo, useState } from "react";
 import {
+  bridgeLocalLinks,
   findLocalResources,
   inlineLocalResources,
   MAX_PAGE_RESOURCE_BYTES,
@@ -55,7 +56,12 @@ export function useHtmlWithLocalResources(
     };
   }, [active, client, directory, html, key, references]);
 
-  if (!active) return { html, pending: false };
-  if (resolved?.key === key) return { html: resolved.html, pending: false };
-  return { html, pending: true };
+  const plain = useMemo(() => (directory ? bridgeLocalLinks(html) : html), [directory, html]);
+  const finished = useMemo(
+    () => (resolved?.key === key ? bridgeLocalLinks(resolved.html) : null),
+    [key, resolved],
+  );
+  if (!active) return { html: plain, pending: false };
+  if (finished !== null) return { html: finished, pending: false };
+  return { html: plain, pending: true };
 }

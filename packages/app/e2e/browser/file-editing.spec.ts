@@ -927,8 +927,13 @@ test.describe("CodeMirror workspace file editing", () => {
         "<audio controls src='audio/tone.wav'></audio>",
         '<img alt="dot" src="./img/dot.png">',
         '<img alt="outside" src="../secret.txt">',
+        '<a href="01-ack.html">Next page</a>',
         "</body></html>",
       ].join(""),
+    );
+    await writeFile(
+      path.join(dir, "01-ack.html"),
+      "<!doctype html><html><body><h1>Acknowledgement</h1><audio src='audio/tone.wav'></audio></body></html>",
     );
     await workspace.navigateTo();
     const tree = page.getByTestId("file-explorer-tree-scroll");
@@ -948,6 +953,16 @@ test.describe("CodeMirror workspace file editing", () => {
       "src",
       "../secret.txt",
     );
+
+    // A link to a page next to it opens that page in Paseo, with its media loaded the same way.
+    await preview.document.getByRole("link", { name: "Next page" }).click();
+    await expectFileTabOpen(page, "artifact/01-ack.html");
+    // The first page's preview stays mounted, hidden, in its own tab.
+    const next = page.frameLocator('[data-testid="file-html-preview"]:visible');
+    await expect(next.getByRole("heading", { name: "Acknowledgement" })).toBeVisible();
+    await expect
+      .poll(() => audioDuration(next.locator("audio")), { timeout: 15_000 })
+      .toBeGreaterThan(0);
   });
 
   test("shows the changed HTML page after the file changes on disk while Source shows", async ({
