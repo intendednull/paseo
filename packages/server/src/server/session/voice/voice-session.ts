@@ -41,6 +41,12 @@ import {
 } from "./directed-text.js";
 import type { TurnDeciderSettings } from "./turn-decider.js";
 import type { SpeakerVerdict, VoiceLockConfig } from "./voice-lock.js";
+import {
+  formatOperatorTone,
+  operatorToneMuted,
+  type OperatorToneReading,
+  type OperatorToneSettings,
+} from "./operator-tone.js";
 import { VoiceAgentLink, type VoiceAgentHost, type VoiceAgentSettings } from "./voice-agent.js";
 import type { ManagedAgent } from "../../agent/agent-manager.js";
 import type { AgentSessionConfig } from "../../agent/agent-sdk-types.js";
@@ -96,6 +102,8 @@ interface VoiceTranscriptionResultPayload {
   byteLength?: number;
   format?: string;
   debugRecordingPath?: string;
+  /** The turn's operator-tone reading, when the STT stream declares a tone model. */
+  tone?: { reading: OperatorToneReading; waitedMs: number };
 }
 
 interface VoiceFeatureUnavailableContext {
@@ -207,6 +215,8 @@ export interface VoiceSessionOptions {
   turnDecider?: () => TurnDeciderSettings;
   /** Voice lock settings (voice mode and dictation); absent ignores speaker verdicts. */
   voiceLock?: () => VoiceLockConfig;
+  /** Operator tone settings; absent ignores tone readings. */
+  operatorTone?: () => OperatorToneSettings;
   /** Where client playback reports are journaled (`$PASEO_HOME/voice-journal/playback`). */
   playbackJournalDir?: string;
   /** Where the voice conversation is journaled for the Voice tab (`…/voice-journal/conversations`). */
@@ -269,6 +279,9 @@ export class VoiceSession {
   private readonly voiceAgentOptions: VoiceSessionOptions["voiceAgent"];
   private readonly turnDeciderSettings: (() => TurnDeciderSettings) | undefined;
   private readonly voiceLockConfig: (() => VoiceLockConfig) | undefined;
+  private readonly operatorToneSettings: (() => OperatorToneSettings) | undefined;
+  /** The voice agent's preferences turned operator tone off; logged once. */
+  private toneMutedLogged = false;
   private readonly conversationJournalDir: string | null;
   /** The voice conversation of the session agent in voice mode, for the Voice tab. */
   private conversation: ConversationJournal | null = null;
@@ -344,6 +357,7 @@ export class VoiceSession {
     this.voiceAgentOptions = options.voiceAgent;
     this.turnDeciderSettings = options.turnDecider;
     this.voiceLockConfig = options.voiceLock;
+    this.operatorToneSettings = options.operatorTone;
     this.playbackJournal = options.playbackJournalDir
       ? new PlaybackJournal(options.playbackJournalDir)
       : null;
@@ -794,7 +808,11 @@ export class VoiceSession {
   }
 
   /** Hand a transcript to the listening agent, with what it needs to know about its speech. */
-  private async deliverSpokenInput(agentId: string, text: string): Promise<void> {
+  private async deliverSpokenInput(
+    agentId: string,
+    text: string,
+    tone?: VoiceTranscriptionResultPayload["tone"],
+  ): Promise<void> {
     this.latency.transcribed();
     const start = this.speechStart;
     this.speechStart = null;
@@ -814,12 +832,54 @@ export class VoiceSession {
     this.continuesEarlyEnd = false;
     const link = this.voiceAgentLink;
     const agentContext = link ? await this.voiceAgentInputContext(link) : {};
+    const operatorTone = tone ? this.operatorToneFor(tone, agentContext.voicePreferences) : null;
     await this.host.sendSpokenInput(agentId, text, {
       ...(cut ? { unheardSpeech: describeSpeechCut(cut) } : {}),
       ...(continuesPrevious ? { continuesPrevious } : {}),
       ...agentContext,
+      ...(operatorTone ? { operatorTone } : {}),
     });
     this.latency.delivered();
+  }
+
+  /**
+   * The `<operator-tone>` line for this input, or null. Every turn on a stream that declares tone
+   * logs its reading and the block, sent or not (`voice_tone.reading`). The voice agent's
+   * preferences can turn it off ("Operator tone: off"); off, or with nothing to say, no block.
+   */
+  private operatorToneFor(
+    tone: NonNullable<VoiceTranscriptionResultPayload["tone"]>,
+    preferences: string | undefined,
+  ): string | null {
+    const settings = this.operatorToneSettings?.();
+    if (!settings) return null;
+    const { reading, waitedMs } = tone;
+    const block = formatOperatorTone(reading, settings.minP);
+    const muted = operatorToneMuted(preferences);
+    if (muted && !this.toneMutedLogged) {
+      this.toneMutedLogged = true;
+      this.sessionLogger.info("voice_tone.muted");
+    }
+    const sent = settings.enabled && !muted && block !== null;
+    this.sessionLogger.info(
+      {
+        enabled: settings.enabled,
+        top: reading.top,
+        p: reading.p,
+        events: reading.events,
+        cues: reading.cues,
+        early: reading.early ?? false,
+        elapsedMs: reading.elapsedMs,
+        waitedMs,
+        missing: reading.missing,
+        ...(reading.reason ? { reason: reading.reason } : {}),
+        block,
+        sent,
+        muted,
+      },
+      "voice_tone.reading",
+    );
+    return sent ? block : null;
   }
 
   /** Start journaling the conversation for the Voice tab, if this daemon keeps one. */
@@ -956,6 +1016,7 @@ export class VoiceSession {
       sttLanguage: this.sttLanguage,
       ...(this.turnDeciderSettings ? { turnDecider: this.turnDeciderSettings() } : {}),
       ...(this.voiceLockConfig ? { voiceLock: this.voiceLockConfig().voiceMode } : {}),
+      ...(this.operatorToneSettings ? { operatorTone: this.operatorToneSettings() } : {}),
       callbacks: {
         onSpeakerPartial: (verdict) => this.handleSpeakerPartial(verdict),
         onSpeechOnset: () => this.handleVoiceSpeechOnset(),
@@ -1006,6 +1067,8 @@ export class VoiceSession {
           avgLogprob,
           isLowConfidence,
           voiceLock,
+          tone,
+          sideWaitMs,
           fromPartials,
         }) => {
           this.conversation?.setLive(null);
@@ -1038,6 +1101,7 @@ export class VoiceSession {
             duration: durationMs,
             ...(avgLogprob !== undefined ? { avgLogprob } : {}),
             ...(isLowConfidence !== undefined ? { isLowConfidence } : {}),
+            ...(tone ? { tone: { reading: tone, waitedMs: sideWaitMs ?? 0 } } : {}),
           });
         },
         onError: (error) => {
@@ -1719,7 +1783,7 @@ export class VoiceSession {
       return;
     }
 
-    await this.deliverSpokenInput(agentId, result.text);
+    await this.deliverSpokenInput(agentId, result.text, result.tone);
     await this.flushPendingAudioSegments("transcription complete");
   }
 

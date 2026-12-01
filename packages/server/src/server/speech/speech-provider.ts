@@ -69,6 +69,58 @@ export interface StreamingSpeakerVerdictEvent {
   partial: boolean;
 }
 
+/**
+ * An operator-tone reading of a committed segment from a tone model beside the stream (voxswap's
+ * `tone.classify`), emitted as an optional `tone` session event; like `speaker_verdict`,
+ * consumers subscribe through a cast (session/voice/operator-tone.ts). Label, event and cue
+ * names come from the model (its `signals.tone` declaration), not from Paseo.
+ */
+export interface StreamingToneEvent {
+  /** The committed segment it reads. */
+  segmentId: string;
+  /** The model's most likely labels, by `p` descending. */
+  labels: Array<{ label: string; p: number }>;
+  /** The label it settles on; null when unsure or too little speech: no emotion signal. */
+  top: string | null;
+  speechMs?: number;
+  /** Non-speech vocal events heard in the segment (laughter, a sigh). */
+  events?: Array<{ event: string; p: number }>;
+  /** Prosody against the operator's own baseline, e.g. `{energy: "low", rate: "fast"}`. */
+  cues?: Record<string, string>;
+  model?: string;
+  /** Computed at the pause before the commit, not after it. */
+  early?: boolean;
+  /** How long the model took, ms. */
+  elapsedMs?: number;
+  /** Why `top` is null, when it is. */
+  reason?: string;
+}
+
+/** One side model's entry in a stream's `signals` declaration; its vocabulary is its own. */
+export interface StreamSignalDeclaration {
+  model?: string;
+  [key: string]: unknown;
+}
+
+/** A tone model's declaration: the labels, events and cues it can send. */
+export interface ToneSignalDeclaration extends StreamSignalDeclaration {
+  labels?: string[];
+  events?: string[];
+  cues?: string[];
+}
+
+/**
+ * The side models a stream declares when it opens (voxswap: `session.created.session.signals`),
+ * one key per model. A stage that needs one runs only when its key is here
+ * (.fork/notes/voice-stack-capabilities.md).
+ */
+export interface StreamSignals {
+  turn?: StreamSignalDeclaration;
+  speaker?: StreamSignalDeclaration;
+  tone?: ToneSignalDeclaration;
+  [key: string]: StreamSignalDeclaration | undefined;
+}
+
 export interface StreamingTranscriptionSession {
   /**
    * Required PCM16LE sample rate for `appendPcm16()`.
@@ -80,6 +132,13 @@ export interface StreamingTranscriptionSession {
    * partials as the user talks). Callers then need not commit on a timer.
    */
   segmentsItself?: boolean;
+  /**
+   * The side models the stream declared when it opened, read after `connect()` resolves.
+   * Undefined when the stream declares none (other providers, voxswap before the contract):
+   * stages that need a declaration stay off. Turn and speaker stages still infer from the
+   * events that arrive; tone requires `signals.tone`.
+   */
+  readonly signals?: StreamSignals;
 
   connect(): Promise<void>;
   appendPcm16(pcm16le: Buffer): void;

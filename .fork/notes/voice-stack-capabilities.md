@@ -51,7 +51,7 @@ caps, and strips every tag without them.
 
 | Spot | What is assumed | Fix |
 | --- | --- | --- |
-| `realtime-stt.ts` turn / speaker events | signals inferred from events arriving, no declaration | read `signals` from `session.created`; expose on the session |
+| `realtime-stt.ts` turn / speaker events | signals inferred from events arriving, no declaration | done for tone (2026-12-01): `signals` is read from `session.created` and exposed on the session, and the tone stage needs `signals.tone`. Turn and speaker still infer from events arriving |
 | `voice-config.ts` speak `style` guidance | every TTS takes a style | include only with `instructions` or `direction` caps |
 | `voice-session.ts` `DETECTOR_SILENCE_MS`, `DIDNT_CATCH_SPAN_MS`, turn-detection docs | Silero's 800 ms confirm and 1 s silence | the turn-detection session declares `confirmMs` / `silenceMs`; Silero values become its defaults |
 | `tts-manager.ts` PCM chunking | 24 kHz PCM; first chunk 0.8 s / growth 1.1 tuned on Qwen3-TTS (RTF ~0.8) | rate from the stream format; chunking from measured arrival rate or a declared RTF |

@@ -201,6 +201,7 @@ import { wrapSpokenInput, type SpokenInputContext } from "./voice-config.js";
 import type { VoiceAgentHost, VoiceAgentSettings } from "./session/voice/voice-agent.js";
 import type { TurnDeciderSettings } from "./session/voice/turn-decider.js";
 import type { VoiceLockConfig } from "./session/voice/voice-lock.js";
+import type { OperatorToneSettings } from "./session/voice/operator-tone.js";
 import { summarizeAgentActivity } from "./agent/activity-curator.js";
 import { isVoicePermissionAllowed } from "./voice-permission-policy.js";
 import {
@@ -645,6 +646,8 @@ export interface SessionOptions {
   turnDeciderSettings?: () => TurnDeciderSettings;
   /** Voice lock settings; absent ignores speaker verdicts. */
   voiceLockConfig?: () => VoiceLockConfig;
+  /** Operator tone settings; absent ignores tone readings. */
+  operatorToneSettings?: () => OperatorToneSettings;
   dictation?: {
     finalTimeoutMs?: number;
     stt?: Resolvable<SpeechToTextProvider | null>;
@@ -977,6 +980,7 @@ export class Session {
       voiceAgentSettings,
       turnDeciderSettings,
       voiceLockConfig,
+      operatorToneSettings,
       dictation,
       serverId,
       daemonVersion,
@@ -1436,6 +1440,7 @@ export class Session {
         voiceAgent: this.createVoiceAgentOptions(voiceAgentSettings),
         turnDecider: turnDeciderSettings,
         voiceLock: voiceLockConfig,
+        operatorTone: operatorToneSettings,
         playbackJournalDir: join(this.paseoHome, "voice-journal", "playback"),
         conversationJournalDir: join(this.paseoHome, "voice-journal", "conversations"),
       },

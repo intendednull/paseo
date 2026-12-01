@@ -7,6 +7,8 @@ import type {
   StreamingTranscriptionCommittedEvent,
   StreamingTranscriptionEvent,
   StreamingTranscriptionSession,
+  StreamingToneEvent,
+  StreamSignals,
 } from "../../speech/speech-provider.js";
 import type {
   TurnDetectionProvider,
@@ -15,6 +17,7 @@ import type {
 import { createVoiceTurnController } from "./voice-turn-controller.js";
 import { DEFAULT_TURN_DECIDER_SETTINGS } from "./turn-decider.js";
 import type { VoiceLockSettings, VoiceLockSummary } from "./voice-lock.js";
+import type { OperatorToneReading, OperatorToneSettings } from "./operator-tone.js";
 
 class FakeTurnDetectionSession extends EventEmitter implements TurnDetectionSession {
   public readonly requiredSampleRate = 16000;
@@ -37,6 +40,7 @@ class FakeSttSession extends EventEmitter implements StreamingTranscriptionSessi
   public connectCount = 0;
   public closeCount = 0;
   public commitCount = 0;
+  public signals?: StreamSignals;
 
   constructor(requiredSampleRate = 16000) {
     super();
@@ -86,12 +90,14 @@ function createFakeTurnDetectionProvider(session: FakeTurnDetectionSession): Tur
 function createFakeSttProvider(
   sessions: FakeSttSession[],
   captureLanguage?: (language: string | undefined) => void,
+  signals?: StreamSignals,
 ): SpeechToTextProvider {
   return {
     id: "local",
     createSession(params) {
       captureLanguage?.(params.language);
       const session = new FakeSttSession();
+      if (signals) session.signals = signals;
       sessions.push(session);
       return session;
     },
@@ -100,6 +106,10 @@ function createFakeSttProvider(
 
 function lockLines(logs: Array<Record<string, unknown>>) {
   return logs.filter((line) => line.msg === "voice_turn.voice_lock");
+}
+
+function logLines(logs: Array<Record<string, unknown>>, msg: string) {
+  return logs.filter((line) => line.msg === msg);
 }
 
 async function settleSerialQueue(): Promise<void> {
@@ -111,14 +121,20 @@ async function settleSerialQueue(): Promise<void> {
 function createControllerHarness(options?: {
   sttLanguage?: string;
   voiceLock?: VoiceLockSettings;
+  operatorTone?: OperatorToneSettings;
+  signals?: StreamSignals;
   logs?: Array<Record<string, unknown>>;
 }) {
   const detector = new FakeTurnDetectionSession();
   const sttSessions: FakeSttSession[] = [];
   let lastSttLanguage: string | undefined;
-  const stt = createFakeSttProvider(sttSessions, (language) => {
-    lastSttLanguage = language;
-  });
+  const stt = createFakeSttProvider(
+    sttSessions,
+    (language) => {
+      lastSttLanguage = language;
+    },
+    options?.signals,
+  );
   const onSpeechStarted = vi.fn(async () => {});
   const onSpeechStopped = vi.fn(async () => {});
   const onPartialTranscript = vi.fn(
@@ -133,6 +149,8 @@ function createControllerHarness(options?: {
       isLowConfidence?: boolean;
       durationMs: number;
       voiceLock?: VoiceLockSummary;
+      tone?: OperatorToneReading;
+      sideWaitMs?: number;
     }) => {},
   );
   const onSpeakerPartial = vi.fn();
@@ -147,6 +165,7 @@ function createControllerHarness(options?: {
     stt,
     sttLanguage: options?.sttLanguage,
     ...(options?.voiceLock ? { voiceLock: options.voiceLock } : {}),
+    ...(options?.operatorTone ? { operatorTone: options.operatorTone } : {}),
     callbacks: {
       onSpeakerPartial,
       onSpeechStarted,
@@ -843,6 +862,160 @@ describe("voice turn controller", () => {
       const partial = { segmentId: "s1", verdict: "reject", score: 0.1, partial: true };
       harness.sttSessions[0]!.emit("speaker_verdict", partial);
       expect(harness.onSpeakerPartial).toHaveBeenCalledWith(partial);
+    });
+  });
+
+  describe("operator tone", () => {
+    const TONE_ON: OperatorToneSettings = { enabled: true, waitMs: 150, minP: 0.5 };
+    const TONE_OFF: OperatorToneSettings = { ...TONE_ON, enabled: false };
+    const DECLARED: StreamSignals = { tone: { model: "tone", labels: ["low", "upbeat"] } };
+
+    function tone(segmentId: string, top: string | null, extra?: Partial<StreamingToneEvent>) {
+      return {
+        segmentId,
+        labels: top ? [{ label: top, p: 0.8 }] : [],
+        top,
+        speechMs: 2000,
+        ...extra,
+      } satisfies StreamingToneEvent;
+    }
+
+    async function speakTurn(
+      harness: ReturnType<typeof createControllerHarness>,
+      segmentId: string,
+      text: string,
+      before?: StreamingToneEvent,
+    ) {
+      const stt = harness.sttSessions[0]!;
+      harness.detector.emit("speech_started");
+      await settleSerialQueue();
+      harness.detector.emit("speech_stopped");
+      await settleSerialQueue();
+      stt.emitCommitted({ segmentId, previousSegmentId: null });
+      if (before) stt.emit("tone", before);
+      stt.emitTranscript({ segmentId, transcript: text, isFinal: true });
+      await settleSerialQueue();
+      return stt;
+    }
+
+    it("attaches the turn's reading when the stream declares tone", async () => {
+      const harness = createControllerHarness({ operatorTone: TONE_OFF, signals: DECLARED });
+      await harness.controller.start();
+      await speakTurn(
+        harness,
+        "s1",
+        "ship it",
+        tone("s1", "upbeat", { events: [{ event: "laughter", p: 0.7 }], early: true }),
+      );
+      expect(harness.onFinalTranscript).toHaveBeenCalledWith(
+        expect.objectContaining({
+          transcript: "ship it",
+          tone: expect.objectContaining({
+            top: "upbeat",
+            p: 0.8,
+            events: [{ event: "laughter", p: 0.7 }],
+            early: true,
+            missing: 0,
+          }),
+        }),
+      );
+    });
+
+    it("waits for a reading still coming only when enabled and declared", async () => {
+      vi.useFakeTimers();
+      try {
+        const shadow = createControllerHarness({ operatorTone: TONE_OFF, signals: DECLARED });
+        await shadow.controller.start();
+        await speakTurn(shadow, "s1", "hello");
+        expect(shadow.onFinalTranscript).toHaveBeenCalledTimes(1); // shadow never waits
+        expect(shadow.onFinalTranscript.mock.calls[0]![0].tone).toMatchObject({ missing: 1 });
+
+        const undeclared = createControllerHarness({ operatorTone: TONE_ON });
+        await undeclared.controller.start();
+        await speakTurn(undeclared, "s1", "hello", tone("s1", "low"));
+        expect(undeclared.onFinalTranscript).toHaveBeenCalledTimes(1);
+        expect(undeclared.onFinalTranscript.mock.calls[0]![0].tone).toBeUndefined();
+
+        const harness = createControllerHarness({ operatorTone: TONE_ON, signals: DECLARED });
+        await harness.controller.start();
+        const stt = await speakTurn(harness, "s1", "hello");
+        expect(harness.onFinalTranscript).toHaveBeenCalledTimes(0);
+        await vi.advanceTimersByTimeAsync(40);
+        stt.emit("tone", tone("s1", "low"));
+        await settleSerialQueue();
+        expect(harness.onFinalTranscript).toHaveBeenCalledTimes(1);
+        const final = harness.onFinalTranscript.mock.calls[0]![0];
+        expect(final.tone).toMatchObject({ top: "low", missing: 0 });
+        expect(final.sideWaitMs).toBe(40);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("a reading after the turn went out is logged late and dropped", async () => {
+      vi.useFakeTimers();
+      try {
+        const logs: Array<Record<string, unknown>> = [];
+        const harness = createControllerHarness({
+          operatorTone: TONE_ON,
+          signals: DECLARED,
+          logs,
+        });
+        await harness.controller.start();
+        const stt = await speakTurn(harness, "s1", "hello");
+        await vi.advanceTimersByTimeAsync(150);
+        expect(harness.onFinalTranscript).toHaveBeenCalledTimes(1);
+        expect(harness.onFinalTranscript.mock.calls[0]![0].tone).toMatchObject({
+          top: null,
+          missing: 1,
+        });
+        await vi.advanceTimersByTimeAsync(30);
+        stt.emit("tone", tone("s1", "irritated"));
+        expect(logLines(logs, "voice_tone.late")).toEqual([
+          expect.objectContaining({ lateMs: 30, top: "irritated" }),
+        ]);
+        expect(logLines(logs, "voice_tone.declared")).toHaveLength(1);
+
+        await speakTurn(harness, "s2", "next", tone("s2", null, { reason: "unsure" }));
+        expect(harness.onFinalTranscript.mock.calls[1]![0].tone).toMatchObject({
+          top: null,
+          reason: "unsure",
+          missing: 0,
+        });
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("with the voice lock also waiting, one wait bounded by the larger", async () => {
+      vi.useFakeTimers();
+      try {
+        const harness = createControllerHarness({
+          operatorTone: TONE_ON,
+          voiceLock: { enabled: true, waitMs: 300 },
+          signals: { ...DECLARED, speaker: { model: "voice-lock" } },
+        });
+        await harness.controller.start();
+        const stt = harness.sttSessions[0]!;
+        // A first verdict shows a speaker model is attached.
+        stt.emit("speaker_verdict", {
+          segmentId: "s0",
+          verdict: "accept",
+          score: 0.7,
+          partial: false,
+        });
+        await speakTurn(harness, "s1", "hello");
+        await vi.advanceTimersByTimeAsync(150);
+        expect(harness.onFinalTranscript).toHaveBeenCalledTimes(0);
+        stt.emit("tone", tone("s1", "upbeat"));
+        await settleSerialQueue();
+        expect(harness.onFinalTranscript).toHaveBeenCalledTimes(0); // verdict still missing
+        await vi.advanceTimersByTimeAsync(150);
+        expect(harness.onFinalTranscript).toHaveBeenCalledTimes(1);
+        expect(harness.onFinalTranscript.mock.calls[0]![0].tone).toMatchObject({ top: "upbeat" });
+      } finally {
+        vi.useRealTimers();
+      }
     });
   });
 });

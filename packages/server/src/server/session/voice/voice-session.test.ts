@@ -22,6 +22,7 @@ import type {
   StreamingTranscriptionCommittedEvent,
   StreamingTranscriptionEvent,
   StreamingTranscriptionSession,
+  StreamSignals,
 } from "../../speech/speech-provider.js";
 import type {
   TurnDetectionProvider,
@@ -48,6 +49,7 @@ class FakeVoiceTurnDetectionSession extends EventEmitter implements TurnDetectio
 class FakeVoiceSttSession extends EventEmitter implements StreamingTranscriptionSession {
   public readonly requiredSampleRate = 16000;
   public commitCount = 0;
+  public signals?: StreamSignals;
 
   async connect(): Promise<void> {}
 
@@ -1007,6 +1009,86 @@ describe("VoiceSession voice lock", () => {
     await new Promise((resolve) => setTimeout(resolve, 300));
     expect(bargeInStates(setup.host)).toEqual(["pending"]);
     await setup.voiceSession.cleanup();
+  });
+});
+
+describe("VoiceSession operator tone", () => {
+  const TONE = { tone: { model: "tone", labels: ["low", "upbeat"] } };
+
+  async function tonedTurn(
+    setup: ReturnType<typeof createVoiceSession>,
+    segmentId: string,
+    text: string,
+  ) {
+    setup.detector.emit("speech_started");
+    await settle();
+    setup.detector.emit("speech_stopped");
+    await settle();
+    setup.sttSession.emitCommitted({ segmentId, previousSegmentId: null });
+    setup.sttSession.emit("tone", {
+      segmentId,
+      labels: [{ label: "upbeat", p: 0.72 }],
+      top: "upbeat",
+      speechMs: 2000,
+      events: [{ event: "laughter", p: 0.7 }],
+      cues: { energy: "low", rate: "fast" },
+    });
+    setup.sttSession.emitTranscript({ segmentId, transcript: text, isFinal: true });
+    await settle();
+  }
+
+  test("an enabled stage on a declaring stream sends the block; off, it only logs", async () => {
+    for (const enabled of [true, false]) {
+      const setup = createVoiceSession(null, undefined, undefined, undefined, {
+        operatorTone: () => ({ enabled, waitMs: 150, minP: 0.5 }),
+      });
+      setup.sttSession.signals = TONE;
+      await setup.voiceSession.handleSetVoiceMode(true, VOICE_AGENT_ID);
+      await tonedTurn(setup, "s1", "ship it");
+      await vi.waitFor(() => expect(setup.host.spokenInput).toHaveLength(1));
+      expect(setup.host.spokenContexts[0]?.operatorTone).toBe(
+        enabled ? "upbeat (0.72); laughed; energy low, rate fast" : undefined,
+      );
+      await setup.voiceSession.cleanup();
+    }
+  });
+
+  test("no block without a declaration, or when preferences turn it off", async () => {
+    const undeclared = createVoiceSession(null, undefined, undefined, undefined, {
+      operatorTone: () => ({ enabled: true, waitMs: 150, minP: 0.5 }),
+    });
+    await undeclared.voiceSession.handleSetVoiceMode(true, VOICE_AGENT_ID);
+    await tonedTurn(undeclared, "s1", "ship it");
+    await vi.waitFor(() => expect(undeclared.host.spokenInput).toHaveLength(1));
+    expect(undeclared.host.spokenContexts[0]?.operatorTone).toBeUndefined();
+    await undeclared.voiceSession.cleanup();
+
+    const root = await mkdtemp(join(tmpdir(), "voice-tone-prefs-"));
+    const homeDir = join(root, "agent-home");
+    await mkdir(homeDir, { recursive: true });
+    await writeFile(join(homeDir, "preferences.md"), "# How I talk\n- Operator tone: off\n");
+    const voiceAgent = createVoiceAgentHost();
+    const muted = createVoiceSession(
+      null,
+      { ...voiceAgent.options, homeDir },
+      undefined,
+      undefined,
+      { operatorTone: () => ({ enabled: true, waitMs: 150, minP: 0.5 }) },
+    );
+    muted.sttSession.signals = TONE;
+    try {
+      await muted.voiceSession.handleSetVoiceMode(true, VOICE_AGENT_ID, "req-1", {
+        voiceAgent: true,
+      });
+      await tonedTurn(muted, "s1", "ship it");
+      await vi.waitFor(() => expect(muted.host.spokenInput).toHaveLength(1));
+      expect(muted.host.spokenInput[0]!.agentId).toBe(SPOKEN_VOICE_AGENT_ID);
+      expect(muted.host.spokenContexts[0]?.voicePreferences).toContain("Operator tone: off");
+      expect(muted.host.spokenContexts[0]?.operatorTone).toBeUndefined();
+    } finally {
+      await muted.voiceSession.cleanup();
+      await rm(root, { recursive: true, force: true });
+    }
   });
 });
 

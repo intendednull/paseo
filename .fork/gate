@@ -32,6 +32,7 @@ npm run typecheck --workspace=@getpaseo/server --workspace=@getpaseo/client --wo
   src/server/connected-hosts/wake.e2e.test.ts src/server/agent/host-operations \
   src/server/agent/finish-subscriptions src/server/connected-hosts/hosts.e2e.test.ts \
   src/server/config.test.ts src/server/persisted-config-json-schema.test.ts \
+  src/server/voice-config.test.ts \
   src/server/speech/providers/local/worker-client.test.ts \
   src/server/dictation/dictation-stream-manager.test.ts)
 (cd packages/server && npx vitest run \
