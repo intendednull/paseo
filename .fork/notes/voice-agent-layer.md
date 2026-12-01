@@ -1,5 +1,8 @@
 # Voice agent layer (design note, 2026-11-29)
 
+Architecture rule (operator, 2026-12-01): every stage of the voice stack is optional and selected
+by declared capabilities; see [voice-stack-capabilities.md](voice-stack-capabilities.md).
+
 ## Status (2026-11-30, late): live, iterating on operator feedback
 
 ### Pins and activation
