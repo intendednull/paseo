@@ -30,6 +30,14 @@ interface SessionInboxOptions {
   quiet: () => boolean;
   /** Start the heads-up turn for these items. */
   herald: (items: InboxItem[]) => void;
+  /** The conversation journal (Voice tab): what arrived, was heralded and was read. */
+  record?: (entry: {
+    event: "queued" | "heads-up" | "read";
+    ids: number[];
+    headline?: string;
+    text?: string;
+    waitedMs?: number;
+  }) => void;
   now?: () => number;
   schedule?: (run: () => void, ms: number) => () => void;
 }
@@ -72,6 +80,12 @@ export class SessionInbox {
     this.items.push(item);
     while (this.items.length > MAX_ITEMS) this.items.shift();
     this.options.logger.info({ id: item.id, event, headline: item.headline }, "voice_inbox.queued");
+    this.options.record?.({
+      event: "queued",
+      ids: [item.id],
+      headline: item.headline,
+      text: item.text,
+    });
     this.watch();
     return item;
   }
@@ -112,6 +126,7 @@ export class SessionInbox {
         },
         "voice_inbox.read",
       );
+      this.options.record?.({ event: "read", ids: [item.id], waitedMs: now - item.queuedAt });
     }
     return { read, left: this.items.length };
   }
@@ -162,6 +177,11 @@ export class SessionInbox {
           },
           "voice_inbox.heads_up",
         );
+        this.options.record?.({
+          event: "heads-up",
+          ids: pending.map((item) => item.id),
+          waitedMs: Math.max(...pending.map((item) => now - item.queuedAt)),
+        });
         this.options.herald(pending);
         return;
       }

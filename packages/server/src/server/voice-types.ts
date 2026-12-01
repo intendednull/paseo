@@ -35,6 +35,8 @@ export interface VoiceAgentToolBridge {
     when: VoiceAgentTellBehavior,
     notifyWhenDone?: boolean,
   ): Promise<{ guidance: string }>;
+  /** Put something in the user's Voice tab: links, paths, snippets, a result they'd rather read. */
+  sendToOperator(card: { title?: string; markdown: string }): Promise<{ sent: boolean }>;
   /** Mark session results in the inbox as told (no ids: all). */
   inboxRead(ids?: number[]): Promise<{ read: number; left: number }>;
   getSessionStatus(): Promise<Record<string, unknown>>;

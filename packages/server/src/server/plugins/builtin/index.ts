@@ -21,6 +21,7 @@ export const builtinPlugins = [
   "opencode-go-usage-source",
   "openrouter-host-usage-source",
   "tailscale-funnel",
+  "voice-transcript",
   "worktree-include",
   "zai-usage-source",
 ] as const;

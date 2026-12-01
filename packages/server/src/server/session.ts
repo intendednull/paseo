@@ -1617,6 +1617,7 @@ export class Session {
         turnDecider: turnDeciderSettings,
         voiceLock: voiceLockConfig,
         playbackJournalDir: join(this.paseoHome, "voice-journal", "playback"),
+        conversationJournalDir: join(this.paseoHome, "voice-journal", "conversations"),
       },
       this.delivery,
       () => this.refreshObservationProducers(),

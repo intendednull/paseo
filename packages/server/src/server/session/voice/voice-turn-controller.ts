@@ -139,6 +139,8 @@ interface VoiceFinalTranscript {
   /** The voice lock's verdicts, when the STT stream sends them; rejected words are already out
    * of `transcript` when the lock is enabled. */
   voiceLock?: VoiceLockSummary;
+  /** Some words came from partials: their finals did not arrive in time. */
+  fromPartials?: boolean;
 }
 
 interface FinalizingVoiceTurn {
@@ -329,6 +331,7 @@ export function createVoiceTurnController(params: {
     const fromPartials = reason === "timeout" ? fillMissingFinalsFromPartials(turn) : 0;
     for (const segmentId of turn.committedSegmentIds) latestPartialBySegmentId.delete(segmentId);
     const finalTranscript = assembleFinalTranscript(turn);
+    if (fromPartials > 0) finalTranscript.fromPartials = true;
     const awaitingVerdict = verdicts
       ? turn.committedSegmentIds.filter((segmentId) => !verdicts.get(segmentId))
       : [];
