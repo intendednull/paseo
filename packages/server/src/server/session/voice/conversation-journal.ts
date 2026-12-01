@@ -26,6 +26,8 @@ export type ConversationEntry =
     }
   /** The voice agent chose to say nothing (stay_silent, or a reply that only marked silence). */
   | { kind: "silent"; reason?: string }
+  /** Noise the detector took for speech (not the operator's voice, no real words): ignored. */
+  | { kind: "noise"; text?: string }
   | {
       kind: "card";
       title?: string;

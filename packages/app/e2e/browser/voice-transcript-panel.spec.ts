@@ -45,6 +45,7 @@ async function seedConversation(agentId: string): Promise<string> {
         reason: "ack",
       }),
       line(8, { kind: "silent", reason: "nothing new" }),
+      line(9, { kind: "noise", text: "Oh." }),
     ].join(""),
   );
   await writeFile(
@@ -93,11 +94,12 @@ test.describe("Voice transcript panel", () => {
           page.getByText(/Noted, thanks\. \(nothing new: ack, not said\)/),
         ).toBeVisible();
         await expect(page.getByText(/voice stayed silent \(nothing new\)/)).toBeVisible();
+        await expect(page.getByText(/noise ignored \("Oh\."\)/)).toBeVisible();
         await page.screenshot({
           path: testInfo.outputPath(`voice-transcript-${viewport.name}.png`),
         });
 
-        await appendFile(file, line(9, { kind: "voice", text: "Soak passed, want the details?" }));
+        await appendFile(file, line(10, { kind: "voice", text: "Soak passed, want the details?" }));
         await expect(page.getByText("Soak passed, want the details?")).toBeVisible({
           timeout: 10_000,
         });

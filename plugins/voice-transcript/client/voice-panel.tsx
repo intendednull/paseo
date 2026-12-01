@@ -113,6 +113,12 @@ function EntryRow({
       );
     case "inbox":
       return <InboxRow entry={entry} styles={styles} />;
+    case "noise":
+      return (
+        <Text style={styles.divider}>
+          {clock(entry.at)} noise ignored{entry.text ? ` ("${entry.text}")` : ""}
+        </Text>
+      );
     case "silent":
       return (
         <Text style={styles.divider}>
