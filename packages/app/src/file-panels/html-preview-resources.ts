@@ -200,3 +200,52 @@ function bytesToBase64(bytes: Uint8Array): string {
     binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
   return globalThis.btoa(binary);
 }
+
+const ANCHOR = /<a\b[^>]*>/gi;
+const HREF = /(\s)href(\s*=\s*)("([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/i;
+
+/**
+ * Marks links to files next to the page (`data-paseo-local`) and adds the click bridge that asks
+ * Paseo to open them: the frame has no base URL, so following one would leave a blank page.
+ */
+export function bridgeLocalLinks(html: string): string {
+  let marked = 0;
+  const out = html.replace(ANCHOR, (tag) => {
+    if (/\sdata-paseo-local\s*=/i.test(tag)) return tag;
+    const href = HREF.exec(tag);
+    if (!href) return tag;
+    const path = resolveInsideDirectory(href[4] ?? href[5] ?? href[6] ?? "");
+    if (!path) return tag;
+    marked += 1;
+    return `${tag.slice(0, -1)} data-paseo-local="${path.replace(/&/g, "&amp;").replace(/"/g, "&quot;")}">`;
+  });
+  return marked ? LINK_BRIDGE + out : out;
+}
+
+/** The message a marked link's click sends to Paseo. */
+export const OPEN_LOCAL_FILE_MESSAGE = "paseo-preview-open-file";
+
+// On `window`, so it runs after the page's own handlers, delegated ones included, and a page that
+// calls preventDefault keeps its click. Only a plain left click opens the file.
+const LINK_BRIDGE = `<script>window.addEventListener("click",function(e){if(e.defaultPrevented||e.button!==0||e.metaKey||e.ctrlKey||e.shiftKey||e.altKey)return;var t=e.target,a=t&&t.closest?t.closest("a[data-paseo-local]"):null;if(!a)return;e.preventDefault();var m=JSON.stringify({type:"${OPEN_LOCAL_FILE_MESSAGE}",path:a.getAttribute("data-paseo-local")});if(window.ReactNativeWebView)window.ReactNativeWebView.postMessage(m);else window.parent.postMessage(m,"*");});</script>`;
+
+/**
+ * The file a preview's message asks to open, checked again here: the page can send anything, so
+ * only a path inside the page's own directory is honoured. Returned in the page path's own form.
+ */
+export function localFileToOpen(pagePath: string, message: unknown): string | null {
+  if (typeof message !== "string") return null;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(message);
+  } catch {
+    return null;
+  }
+  if (!parsed || typeof parsed !== "object") return null;
+  const { type, path } = parsed as { type?: unknown; path?: unknown };
+  if (type !== OPEN_LOCAL_FILE_MESSAGE || typeof path !== "string") return null;
+  const inside = resolveInsideDirectory(path);
+  if (!inside) return null;
+  const slash = pagePath.replace(/\\/g, "/").lastIndexOf("/");
+  return slash < 0 ? inside : `${pagePath.slice(0, slash)}/${inside}`;
+}

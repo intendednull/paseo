@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useCallback, useMemo } from "react";
 import { StyleSheet } from "react-native-unistyles";
 import { WebView } from "react-native-webview";
 import { withPreviewCsp } from "./html-preview-csp";
@@ -32,7 +32,20 @@ const ORIGIN_WHITELIST = ["*"];
 // would arrive with no injected policy and a clean slate to egress from.
 const BASE_URL = "about:blank";
 
-export function FileHtmlPreview({ html, testID }: { html: string; testID?: string }) {
+export function FileHtmlPreview({
+  html,
+  testID,
+  onMessage,
+}: {
+  html: string;
+  testID?: string;
+  /** A message the page posted to Paseo (a click on a link to a file next to it). */
+  onMessage?: (data: unknown) => void;
+}) {
+  const handleMessage = useCallback(
+    (event: { nativeEvent: { data: string } }) => onMessage?.(event.nativeEvent.data),
+    [onMessage],
+  );
   const document = useMemo(() => withPreviewCsp(html), [html]);
   const source = useMemo(() => ({ html: document, baseUrl: BASE_URL }), [document]);
   const allowOnlyInitialDocument = useHtmlPreviewNavigationGuard(document);
@@ -44,6 +57,7 @@ export function FileHtmlPreview({ html, testID }: { html: string; testID?: strin
       source={source}
       originWhitelist={ORIGIN_WHITELIST}
       onShouldStartLoadWithRequest={allowOnlyInitialDocument}
+      onMessage={handleMessage}
       setSupportMultipleWindows={false}
       javaScriptCanOpenWindowsAutomatically={false}
       domStorageEnabled={false}

@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
+  bridgeLocalLinks,
   findLocalResources,
+  localFileToOpen,
+  OPEN_LOCAL_FILE_MESSAGE,
   inlineLocalResources,
   mimeForPath,
   resolveInsideDirectory,
@@ -77,5 +80,38 @@ describe("findLocalResources and inlineLocalResources", () => {
   it("types media by extension", () => {
     expect(mimeForPath("a/x.MP3", "application/octet-stream")).toBe("audio/mpeg");
     expect(mimeForPath("x.unknown", "text/plain")).toBe("text/plain");
+  });
+});
+
+describe("local links", () => {
+  it("marks links to files next to the page and adds the click bridge once", () => {
+    const out = bridgeLocalLinks(
+      '<a href="01-ack.html">next</a><a href="../up.html">up</a><a href="#top">top</a>' +
+        '<a href="https://example.com">web</a>',
+    );
+    expect(out.match(/<script>/g)).toHaveLength(1);
+    expect(out).toContain('<a href="01-ack.html" data-paseo-local="01-ack.html">next</a>');
+    expect(out).toContain('<a href="../up.html">up</a>');
+    expect(out).toContain('<a href="#top">top</a>');
+    expect(out).toContain('<a href="https://example.com">web</a>');
+    expect(bridgeLocalLinks('<a href="#top">top</a>')).toBe('<a href="#top">top</a>');
+  });
+
+  it("opens only files inside the page's directory, in the page path's form", () => {
+    const message = (path: string) => JSON.stringify({ type: OPEN_LOCAL_FILE_MESSAGE, path });
+    expect(localFileToOpen("artifact/index.html", message("01-ack.html"))).toBe(
+      "artifact/01-ack.html",
+    );
+    expect(localFileToOpen("/home/u/a/index.html", message("sub/x.html"))).toBe(
+      "/home/u/a/sub/x.html",
+    );
+    expect(localFileToOpen("index.html", message("x.html"))).toBe("x.html");
+    expect(localFileToOpen("a/index.html", message("../secret.txt"))).toBeNull();
+    expect(localFileToOpen("a/index.html", message("/etc/passwd"))).toBeNull();
+    expect(
+      localFileToOpen("a/index.html", JSON.stringify({ type: "other", path: "x" })),
+    ).toBeNull();
+    expect(localFileToOpen("a/index.html", "not json")).toBeNull();
+    expect(localFileToOpen("a/index.html", { type: OPEN_LOCAL_FILE_MESSAGE })).toBeNull();
   });
 });

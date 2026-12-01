@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { Text, View } from "react-native";
 import { useTranslation } from "react-i18next";
 import { StyleSheet } from "react-native-unistyles";
@@ -43,8 +43,27 @@ const styles = StyleSheet.create((theme) => ({
   },
 }));
 
-export function FileHtmlPreview({ html, testID }: { html: string; testID?: string }) {
+export function FileHtmlPreview({
+  html,
+  testID,
+  onMessage,
+}: {
+  html: string;
+  testID?: string;
+  /** A message the page posted to Paseo (a click on a link to a file next to it). */
+  onMessage?: (data: unknown) => void;
+}) {
   const { t } = useTranslation();
+  const frame = useRef<HTMLIFrameElement | null>(null);
+  useEffect(() => {
+    if (!onMessage) return;
+    const listener = (event: MessageEvent) => {
+      // Only this preview's own frame; any other window's messages are not its page's.
+      if (event.source && event.source === frame.current?.contentWindow) onMessage(event.data);
+    };
+    window.addEventListener("message", listener);
+    return () => window.removeEventListener("message", listener);
+  }, [onMessage]);
   // A document URL lets the browser resolve fragment links within the preview.
   // srcDoc would inherit the app URL and navigate the frame back into Paseo.
   const source = useMemo(
@@ -63,6 +82,7 @@ export function FileHtmlPreview({ html, testID }: { html: string; testID?: strin
     // and it gets a changed document in the same render that shows it again. Chromium can leave a
     // reused frame blank when it navigates at that moment.
     <iframe
+      ref={frame}
       key={source}
       data-testid={testID}
       title={t("panels.file.filePanels.builtin.html")}
