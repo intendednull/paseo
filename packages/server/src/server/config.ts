@@ -36,6 +36,10 @@ import {
   type VoiceLockConfig,
   type VoiceLockSettings,
 } from "./session/voice/voice-lock.js";
+import {
+  DEFAULT_OPERATOR_TONE_SETTINGS,
+  type OperatorToneSettings,
+} from "./session/voice/operator-tone.js";
 import { mergeHostnames, parseHostnamesEnv, type HostnamesConfig } from "./hostnames.js";
 import { resolveGitProcessPolicy } from "../utils/git-process-scheduler.js";
 import { normalizeDaemonToolGroups, type ResolvedDaemonToolsConfig } from "./tools-config.js";
@@ -504,6 +508,17 @@ function resolveVoiceLock(
   };
 }
 
+function resolveOperatorTone(
+  persisted: ReturnType<typeof loadPersistedConfig>,
+): OperatorToneSettings {
+  const tone = persisted.features?.voiceMode?.operatorTone;
+  return {
+    enabled: tone?.enabled ?? DEFAULT_OPERATOR_TONE_SETTINGS.enabled,
+    waitMs: tone?.waitMs ?? DEFAULT_OPERATOR_TONE_SETTINGS.waitMs,
+    minP: tone?.minP ?? DEFAULT_OPERATOR_TONE_SETTINGS.minP,
+  };
+}
+
 function resolveVoiceLockConfig(
   persisted: ReturnType<typeof loadPersistedConfig>,
 ): VoiceLockConfig {
@@ -809,6 +824,7 @@ export function resolveConfigFromPersisted(
     voiceAgent: resolveVoiceAgentSettings(persisted),
     turnDecider: resolveTurnDeciderSettings(persisted),
     voiceLock: resolveVoiceLockConfig(persisted),
+    operatorTone: resolveOperatorTone(persisted),
     agentProviderSettings: extractAgentProviderSettings(settings.providerOverrides),
     log: resolveLogConfigFromEnv(env, persisted),
     configReload: {

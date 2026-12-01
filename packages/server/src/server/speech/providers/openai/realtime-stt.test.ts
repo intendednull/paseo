@@ -5,6 +5,7 @@ import { WebSocketServer, type WebSocket } from "ws";
 
 import type {
   StreamingSpeakerVerdictEvent,
+  StreamingToneEvent,
   StreamingTranscriptionEvent,
   StreamingTurnSignalEvent,
 } from "../../speech-provider.js";
@@ -18,6 +19,10 @@ interface SpeakerVerdictSession {
   on(event: "speaker_verdict", handler: (payload: StreamingSpeakerVerdictEvent) => void): unknown;
 }
 
+interface ToneSession {
+  on(event: "tone", handler: (payload: StreamingToneEvent) => void): unknown;
+}
+
 interface FakeServer {
   url: string;
   received: Array<{ binary: boolean; data: Buffer }>;
@@ -26,7 +31,7 @@ interface FakeServer {
 }
 
 /** A stand-in for voxswap's /v1/realtime: records frames, lets the test push events. */
-async function fakeVoxswap(): Promise<FakeServer> {
+async function fakeVoxswap(signals?: unknown): Promise<FakeServer> {
   const wss = new WebSocketServer({ port: 0, host: "127.0.0.1" });
   await new Promise<void>((resolve) => wss.once("listening", () => resolve()));
   const received: FakeServer["received"] = [];
@@ -36,7 +41,12 @@ async function fakeVoxswap(): Promise<FakeServer> {
     current = ws;
     path = req.url ?? "";
     ws.on("message", (data, isBinary) => received.push({ binary: isBinary, data: data as Buffer }));
-    ws.send(JSON.stringify({ type: "session.created", session: { path } }));
+    ws.send(
+      JSON.stringify({
+        type: "session.created",
+        session: { path, ...(signals !== undefined ? { signals } : {}) },
+      }),
+    );
   });
   const port = (wss.address() as AddressInfo).port;
   return {
@@ -70,8 +80,8 @@ function waitFor<T>(predicate: () => T | undefined, timeoutMs = 2000): Promise<T
   });
 }
 
-async function connected() {
-  const server = await fakeVoxswap();
+async function connected(declared?: unknown) {
+  const server = await fakeVoxswap(declared);
   servers.push(server);
   const stt = new RealtimeSTT(
     { apiKey: "x", baseUrl: server.url, model: "musci", realtime: true },
@@ -266,6 +276,92 @@ describe("RealtimeSTT", () => {
       expect.objectContaining({ verdict: "reject", partial: true }),
     ]);
     expect(verdicts[2]!.segmentId).not.toBe(committed[1]!.segmentId);
+    session.close();
+  });
+
+  test("declared side models come from session.created; none without them", async () => {
+    const declared = {
+      turn: { model: "turn-signals" },
+      tone: { model: "tone", labels: ["low", "neutral", "upbeat"], cues: ["energy"] },
+      bogus: "not an object",
+    };
+    const { session } = await connected(declared);
+    expect(session.signals).toEqual({
+      turn: { model: "turn-signals" },
+      tone: { model: "tone", labels: ["low", "neutral", "upbeat"], cues: ["energy"] },
+    });
+    session.close();
+    const older = await connected();
+    expect(older.session.signals).toBeUndefined();
+    older.session.close();
+  });
+
+  test("tone readings land on their segment before or after its final", async () => {
+    const { server, session, committed } = await connected({ tone: { model: "tone" } });
+    const tones: StreamingToneEvent[] = [];
+    (session as unknown as ToneSession).on("tone", (t) => tones.push(t));
+    const ws = server.socket();
+    session.commit();
+    session.commit();
+    ws.send(JSON.stringify({ type: "input_audio_buffer.committed", item_id: "a" }));
+    ws.send(JSON.stringify({ type: "input_audio_buffer.committed", item_id: "b" }));
+    // a: reading first (early); b: final first, reading late
+    ws.send(
+      JSON.stringify({
+        type: "tone.classify",
+        item_id: "a",
+        model: "sensevoice-small",
+        labels: [
+          { label: "upbeat", p: 0.72 },
+          { label: "neutral", p: 0.2 },
+        ],
+        top: "upbeat",
+        speech_ms: 5230,
+        elapsed_ms: 140.2,
+        early: true,
+        events: [{ event: "laughter", p: 0.7 }],
+        cues: { energy: "low", rate: "fast" },
+        prosody: { f0: 120 },
+      }),
+    );
+    ws.send(JSON.stringify({ type: "transcript.completed", item_id: "a", transcript: "ha yes" }));
+    ws.send(JSON.stringify({ type: "transcript.completed", item_id: "b", transcript: "ok" }));
+    ws.send(
+      JSON.stringify({
+        type: "tone.classify",
+        item_id: "b",
+        labels: [],
+        top: null,
+        speech_ms: 300,
+        reason: "too little speech",
+      }),
+    );
+    ws.send(JSON.stringify({ type: "tone.classify", item_id: "zz", labels: [], top: "low" }));
+    await waitFor(() => (tones.length >= 2 ? true : undefined));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(tones).toEqual([
+      {
+        segmentId: committed[0]!.segmentId,
+        labels: [
+          { label: "upbeat", p: 0.72 },
+          { label: "neutral", p: 0.2 },
+        ],
+        top: "upbeat",
+        speechMs: 5230,
+        events: [{ event: "laughter", p: 0.7 }],
+        cues: { energy: "low", rate: "fast" },
+        model: "sensevoice-small",
+        early: true,
+        elapsedMs: 140.2,
+      },
+      {
+        segmentId: committed[1]!.segmentId,
+        labels: [],
+        top: null,
+        speechMs: 300,
+        reason: "too little speech",
+      },
+    ]);
     session.close();
   });
 

@@ -3,6 +3,7 @@ import { unarchiveWorkspaceAgents } from "./workspace-archive-service.js";
 import type { VoiceAgentSettings } from "./session/voice/voice-agent.js";
 import type { TurnDeciderSettings } from "./session/voice/turn-decider.js";
 import type { VoiceLockConfig } from "./session/voice/voice-lock.js";
+import type { OperatorToneSettings } from "./session/voice/operator-tone.js";
 import { createRestartRecovery } from "./agent/restart-recovery/index.js";
 import { sendPromptToAgent, unarchiveAgentState } from "./agent/agent-prompt.js";
 import { createChangeRequestWatches } from "./agent/change-request-watches/index.js";
@@ -435,6 +436,7 @@ export interface PaseoDaemonConfig {
   voiceAgent?: VoiceAgentSettings;
   turnDecider?: TurnDeciderSettings;
   voiceLock?: VoiceLockConfig;
+  operatorTone?: OperatorToneSettings;
   dictationFinalTimeoutMs?: number;
   downloadTokenTtlMs?: number;
   agentProviderSettings?: AgentProviderRuntimeSettingsMap;
@@ -494,6 +496,14 @@ export interface PaseoDaemonDependencies {
     daemonStatusRpc?: boolean;
     relayConfig?: boolean;
   };
+}
+
+/** The voice layer's settings (voice agent, decider, lock, tone), when configured. */
+function applyVoiceSettings(wsServer: VoiceAssistantWebSocketServer, config: PaseoDaemonConfig) {
+  if (config.voiceAgent) wsServer.setVoiceAgentSettings(config.voiceAgent);
+  if (config.turnDecider) wsServer.setTurnDeciderSettings(config.turnDecider);
+  if (config.voiceLock) wsServer.setVoiceLockConfig(config.voiceLock);
+  if (config.operatorTone) wsServer.setOperatorToneSettings(config.operatorTone);
 }
 
 function resolveBuiltinPluginLoader(dependencies: PaseoDaemonDependencies): BuiltinPluginLoader {
@@ -2187,9 +2197,7 @@ async function assemblePaseoDaemon({
               tunnelManager,
               agentMessageQueueStore,
             );
-            if (config.voiceAgent) wsServer.setVoiceAgentSettings(config.voiceAgent);
-            if (config.turnDecider) wsServer.setTurnDeciderSettings(config.turnDecider);
-            if (config.voiceLock) wsServer.setVoiceLockConfig(config.voiceLock);
+            applyVoiceSettings(wsServer, config);
             wsServer.setHostWakeHandler(
               (event, options) => pluginRuntime.hostRouteOffline(event, options),
               config.hostWakeTimeoutMs,

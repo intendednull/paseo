@@ -8,7 +8,9 @@ import type {
   StreamingTranscriptionEvent,
   StreamingTranscriptionSession,
   StreamingSpeakerVerdictEvent,
+  StreamingToneEvent,
   StreamingTurnSignalEvent,
+  StreamSignals,
 } from "../../speech-provider.js";
 import type { STTConfig } from "./stt.js";
 
@@ -33,6 +35,15 @@ import type { STTConfig } from "./stt.js";
  * `speaker.partial {score, verdict, ...}` the open one; both become `speaker_verdict` events
  * (session/voice/voice-lock.ts). A verdict can come after its item's final transcript, so
  * completed items are remembered for a while.
+ *
+ * Declared side models: `session.created` carries `session.signals`, one key per side model on
+ * the stream (`turn`, `speaker`, `tone`, each with its own vocabulary); it is exposed as the
+ * session's `signals`. voxswap before that contract sends none, and `signals` stays undefined.
+ * Turn signals and speaker verdicts are still taken as they arrive; tone needs `signals.tone`.
+ *
+ * Optional tone readings (with `signals.tone`): `tone.classify {item_id, labels, top, speech_ms,
+ * events?, cues?, early?, reason?}` reads a committed item and becomes a `tone` event
+ * (session/voice/operator-tone.ts). Like a verdict, it may come before or after the final.
  */
 
 export const REALTIME_SAMPLE_RATE = 16000;
@@ -55,6 +66,15 @@ interface ServerEvent {
   verdict?: string;
   threshold?: number;
   speech_ms?: number;
+  session?: { signals?: unknown };
+  labels?: unknown;
+  top?: unknown;
+  events?: unknown;
+  cues?: unknown;
+  model?: unknown;
+  early?: unknown;
+  elapsed_ms?: unknown;
+  reason?: unknown;
 }
 
 const SPEAKER_VERDICTS = new Set(["accept", "reject", "unknown"]);
@@ -89,6 +109,8 @@ class RealtimeSession {
   /** Segment ids of completed items, for a speaker verdict that comes after the final. */
   private readonly completedItems = new Map<string, string>();
   private previousCommitted: string | null = null;
+  /** The side models the stream declared in `session.created`; undefined when it declared none. */
+  signals: StreamSignals | undefined;
 
   constructor(
     private readonly url: string,
@@ -119,6 +141,7 @@ class RealtimeSession {
         if (!ev) return;
         if (ev.type === "session.created" && !this.open) {
           this.open = true;
+          this.signals = parseSignals(ev.session?.signals);
           settle();
           return;
         }
@@ -204,6 +227,8 @@ class RealtimeSession {
       case "speaker.verify":
       case "speaker.partial":
         return this.onSpeaker(ev);
+      case "tone.classify":
+        return this.onTone(ev);
       case "input_audio_buffer.committed":
         this.segmentFor(ev.item_id);
         return;
@@ -284,6 +309,45 @@ class RealtimeSession {
     this.emitter.emit("speaker_verdict", verdict);
   }
 
+  private onTone(ev: ServerEvent): void {
+    // Never binds, like a speaker verdict.
+    const segmentId = ev.item_id
+      ? (this.byItem.get(ev.item_id)?.id ?? this.completedItems.get(ev.item_id))
+      : undefined;
+    if (!segmentId) return;
+    const labels = Array.isArray(ev.labels)
+      ? ev.labels.flatMap((l: unknown) => {
+          const { label, p } = (l ?? {}) as { label?: unknown; p?: unknown };
+          return typeof label === "string" && typeof p === "number" ? [{ label, p }] : [];
+        })
+      : [];
+    const events = Array.isArray(ev.events)
+      ? ev.events.flatMap((e: unknown) => {
+          const { event, p } = (e ?? {}) as { event?: unknown; p?: unknown };
+          return typeof event === "string" && typeof p === "number" ? [{ event, p }] : [];
+        })
+      : [];
+    const cues: Record<string, string> = {};
+    if (ev.cues && typeof ev.cues === "object") {
+      for (const [name, value] of Object.entries(ev.cues)) {
+        if (typeof value === "string") cues[name] = value;
+      }
+    }
+    const tone: StreamingToneEvent = {
+      segmentId,
+      labels,
+      top: typeof ev.top === "string" ? ev.top : null,
+      ...(typeof ev.speech_ms === "number" ? { speechMs: ev.speech_ms } : {}),
+      ...(events.length > 0 ? { events } : {}),
+      ...(Object.keys(cues).length > 0 ? { cues } : {}),
+      ...(typeof ev.model === "string" ? { model: ev.model } : {}),
+      ...(ev.early === true ? { early: true } : {}),
+      ...(typeof ev.elapsed_ms === "number" ? { elapsedMs: ev.elapsed_ms } : {}),
+      ...(typeof ev.reason === "string" ? { reason: ev.reason } : {}),
+    };
+    this.emitter.emit("tone", tone);
+  }
+
   private onTurnText(ev: ServerEvent): void {
     const last = ev.item_id ? this.byItem.get(ev.item_id)?.lastPartial : undefined;
     if (!last || last.rev !== ev.rev || typeof ev.p_end_of_turn !== "number") return;
@@ -299,6 +363,18 @@ class RealtimeSession {
     };
     this.emitter.emit("turn_signal", signal);
   }
+}
+
+/** `session.signals`: an object of objects; anything else declares nothing. */
+function parseSignals(value: unknown): StreamSignals | undefined {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+  const signals: StreamSignals = {};
+  for (const [name, entry] of Object.entries(value)) {
+    if (entry && typeof entry === "object" && !Array.isArray(entry)) {
+      signals[name] = entry as StreamSignals[string];
+    }
+  }
+  return signals;
 }
 
 function parseEvent(text: string): ServerEvent | null {
@@ -344,6 +420,9 @@ export class RealtimeSTT implements SpeechToTextProvider {
     return {
       requiredSampleRate: REALTIME_SAMPLE_RATE,
       segmentsItself: true,
+      get signals() {
+        return session.signals;
+      },
       connect: () => session.connect(),
       appendPcm16: (chunk: Buffer) => session.appendPcm16(chunk),
       commit: () => session.commit(),

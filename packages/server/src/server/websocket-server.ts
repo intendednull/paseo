@@ -149,6 +149,7 @@ import {
 } from "./session/voice/voice-agent.js";
 import type { TurnDeciderSettings } from "./session/voice/turn-decider.js";
 import type { VoiceLockConfig } from "./session/voice/voice-lock.js";
+import type { OperatorToneSettings } from "./session/voice/operator-tone.js";
 import {
   computeNotificationPlan,
   isPushEligibleAttentionReason,
@@ -821,6 +822,7 @@ export class VoiceAssistantWebSocketServer {
   private voiceAgentSettings: VoiceAgentSettings | null = null;
   private turnDeciderSettings: TurnDeciderSettings | null = null;
   private voiceLockConfig: VoiceLockConfig | null = null;
+  private operatorToneSettings: OperatorToneSettings | null = null;
   private readonly workspaceSetupObservation = new WorkspaceSetupObservation();
   private readonly workspaceSetupRuntime: WorkspaceSetupRuntime;
   // One lane per workspace and per checkout across the daemon, so archive, undo, and restore
@@ -2166,6 +2168,9 @@ export class VoiceAssistantWebSocketServer {
         this.voiceAgentSettings ?? { ...DEFAULT_VOICE_AGENT_SETTINGS, enabled: false },
       ...(this.turnDeciderSettings ? { turnDeciderSettings: () => this.turnDeciderSettings! } : {}),
       ...(this.voiceLockConfig ? { voiceLockConfig: () => this.voiceLockConfig! } : {}),
+      ...(this.operatorToneSettings
+        ? { operatorToneSettings: () => this.operatorToneSettings! }
+        : {}),
       dictation:
         this.dictation || this.speech
           ? {
@@ -3092,6 +3097,10 @@ export class VoiceAssistantWebSocketServer {
 
   public setVoiceLockConfig(config: VoiceLockConfig): void {
     this.voiceLockConfig = config;
+  }
+
+  public setOperatorToneSettings(settings: OperatorToneSettings): void {
+    this.operatorToneSettings = settings;
   }
 
   public resolveVoiceSpeakHandler(callerAgentId: string): VoiceSpeakHandler | null {

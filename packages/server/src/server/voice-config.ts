@@ -7,6 +7,7 @@ import {
   type DirectionCaps,
   type DirectionPlacement,
 } from "./speech/direction-caps.js";
+import { operatorToneBlock } from "./session/voice/operator-tone.js";
 
 // The speak tool as providers ask about it: over MCP, as a native tool, and as OpenCode names it.
 const VOICE_SPEAK_TOOLS: ToolRef[] = [
@@ -104,6 +105,11 @@ export interface SpokenInputContext {
   /** The voice agent's preferences file and memory index, read for this input. */
   voicePreferences?: string;
   voiceMemoryIndex?: string;
+  /**
+   * How the user sounded, from a tone model beside the STT (session/voice/operator-tone.ts):
+   * the block's one line. Present only when that stage is on and has something to say.
+   */
+  operatorTone?: string;
 }
 
 export function wrapSpokenInput(text: string, context: SpokenInputContext = {}): string {
@@ -112,6 +118,7 @@ export function wrapSpokenInput(text: string, context: SpokenInputContext = {}):
       ? `<spoken-input continues-previous="true" note="the user paused, then went on: this continues their last input. Treat both as one request, and don't answer the first part on its own.">\n${text}\n</spoken-input>`
       : `<spoken-input>\n${text}\n</spoken-input>`,
   ];
+  if (context.operatorTone) sections.push(operatorToneBlock(context.operatorTone));
   if (context.unheardSpeech) {
     sections.push(`<unheard-speech>\n${context.unheardSpeech}\n</unheard-speech>`);
   }

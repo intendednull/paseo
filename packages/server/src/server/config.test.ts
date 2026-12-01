@@ -102,6 +102,28 @@ describe("server config", () => {
     });
   });
 
+  test("operator tone is off (shadow) by default; waitMs and minP opt in", async () => {
+    const paseoHome = await mkdtemp(path.join(os.tmpdir(), "paseo-config-operator-tone-"));
+    roots.push(paseoHome);
+    expect(loadConfig(paseoHome, { env: {} }).operatorTone).toEqual({
+      enabled: false,
+      waitMs: 150,
+      minP: 0.5,
+    });
+    await writeFile(
+      path.join(paseoHome, "config.json"),
+      JSON.stringify({
+        version: 1,
+        features: { voiceMode: { operatorTone: { enabled: true, minP: 0.6 } } },
+      }),
+    );
+    expect(loadConfig(paseoHome, { env: {} }).operatorTone).toEqual({
+      enabled: true,
+      waitMs: 150,
+      minP: 0.6,
+    });
+  });
+
   test("loads the provider catalog refresh timeout", async () => {
     const paseoHome = await mkdtemp(path.join(os.tmpdir(), "paseo-config-provider-timeout-"));
     roots.push(paseoHome);
