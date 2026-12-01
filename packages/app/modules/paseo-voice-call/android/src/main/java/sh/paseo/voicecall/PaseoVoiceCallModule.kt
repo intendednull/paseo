@@ -80,11 +80,10 @@ class PaseoVoiceCallModule : Module() {
     }
 
     Function("update") { options: VoiceCallOptions ->
-      if (VoiceCall.state == null) return@Function null
+      if (VoiceCall.state == null) return@Function
       val next = options.toState()
       VoiceCall.state = next
       mainHandler.post { VoiceCall.service?.render(next) }
-      null
     }
 
     // Never stopService(): a start still on its way would crash the app. The service ends

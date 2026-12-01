@@ -70,10 +70,20 @@ class PaseoVoiceCallService : Service() {
       return START_NOT_STICKY
     }
     startInForeground(state)
-    if (inForeground) {
-      startMediaSession()
-      acquireWakeLocks()
+    if (!inForeground) {
+      // Android still requires startForeground() after startForegroundService(): reach it without
+      // the microphone type, then end. The call goes on in the app, without background capture.
+      try {
+        ServiceCompat.startForeground(this, NOTIFICATION_ID, buildNotification(placeholderState()), 0)
+        inForeground = true
+      } catch (error: Exception) {
+        Log.w(TAG, "Could not reach the foreground at all", error)
+      }
+      end()
+      return START_NOT_STICKY
     }
+    startMediaSession()
+    acquireWakeLocks()
     return START_NOT_STICKY
   }
 
@@ -85,7 +95,7 @@ class PaseoVoiceCallService : Service() {
 
   /** Show the call's latest state. */
   @SuppressLint("MissingPermission")
-  fun render(state: VoiceCallState) {
+  internal fun render(state: VoiceCallState) {
     if (!inForeground) return
     try {
       NotificationManagerCompat.from(this).notify(NOTIFICATION_ID, buildNotification(state))
@@ -121,7 +131,7 @@ class PaseoVoiceCallService : Service() {
       inForeground = true
     } catch (error: Exception) {
       // Android 12+ refuses a start from the background; 14+ refuses a microphone type
-      // without the permission. The call goes on in the app, as before this service existed.
+      // without the permission.
       Log.w(TAG, "Could not hold the voice call in the foreground", error)
       inForeground = false
     }
@@ -173,7 +183,7 @@ class PaseoVoiceCallService : Service() {
 
   private fun smallIcon(): Int {
     val icon = resources.getIdentifier("notification_icon", "drawable", packageName)
-    return if (icon != 0) icon else applicationInfo.icon
+    return if (icon != 0) icon else android.R.drawable.sym_call_outgoing
   }
 
   private fun servicePendingIntent(action: String, requestCode: Int): PendingIntent =
