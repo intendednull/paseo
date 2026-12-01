@@ -5,6 +5,7 @@ import {
   normalizeStoredHostProfile,
   orderHostsLocalFirst,
   pinRelayProtectedSecurityInProfiles,
+  pruneRoutedConnectionsInProfiles,
   readHostRegistry,
   relayConnectionFromOffer,
   resolveActiveHostServerId,
@@ -608,5 +609,68 @@ describe("resolveActiveHostServerId", () => {
         orderedHosts: [makeHost("srv_local"), makeHost("srv_remote")],
       }),
     ).toBe("srv_local");
+  });
+});
+
+describe("pruneRoutedConnectionsInProfiles", () => {
+  const via = (origin: string): HostConnection => ({
+    id: `via:${origin}`,
+    type: "routed",
+    originServerId: origin,
+  });
+  const direct: HostConnection = {
+    id: "direct:b:6767",
+    type: "directTcp",
+    endpoint: "b:6767",
+    useTls: false,
+  };
+  const withConnections = (
+    serverId: string,
+    connections: HostConnection[],
+    preferredConnectionId = connections[0]?.id ?? null,
+  ): HostProfile => ({ ...makeHost(serverId), connections, preferredConnectionId });
+
+  it("forgets hosts the origin no longer lists, and only that origin's route to them", () => {
+    const origin = withConnections("srv_a", [direct]);
+    const listed = withConnections("srv_listed", [via("srv_a")]);
+    const gone = withConnections("srv_gone", [via("srv_a")]);
+    const twoRoutes = withConnections("srv_two", [via("srv_a"), via("srv_other")]);
+    const alsoDirect = withConnections("srv_direct", [direct, via("srv_a")], "via:srv_a");
+    const otherOrigin = withConnections("srv_elsewhere", [via("srv_other")]);
+
+    const next = pruneRoutedConnectionsInProfiles({
+      profiles: [origin, listed, gone, twoRoutes, alsoDirect, otherOrigin],
+      originServerId: "srv_a",
+      listedServerIds: new Set(["srv_listed"]),
+      now: "2026-12-01T00:00:00.000Z",
+    });
+
+    expect(next.map((host) => host.serverId)).toEqual([
+      "srv_a",
+      "srv_listed",
+      "srv_two",
+      "srv_direct",
+      "srv_elsewhere",
+    ]);
+    expect(next[0]).toBe(origin);
+    expect(next[1]).toBe(listed);
+    expect(next[2]).toMatchObject({
+      connections: [via("srv_other")],
+      preferredConnectionId: "via:srv_other",
+      updatedAt: "2026-12-01T00:00:00.000Z",
+    });
+    expect(next[3]).toMatchObject({ connections: [direct], preferredConnectionId: direct.id });
+    expect(next[4]).toBe(otherOrigin);
+  });
+
+  it("returns the same profiles when nothing is stale", () => {
+    const profiles = [withConnections("srv_listed", [via("srv_a")])];
+    expect(
+      pruneRoutedConnectionsInProfiles({
+        profiles,
+        originServerId: "srv_a",
+        listedServerIds: new Set(["srv_listed"]),
+      }),
+    ).toBe(profiles);
   });
 });

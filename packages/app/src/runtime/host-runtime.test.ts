@@ -175,8 +175,18 @@ class FakeDaemonClient {
     hosts: [],
   });
 
+  public hostDirectoryListeners = new Set<(message: SessionOutboundMessage) => void>();
+
   observeHosts() {
-    return subscriptionFixture(this.hostDirectory, () => () => {});
+    return subscriptionFixture(this.hostDirectory, (receive) => {
+      this.hostDirectoryListeners.add(receive);
+      return () => this.hostDirectoryListeners.delete(receive);
+    });
+  }
+
+  emitHostDirectory(directory: HostDirectory): void {
+    for (const receive of this.hostDirectoryListeners)
+      receive({ type: "hosts.changed", payload: { subscriptionId: "sub_hosts", directory } });
   }
 
   public ownedSubscriptions = true;
@@ -3068,6 +3078,87 @@ describe("HostRuntimeStore", () => {
       }
     },
   );
+
+  it("forgets routed hosts the origin deregisters and remembers which ones are ephemeral", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-01T12:00:00.000Z"));
+    const origin = new FakeDaemonClient();
+    origin.setConnectionState({ status: "connected" });
+    origin.connectedHosts = true;
+    const storage = createMemoryHostRuntimeStorage();
+    const summary = (
+      target: string,
+      status: "online" | "offline",
+      metadata: Record<string, string>,
+    ) => ({
+      registrationId: `reg_${target}`,
+      serverId: `srv_${target}`,
+      label: target,
+      source: { id: "user", key: target },
+      metadata,
+      enabled: true,
+      status,
+      targetDescription: `${target}:6767`,
+      lastOnlineAt: "2026-12-01T10:00:00.000Z",
+      nextRetryAt: null,
+      error: null,
+    });
+    const flyDispatch = { "managed-by": "fly-dispatch" };
+    origin.hostDirectory = Promise.resolve({
+      self: { serverId: "srv_a", label: "A" },
+      hosts: [
+        summary("desk", "online", {}),
+        summary("ws1", "online", flyDispatch),
+        summary("ws2", "offline", { ephemeral: "true" }),
+      ],
+    });
+    const store = new HostRuntimeStore({
+      storage,
+      deps: {
+        createClient: ({ host }) =>
+          (host.serverId === "srv_a" ? origin : new FakeDaemonClient()) as unknown as DaemonClient,
+        connectToDaemon: async ({ host }) => ({
+          client: (host.serverId === "srv_a"
+            ? origin
+            : makeConnectedProbeClient(5)) as unknown as DaemonClient,
+          serverId: host.serverId,
+          hostname: host.label,
+        }),
+        getClientId: async () => "cid_ephemeral",
+      },
+    });
+    const hostIds = () => store.getHosts().map((host) => host.serverId);
+    try {
+      await store.upsertDirectConnection({ serverId: "srv_a", endpoint: "a:6767" });
+      await waitForHostOnline(store, "srv_a");
+      await vi.waitFor(() =>
+        expect(hostIds()).toEqual(["srv_a", "srv_desk", "srv_ws1", "srv_ws2"]),
+      );
+      expect(store.getRoutedHostStates()).toEqual({
+        srv_desk: { ephemeral: false, offlineSince: null },
+        srv_ws1: { ephemeral: true, offlineSince: null },
+        srv_ws2: { ephemeral: true, offlineSince: "2026-12-01T10:00:00.000Z" },
+      });
+
+      vi.setSystemTime(new Date("2026-12-01T12:30:00.000Z"));
+      origin.emitHostDirectory({
+        self: { serverId: "srv_a", label: "A" },
+        hosts: [summary("desk", "online", {}), summary("ws1", "offline", flyDispatch)],
+      });
+      await vi.waitFor(() => expect(hostIds()).toEqual(["srv_a", "srv_desk", "srv_ws1"]));
+      expect(store.getRoutedHostStates()).toEqual({
+        srv_desk: { ephemeral: false, offlineSince: null },
+        srv_ws1: { ephemeral: true, offlineSince: "2026-12-01T12:30:00.000Z" },
+      });
+      const stored = await storage.getItem("@paseo:daemon-registry");
+      expect(stored).not.toContain("srv_ws2");
+      expect(JSON.parse((await storage.getItem("@paseo:routed-host-state")) ?? "{}")).toEqual(
+        store.getRoutedHostStates(),
+      );
+    } finally {
+      store.syncHosts([]);
+    }
+  });
 
   it.each(["active", "inactive", "background"] as const)(
     "keeps reconnect enabled through inactive/background and resumes immediately (mounted %s)",

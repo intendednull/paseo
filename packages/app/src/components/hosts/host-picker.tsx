@@ -1,11 +1,16 @@
-import { useCallback, useMemo, type ReactElement, type ReactNode } from "react";
-import { Pressable, View } from "react-native";
-import { Plus, Server, Settings } from "lucide-react-native";
+import { useCallback, useMemo, useState, type ReactElement, type ReactNode } from "react";
+import { Pressable, Text, View } from "react-native";
+import { ChevronDown, ChevronRight, Plus, Server, Settings } from "lucide-react-native";
 import { StyleSheet, useUnistyles } from "react-native-unistyles";
-import { HostStatusDot } from "@/components/host-status-dot";
+import { HOST_STATUS_DOT_SIZE, HostStatusDot } from "@/components/host-status-dot";
+import { isWeb } from "@/constants/platform";
 import { Combobox, ComboboxItem, type ComboboxProps } from "@/components/ui/combobox";
 import { useLocalDaemonServerId } from "@/hooks/use-is-local-daemon";
-import { useHostRuntimeSnapshot, type ActiveConnection } from "@/runtime/host-runtime";
+import {
+  useHostRuntimeSnapshot,
+  useRoutedHostStates,
+  type ActiveConnection,
+} from "@/runtime/host-runtime";
 import { orderHostsLocalFirst } from "@/types/host-connection";
 import {
   ADD_HOST_OPTION_ID,
@@ -13,6 +18,12 @@ import {
   ENABLE_BUILT_IN_DAEMON_OPTION_ID,
   getHostPickerLabel,
 } from "./host-picker-constants";
+import {
+  buildHostPickerOptions,
+  EPHEMERAL_SECTION_OPTION_ID,
+  isHostPickerStructuralOption,
+  TOGGLE_INACTIVE_OPTION_ID,
+} from "./host-picker-options";
 
 export {
   ADD_HOST_OPTION_ID,
@@ -155,6 +166,36 @@ function SystemHostPickerOption({
   );
 }
 
+function InactiveHostsToggle({
+  label,
+  expanded,
+  active,
+  onToggle,
+}: {
+  label: string;
+  expanded: boolean;
+  active: boolean;
+  onToggle: () => void;
+}): ReactElement {
+  const { theme } = useUnistyles();
+  const Icon = expanded ? ChevronDown : ChevronRight;
+  const leadingSlot = useMemo(
+    () => <Icon size={theme.iconSize.sm} color={theme.colors.foregroundMuted} />,
+    [Icon, theme.colors.foregroundMuted, theme.iconSize.sm],
+  );
+  // Toggling calls `onToggle` rather than the row's select handler, so the picker stays open.
+  return (
+    <ComboboxItem
+      label={label}
+      leadingSlot={leadingSlot}
+      active={active}
+      onPress={onToggle}
+      accessibilityLabel={label}
+      testID="host-picker-toggle-inactive"
+    />
+  );
+}
+
 export interface HostPickerProps {
   hosts: HostPickerHost[];
   value: string;
@@ -201,27 +242,64 @@ export function HostPicker({
   children,
 }: HostPickerProps): ReactElement {
   const localServerId = useLocalDaemonServerId();
+  const routedHostStates = useRoutedHostStates();
+  const [showInactive, setShowInactive] = useState(false);
+  const [searchQuery, setSearchQuery] = useState("");
   const orderedHosts = useMemo(
     () => orderHostsLocalFirst(hosts, localServerId),
     [hosts, localServerId],
   );
 
-  const options = useMemo(() => {
-    const hostOptions = orderedHosts.map((host) => ({ id: host.serverId, label: host.label }));
-    if (includeAllHost) hostOptions.unshift({ id: ALL_HOSTS_OPTION_ID, label: "All hosts" });
-    if (includeAddHost) hostOptions.push({ id: ADD_HOST_OPTION_ID, label: "Add host" });
-    if (includeEnableBuiltInDaemon)
-      hostOptions.push({
-        id: ENABLE_BUILT_IN_DAEMON_OPTION_ID,
-        label: "Enable built-in daemon",
-      });
-    return hostOptions;
-  }, [orderedHosts, includeAllHost, includeAddHost, includeEnableBuiltInDaemon]);
-
   const isSearchable = searchable === true && orderedHosts.length > SEARCHABLE_THRESHOLD;
+  const searching = isSearchable && searchQuery.trim().length > 0;
+
+  const options = useMemo(
+    () =>
+      buildHostPickerOptions({
+        hosts: orderedHosts,
+        states: routedHostStates,
+        // Read when the picker opens; `open` is a dependency for that reason.
+        nowMs: open ? Date.now() : 0,
+        selectedServerId: value,
+        showInactive,
+        searching,
+        includeAllHost,
+        includeAddHost,
+        includeEnableBuiltInDaemon,
+      }),
+    [
+      orderedHosts,
+      routedHostStates,
+      open,
+      value,
+      showInactive,
+      searching,
+      includeAllHost,
+      includeAddHost,
+      includeEnableBuiltInDaemon,
+    ],
+  );
+
+  const handleOpenChange = useCallback(
+    (nextOpen: boolean) => {
+      if (!nextOpen) {
+        setShowInactive(false);
+        setSearchQuery("");
+      }
+      onOpenChange(nextOpen);
+    },
+    [onOpenChange],
+  );
+
+  const toggleInactive = useCallback(() => setShowInactive((shown) => !shown), []);
 
   const handleSelect = useCallback(
     (id: string) => {
+      if (id === TOGGLE_INACTIVE_OPTION_ID) {
+        toggleInactive();
+        return;
+      }
+      if (isHostPickerStructuralOption(id)) return;
       if (id === ADD_HOST_OPTION_ID) {
         onAddHost?.();
       } else if (id === ENABLE_BUILT_IN_DAEMON_OPTION_ID) {
@@ -229,21 +307,38 @@ export function HostPicker({
       } else {
         onSelect(id);
       }
-      onOpenChange(false);
+      handleOpenChange(false);
     },
-    [onAddHost, onEnableBuiltInDaemon, onOpenChange, onSelect],
+    [handleOpenChange, onAddHost, onEnableBuiltInDaemon, onSelect, toggleInactive],
   );
 
   const handleOpenHostSettings = useCallback(
     (serverId: string) => {
       onOpenHostSettings?.(serverId);
-      onOpenChange(false);
+      handleOpenChange(false);
     },
-    [onOpenHostSettings, onOpenChange],
+    [onOpenHostSettings, handleOpenChange],
   );
 
   const renderOption = useCallback<RenderHostOption>(
     ({ option, selected, active, onPress }) => {
+      if (option.id === EPHEMERAL_SECTION_OPTION_ID) {
+        return (
+          <View style={styles.sectionLabel} testID="host-picker-ephemeral-section">
+            <Text style={styles.sectionLabelText}>{option.label}</Text>
+          </View>
+        );
+      }
+      if (option.id === TOGGLE_INACTIVE_OPTION_ID) {
+        return (
+          <InactiveHostsToggle
+            label={option.label}
+            expanded={showInactive}
+            active={active}
+            onToggle={toggleInactive}
+          />
+        );
+      }
       if (option.id === ADD_HOST_OPTION_ID) {
         return (
           <SystemHostPickerOption
@@ -289,6 +384,8 @@ export function HostPicker({
       onOpenHostSettings,
       showActiveConnection,
       handleOpenHostSettings,
+      showInactive,
+      toggleInactive,
     ],
   );
 
@@ -301,10 +398,13 @@ export function HostPicker({
         onSelect={handleSelect}
         renderOption={renderOption}
         searchable={isSearchable}
+        onSearchQueryChange={setSearchQuery}
+        // handleSelect closes the picker itself, so the inactive toggle can leave it open.
+        keepOpenOnSelect
         searchPlaceholder="Search hosts"
         title={title ?? "Host"}
         open={open}
-        onOpenChange={onOpenChange}
+        onOpenChange={handleOpenChange}
         anchorRef={anchorRef}
         desktopPlacement={desktopPlacement}
         desktopMinWidth={desktopMinWidth}
@@ -314,6 +414,19 @@ export function HostPicker({
 }
 
 const styles = StyleSheet.create((theme) => ({
+  // On the combobox rows' rail: their padding, their native inset, and the status dot's ink.
+  sectionLabel: {
+    paddingLeft: theme.spacing[3] + (theme.iconSize.sm - HOST_STATUS_DOT_SIZE) / 2,
+    paddingRight: theme.spacing[3],
+    paddingTop: theme.spacing[2],
+    paddingBottom: theme.spacing[1],
+    marginHorizontal: isWeb ? 0 : theme.spacing[1],
+  },
+  sectionLabelText: {
+    fontSize: theme.fontSize.sm,
+    fontWeight: theme.fontWeight.medium,
+    color: theme.colors.foregroundMuted,
+  },
   settingsAction: {
     flex: 1,
     justifyContent: "center",

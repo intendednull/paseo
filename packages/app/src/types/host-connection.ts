@@ -394,6 +394,37 @@ export function upsertHostConnectionInProfiles(input: {
   return next;
 }
 
+/**
+ * Drops the routed connections through `originServerId` to hosts its directory no longer lists,
+ * and the hosts left without a connection. A daemon removes a registration when the host is gone
+ * for good (fly-dispatch does so when it destroys one), so the app forgets it too. Returns
+ * `profiles` itself when nothing was dropped.
+ */
+export function pruneRoutedConnectionsInProfiles(input: {
+  profiles: HostProfile[];
+  originServerId: string;
+  listedServerIds: ReadonlySet<string>;
+  now?: string;
+}): HostProfile[] {
+  const isStale = (host: HostProfile, connection: HostConnection): boolean =>
+    connection.type === "routed" &&
+    connection.originServerId === input.originServerId &&
+    !input.listedServerIds.has(host.serverId);
+  if (!input.profiles.some((host) => host.connections.some((c) => isStale(host, c)))) {
+    return input.profiles;
+  }
+  const now = input.now ?? new Date().toISOString();
+  return input.profiles.flatMap((host) => {
+    const connections = host.connections.filter((connection) => !isStale(host, connection));
+    if (connections.length === host.connections.length) return [host];
+    if (connections.length === 0) return [];
+    const preferredConnectionId = connections.some((c) => c.id === host.preferredConnectionId)
+      ? host.preferredConnectionId
+      : (connections[0]?.id ?? null);
+    return [{ ...host, connections, preferredConnectionId, updatedAt: now }];
+  });
+}
+
 export function connectionFromListen(listen: string): HostConnection | null {
   const normalizedListen = listen.trim();
   if (!normalizedListen) {

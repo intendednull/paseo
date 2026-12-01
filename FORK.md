@@ -108,6 +108,7 @@ The commit trailers are authoritative; this is the summary.
 | fix(app): links between HTML pages open the linked page in Paseo           | upstream's HTML preview resolves files next to the page               |
 | feat(voice): directed speech for voices that take delivery tags            | upstream's voice agent directs a TTS model's delivery tags            |
 | feat(voice): voice lock: act only on the operator's voice                  | upstream verifies the speaker before acting on voice input            |
+| feat(app): group ephemeral hosts and hide inactive ones                    | upstream groups or hides short-lived connected hosts                  |
 
 ## Branches
 

@@ -19,6 +19,7 @@ import {
   createRemoteSshHostConnection,
   forgetUnreadableHost,
   pinRelayProtectedSecurityInProfiles,
+  pruneRoutedConnectionsInProfiles,
   readHostRegistry,
   upsertHostConnectionInProfiles,
   registryHasConnection,
@@ -29,6 +30,12 @@ import {
   type UnreadableHostEntries,
 } from "@/types/host-connection";
 import { defaultHostAppearance, type HostBadgeDisplay, type HostColor } from "@/hosts/appearance";
+import {
+  applyHostDirectoryToRoutedStates,
+  retainRoutedStates,
+  RoutedHostStatesSchema,
+  type RoutedHostStates,
+} from "@/hosts/ephemeral";
 import {
   buildDaemonWebSocketUrl,
   buildRelayWebSocketUrl,
@@ -45,7 +52,7 @@ import { isWeb } from "@/constants/platform";
 import { connectToDaemon, getConnectionAuthFailureReason } from "@/utils/test-daemon-connection";
 import { getOrCreateClientId } from "@/utils/client-id";
 import { z } from "zod";
-import { readValidatedString } from "@/storage/validated-storage";
+import { readValidatedJson, readValidatedString } from "@/storage/validated-storage";
 import {
   selectBestConnection,
   type ConnectionCandidate,
@@ -1804,6 +1811,7 @@ const REGISTRY_STORAGE_KEY = "@paseo:daemon-registry";
 const LOCALHOST_FALLBACK_ENDPOINT = "localhost:6767";
 const DEFAULT_LOCALHOST_BOOTSTRAP_TIMEOUT_MS = 2500;
 const E2E_STORAGE_KEY = "@paseo:e2e";
+const ROUTED_HOST_STATE_STORAGE_KEY = "@paseo:routed-host-state";
 const INITIAL_DAEMON_CONNECTION_HINT_GLOBAL_KEY = "__PASEO_INITIAL_DAEMON_CONNECTION__";
 
 export interface InitialDaemonConnectionHint {
@@ -1897,6 +1905,7 @@ export class HostRuntimeStore {
   private hostRegistryLoaded = false;
   private hosts: HostProfile[] = [];
   private unreadableHosts: UnreadableHostEntries = { hosts: [], connectionsByServerId: new Map() };
+  private routedHostStates: RoutedHostStates = {};
   private hostAppearanceMutationTail: Promise<void> = Promise.resolve();
   private hostRegistryStatus: HostRegistryStatus = "loading";
   private deps: HostRuntimeControllerDeps;
@@ -1931,6 +1940,11 @@ export class HostRuntimeStore {
 
   getHosts(): HostProfile[] {
     return this.hosts;
+  }
+
+  /** What the origins' host directories said about each routed host; see `@/hosts/ephemeral`. */
+  getRoutedHostStates(): RoutedHostStates {
+    return this.routedHostStates;
   }
 
   getHostRegistryStatus(): HostRegistryStatus {
@@ -2005,6 +2019,12 @@ export class HostRuntimeStore {
     let shouldPersistHosts = false;
     let profiles: HostProfile[] = [];
     try {
+      this.routedHostStates =
+        (await readValidatedJson(
+          this.storage,
+          ROUTED_HOST_STATE_STORAGE_KEY,
+          RoutedHostStatesSchema,
+        ).catch(() => null)) ?? {};
       const stored = await this.readStoredRegistry();
       if (stored) {
         // An entry this build can't read skips only that host or connection, and stays stored.
@@ -2595,7 +2615,20 @@ export class HostRuntimeStore {
   ): void {
     this.hosts = hosts;
     this.syncHosts(hosts, options);
+    this.updateRoutedHostStates(
+      retainRoutedStates(this.routedHostStates, new Set(hosts.map((host) => host.serverId))),
+      { emit: false },
+    );
     this.emitHostList();
+  }
+
+  private updateRoutedHostStates(next: RoutedHostStates, options?: { emit?: boolean }): void {
+    if (next === this.routedHostStates) return;
+    this.routedHostStates = next;
+    void this.storage
+      .setItem(ROUTED_HOST_STATE_STORAGE_KEY, JSON.stringify(next))
+      .catch((error) => console.error("[HostRuntime] Failed to persist routed host state", error));
+    if (options?.emit !== false) this.emitHostList();
   }
 
   private async persistHosts(hosts = this.hosts): Promise<void> {
@@ -2747,10 +2780,13 @@ export class HostRuntimeStore {
     const observation = client.observeHosts();
     const apply = (directory: HostDirectory) => {
       if (this.hostObservations.get(serverId)?.client !== client) return;
+      const listed = new Set<string>();
+      let next = this.hosts;
       for (const target of directory.hosts) {
         if (!target.serverId || target.serverId === serverId) continue;
-        const next = upsertHostConnectionInProfiles({
-          profiles: this.hosts,
+        listed.add(target.serverId);
+        next = upsertHostConnectionInProfiles({
+          profiles: next,
           serverId: target.serverId,
           label: target.label ?? undefined,
           connection: {
@@ -2759,10 +2795,26 @@ export class HostRuntimeStore {
             originServerId: serverId,
           },
         });
-        if (next !== this.hosts) {
-          this.setHostsAndSync(next);
-          void this.persistHosts();
-        }
+      }
+      next = pruneRoutedConnectionsInProfiles({
+        profiles: next,
+        originServerId: serverId,
+        listedServerIds: listed,
+      });
+      if (next !== this.hosts) {
+        this.setHostsAndSync(next);
+        void this.persistHosts();
+      }
+      this.updateRoutedHostStates(
+        applyHostDirectoryToRoutedStates({
+          previous: this.routedHostStates,
+          originServerId: serverId,
+          hosts: directory.hosts,
+          now: new Date().toISOString(),
+        }),
+      );
+      for (const target of directory.hosts) {
+        if (!target.serverId || target.serverId === serverId) continue;
         if (!this.fleetDirectoryDemand.has(target.serverId))
           this.fleetDirectoryDemand.set(
             target.serverId,
@@ -3275,6 +3327,15 @@ export function useHosts(): HostProfile[] {
     (onStoreChange) => store.subscribeHostList(onStoreChange),
     () => store.getHosts(),
     () => store.getHosts(),
+  );
+}
+
+export function useRoutedHostStates(): RoutedHostStates {
+  const store = getHostRuntimeStore();
+  return useSyncExternalStore(
+    (onStoreChange) => store.subscribeHostList(onStoreChange),
+    () => store.getRoutedHostStates(),
+    () => store.getRoutedHostStates(),
   );
 }
 
