@@ -82,12 +82,18 @@ const NOISE_MAX_SPEAKER_SCORE = 0.2;
  * Noise that the detector took for speech (operator, 2026-12-01: "a lot of noise and it's causing
  * end of turn"): no real words (none, filler, or one word the STT made of it), and every scored
  * segment far from the operator's voice. Needs a speaker model on the stream (`signals.speaker`);
- * without verdicts nothing is noise, and the voice lock need not be enforced.
+ * without verdicts nothing is noise, and the voice lock need not be enforced. A short-speech turn
+ * (`short`) is too brief for a verdict, so its score alone decides: the operator's short turns
+ * score 0.38-0.6, so a real "yeah" stays a turn.
  */
-export function isNoiseTurn(transcript: string, voiceLock: VoiceLockSummary | undefined): boolean {
-  if (!voiceLock || voiceLock.verdict !== "reject") return false;
+export function isNoiseTurn(
+  transcript: string,
+  voiceLock: VoiceLockSummary | undefined,
+  short = false,
+): boolean {
+  if (!voiceLock || (!short && voiceLock.verdict !== "reject")) return false;
   const words = transcript.trim().split(/\s+/).filter(Boolean);
-  if (words.length > 1 && !isFillerOnlyTranscript(transcript)) return false;
+  if (!short && words.length > 1 && !isFillerOnlyTranscript(transcript)) return false;
   const scores = voiceLock.segments
     .map((segment) => segment.score)
     .filter((score): score is number => typeof score === "number");
@@ -314,6 +320,8 @@ export class VoiceSession {
   private finalFromPartials = false;
   /** The speech being captured scored as not the operator's voice (voice lock, mid-turn). */
   private speakerPartialReject = false;
+  /** The latest speaker score of the speech being captured or just finished, for the logs. */
+  private speakerScore: number | null = null;
   /** When the decider last ended a turn early, and how many speak calls there had been. */
   private earlyEnd: { at: number; speakCount: number } | null = null;
   /** The detector heard something it has not confirmed (or dropped) yet. */
@@ -454,6 +462,11 @@ export class VoiceSession {
     );
   }
 
+  /** Voice mode is on: a conversation worth keeping across a short reconnect. */
+  get inVoiceMode(): boolean {
+    return this.isVoiceMode;
+  }
+
   isActiveForAgent(agentId: string): boolean {
     return this.isVoiceMode && this.voiceModeAgentId === agentId;
   }
@@ -573,7 +586,13 @@ export class VoiceSession {
     const startedAt = Date.now();
     try {
       this.sessionLogger.info(
-        { enabled, requestedAgentId: agentId ?? null, requestId: requestId ?? null },
+        {
+          enabled,
+          requestedAgentId: agentId ?? null,
+          requestId: requestId ?? null,
+          softBargeIn: this.softBargeIn,
+          partialCaptions: this.partialCaptions,
+        },
         "set_voice_mode started",
       );
       if (enabled) {
@@ -1049,11 +1068,13 @@ export class VoiceSession {
             this.emit({ type: "voice_partial_transcript", payload: caption });
         },
         onSpeechOnsetDropped: () => this.handleVoiceSpeechOnsetDropped(),
+        wantsShortSpeech: () => this.wantsShortSpeech(),
         onSpeechStarted: async () => {
           // Voice STT providers return final transcripts only. Use the detector's
           // confirmed speech event so interruption does not wait for transcription.
           this.sessionLogger.debug("Voice VAD speech_started");
           this.speakerPartialReject = false;
+          this.speakerScore = null;
           await this.handleVoiceSpeechStart();
         },
         onPartialTranscript: async ({ segmentId, transcript }) => {
@@ -1091,18 +1112,27 @@ export class VoiceSession {
           tone,
           sideWaitMs,
           fromPartials,
+          short,
         }) => {
           this.conversation?.setLive(null);
           this.finalFromPartials = fromPartials === true;
+          const scored = voiceLock?.segments.filter((segment) => segment.score !== null) ?? [];
+          if (scored.length > 0) this.speakerScore = scored.at(-1)!.score;
           if (voiceLock?.enforced && voiceLock.verdict === "reject") {
             await this.dropOtherVoice(voiceLock.segments.map((s) => s.score));
             return;
           }
-          if (isNoiseTurn(transcript, voiceLock)) {
+          if (isNoiseTurn(transcript, voiceLock, short === true)) {
             await this.dropNoise(
               transcript,
               voiceLock!.segments.map((s) => s.score),
             );
+            return;
+          }
+          // Over playback only the operator interrupts (operator, 2026-12-01): another voice
+          // lets the reply carry on, whether or not the lock is enforced.
+          if (voiceLock?.verdict === "reject" && this.speechOverPlayback()) {
+            await this.dropOtherVoice(voiceLock.segments.map((s) => s.score));
             return;
           }
           const requestId = uuidv4();
@@ -1203,6 +1233,10 @@ export class VoiceSession {
     };
     this.voiceAgentLink?.holdNotifications();
     this.emitVoiceInputState("pending");
+    this.sessionLogger.info(
+      { utteranceId: playing?.id ?? null, onset: !this.speechInProgress },
+      "voice_barge_in.duck",
+    );
   }
 
   /** After an early end, actions held in the resume window run if the user stays quiet. */
@@ -1325,7 +1359,10 @@ export class VoiceSession {
     this.speech.stop();
     this.ttsManager.cancelPendingPlaybacks(reason);
     if (this.softBargeIn) this.emitVoiceInputState("committed");
-    this.sessionLogger.debug({ reason }, "Barge-in committed");
+    this.sessionLogger.info(
+      { reason, overSpeech: this.speechStart?.overSpeech ?? null, ...this.lastSpeakerScore() },
+      "voice_barge_in.stop",
+    );
   }
 
   /** A false start or a backchannel over playback: let speech carry on. */
@@ -1333,7 +1370,7 @@ export class VoiceSession {
     if (!this.clearPendingBargeIn()) return;
     this.speech.release();
     this.emitVoiceInputState("dismissed");
-    this.sessionLogger.debug({ reason }, "Barge-in dismissed; playback resumes");
+    this.sessionLogger.info({ reason, ...this.lastSpeakerScore() }, "voice_barge_in.dismiss");
   }
 
   private async ensureAudioBufferForFormat(
@@ -1620,11 +1657,12 @@ export class VoiceSession {
 
   /**
    * Voice lock, mid-turn: speech that so far is not the operator's voice does not escalate a
-   * barge-in (a TV, another person, the agent's own voice through a speaker). The turn's final
-   * verdict decides what happens to its words.
+   * barge-in (a TV, another person, the agent's own voice through a speaker), enforced or in
+   * shadow. The turn's final verdict decides what happens to its words.
    */
   private handleSpeakerPartial(verdict: SpeakerVerdict): void {
-    if (!this.voiceLockConfig?.().voiceMode.enabled || verdict.verdict !== "reject") return;
+    if (typeof verdict.score === "number") this.speakerScore = verdict.score;
+    if (verdict.verdict !== "reject") return;
     if (!this.speakerPartialReject) {
       this.sessionLogger.info({ score: verdict.score }, "voice_lock.partial_reject");
     }
@@ -1670,9 +1708,26 @@ export class VoiceSession {
       );
       return "echo";
     }
-    const overPlayback = this.softBargeIn && this.speechStart?.overSpeech === true;
-    if (!overPlayback || this.isReplyMoment()) return null;
+    if (!this.speechOverPlayback() || this.isReplyMoment()) return null;
     return isBackchannel(transcriptText) ? "backchannel" : null;
+  }
+
+  private lastSpeakerScore(): { score?: number } {
+    return this.speakerScore === null ? {} : { score: Number(this.speakerScore.toFixed(3)) };
+  }
+
+  /**
+   * Short speech (a lone "yeah", too brief for the detector to confirm) is a turn when it is the
+   * user's turn to talk: nothing is playing, or what is playing asks or is ending.
+   */
+  private wantsShortSpeech(): boolean {
+    if (!this.isVoiceMode || this.speechInProgress) return false;
+    return this.speech.isIdle || this.isReplyMoment(this.speech.playing);
+  }
+
+  /** The user's speech started over playback, on a client that ducks for it. */
+  private speechOverPlayback(): boolean {
+    return this.softBargeIn && this.speechStart?.overSpeech === true;
   }
 
   /**
@@ -1680,9 +1735,10 @@ export class VoiceSession {
    * backchannel: a request is waiting on the user, the utterance asked a question, or the
    * user came in on its last words (LiveKit's end window).
    */
-  private isReplyMoment(): boolean {
+  private isReplyMoment(
+    utterance: { id: string; text: string } | null | undefined = this.speechStart?.utterance,
+  ): boolean {
     if (this.voiceAgentLink?.hasPendingRequest()) return true;
-    const utterance = this.speechStart?.utterance;
     if (!utterance) return false;
     if (/\?\s*$/.test(utterance.text)) return true;
     if (this.lastPlayedUtteranceId === utterance.id) return true;

@@ -124,6 +124,7 @@ function createControllerHarness(options?: {
   operatorTone?: OperatorToneSettings;
   signals?: StreamSignals;
   logs?: Array<Record<string, unknown>>;
+  wantsShortSpeech?: () => boolean;
 }) {
   const detector = new FakeTurnDetectionSession();
   const sttSessions: FakeSttSession[] = [];
@@ -151,6 +152,7 @@ function createControllerHarness(options?: {
       voiceLock?: VoiceLockSummary;
       tone?: OperatorToneReading;
       sideWaitMs?: number;
+      short?: boolean;
     }) => {},
   );
   const onSpeakerPartial = vi.fn();
@@ -167,6 +169,7 @@ function createControllerHarness(options?: {
     ...(options?.voiceLock ? { voiceLock: options.voiceLock } : {}),
     ...(options?.operatorTone ? { operatorTone: options.operatorTone } : {}),
     callbacks: {
+      ...(options?.wantsShortSpeech ? { wantsShortSpeech: options.wantsShortSpeech } : {}),
       onSpeakerPartial,
       onSpeechStarted,
       onSpeechStopped,
@@ -695,6 +698,50 @@ describe("voice turn controller", () => {
     }
   });
 
+  describe("short speech", () => {
+    const YEAH = Buffer.alloc(16000); // 0.5 s of 16 kHz PCM16
+
+    async function dropOnset(wants: boolean | undefined, info: { durationMs: number } | undefined) {
+      const harness = createControllerHarness(
+        wants === undefined ? {} : { wantsShortSpeech: () => wants },
+      );
+      await harness.controller.start();
+      await harness.controller.appendClientChunk({
+        audioBase64: YEAH.toString("base64"),
+        format: "audio/pcm;rate=16000;bits=16",
+      });
+      harness.detector.emit("speech_onset");
+      harness.detector.emit("speech_onset_dropped", info);
+      await settleSerialQueue();
+      return harness;
+    }
+
+    it("sends a lone word too short to confirm to STT as a turn, when a reply is due", async () => {
+      const harness = await dropOnset(true, { durationMs: 512 });
+      const stt = harness.sttSessions[0]!;
+      expect(stt.appendedChunks).toEqual([YEAH]);
+      expect(stt.commitCount).toBe(1);
+      stt.emitCommitted({ segmentId: "y", previousSegmentId: null });
+      stt.emitTranscript({ segmentId: "y", transcript: "Yeah.", isFinal: true });
+      await settleSerialQueue();
+      expect(harness.onFinalTranscript).toHaveBeenCalledWith(
+        expect.objectContaining({ transcript: "Yeah.", short: true }),
+      );
+    });
+
+    it("ignores sounds shorter than a word, a session that wants no reply, and a detector that gives no length", async () => {
+      for (const harness of [
+        await dropOnset(true, { durationMs: 320 }), // keyboard typing measured 288-320 ms
+        await dropOnset(false, { durationMs: 512 }),
+        await dropOnset(undefined, { durationMs: 512 }),
+        await dropOnset(true, undefined),
+      ]) {
+        expect(harness.sttSessions[0]!.commitCount).toBe(0);
+        expect(harness.onSpeechStarted).not.toHaveBeenCalled();
+      }
+    });
+  });
+
   describe("voice lock", () => {
     async function endTurn(
       harness: ReturnType<typeof createControllerHarness>,
@@ -824,6 +871,40 @@ describe("voice turn controller", () => {
           }),
         }),
       );
+    });
+
+    it("in shadow it also waits for a verdict still coming, once a speaker model is attached", async () => {
+      // 2026-12-01: 18 of 48 shadow turns went out 1-100 ms before their verdict, so the noise
+      // gate and barge-in had no score to go on.
+      vi.useFakeTimers();
+      try {
+        const harness = createControllerHarness({ voiceLock: { enabled: false, waitMs: 300 } });
+        await endTurn(harness, [{ id: "s0", text: "hello", verdict: "accept" }]);
+        const stt = harness.sttSessions[0]!;
+        harness.detector.emit("speech_started");
+        await settleSerialQueue();
+        harness.detector.emit("speech_stopped");
+        await settleSerialQueue();
+        stt.emitCommitted({ segmentId: "s1", previousSegmentId: "s0" });
+        stt.emitTranscript({ segmentId: "s1", transcript: "push it", isFinal: true });
+        await settleSerialQueue();
+        expect(harness.onFinalTranscript).toHaveBeenCalledTimes(1);
+        await vi.advanceTimersByTimeAsync(40);
+        stt.emit("speaker_verdict", {
+          segmentId: "s1",
+          verdict: "accept",
+          score: 0.62,
+          partial: false,
+        });
+        await settleSerialQueue();
+        expect(harness.onFinalTranscript).toHaveBeenCalledTimes(2);
+        expect(harness.onFinalTranscript.mock.calls[1]![0]).toMatchObject({
+          transcript: "push it",
+          voiceLock: expect.objectContaining({ verdict: "accept", enforced: false }),
+        });
+      } finally {
+        vi.useRealTimers();
+      }
     });
 
     it("in shadow a verdict that comes after the turn went out is still logged", async () => {

@@ -232,7 +232,7 @@ export class SherpaSileroVadSession extends EventEmitter implements TurnDetectio
             "[VAD] confirming → idle (detection dropped before confirmation)",
           );
           this.phase = { state: "idle" };
-          this.emit("speech_onset_dropped");
+          this.emit("speech_onset_dropped", { durationMs: Math.round(elapsed) });
           break;
         }
         const elapsed = now - this.phase.startedAt;

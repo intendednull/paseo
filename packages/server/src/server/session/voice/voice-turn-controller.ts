@@ -39,6 +39,13 @@ const MAX_REMEMBERED_PARTIALS = 16;
 interface TurnSignalSource {
   on?(event: "turn_signal", handler: (signal: TurnSignal) => void): unknown;
 }
+/**
+ * Short speech: an unconfirmed onset at least this long goes to STT as a turn, when the session
+ * wants one (it is the user's turn to answer). Measured on the operator's journaled replies cut
+ * to the first word (2026-12-01): a lone "Yeah"/"Right"/"No" is detected for 384-1152 ms
+ * (median 544), so 11 of 13 never confirmed at 800 ms; keyboard typing is detected for 288-320 ms.
+ */
+export const SHORT_SPEECH_MIN_MS = 350;
 /** Audio kept for STT from before speech is confirmed: the 800 ms confirm plus 0.5 s of lead-in. */
 const STT_PRE_ROLL_SECONDS = 1.5;
 
@@ -108,6 +115,11 @@ export interface VoiceTurnControllerCallbacks {
   onSpeechOnset?(): void;
   /** That detection never confirmed. */
   onSpeechOnsetDropped?(): void;
+  /**
+   * Short speech: whether an unconfirmed onset (a lone "yeah") should be transcribed as a turn
+   * now. Absent, short speech is off.
+   */
+  wantsShortSpeech?(): boolean;
   onSpeechStarted(): Promise<void>;
   /**
    * The words of the turn so far, for a live caption: `stable` will stay, `unstable` may change.
@@ -154,10 +166,13 @@ interface VoiceFinalTranscript {
   sideWaitMs?: number;
   /** Some words came from partials: their finals did not arrive in time. */
   fromPartials?: boolean;
+  /** A short-speech turn: an onset too short to confirm, transcribed because a reply was due. */
+  short?: boolean;
 }
 
 interface FinalizingVoiceTurn {
   turnId: string;
+  short?: boolean;
   startedAt: number;
   committedSegmentIds: string[];
   transcriptsBySegmentId: Map<string, string>;
@@ -199,9 +214,9 @@ export function createVoiceTurnController(params: {
 
   const verdicts = params.voiceLock ? new SpeakerVerdicts(params.voiceLock) : null;
   /**
-   * Segments of turns that went out before their speaker verdict came. A streaming final can
-   * land 1-50 ms after the commit while scoring takes ~90 ms, and only an enabled lock waits, so
-   * in shadow the verdict is logged when it arrives (`late: true`) instead of never.
+   * Segments of turns that went out before their speaker verdict came (the wait ran out). A
+   * streaming final can land 1-50 ms after the commit while scoring takes ~90 ms; a verdict later
+   * than the wait is logged when it arrives (`late: true`) instead of never.
    */
   const lateVerdicts = new Map<string, { turnId: string; hasWords: boolean }>();
 
@@ -238,6 +253,8 @@ export function createVoiceTurnController(params: {
   let reconnectAttemptedForTurn = false;
   const sealedTranscriptSegmentIds = new Set<string>();
   let currentFinalizingTurn: FinalizingVoiceTurn | null = null;
+  /** The turn being captured is short speech (see SHORT_SPEECH_MIN_MS). */
+  let capturingShort = false;
 
   function fail(error: unknown): void {
     params.callbacks.onError(error instanceof Error ? error : new Error(String(error)));
@@ -381,6 +398,7 @@ export function createVoiceTurnController(params: {
     for (const segmentId of turn.committedSegmentIds) latestPartialBySegmentId.delete(segmentId);
     const finalTranscript = assembleFinalTranscript(turn);
     if (fromPartials > 0) finalTranscript.fromPartials = true;
+    if (turn.short) finalTranscript.short = true;
     if (turn.sideWaitStartedAt !== undefined) {
       finalTranscript.sideWaitMs = Date.now() - turn.sideWaitStartedAt;
     }
@@ -444,11 +462,12 @@ export function createVoiceTurnController(params: {
       turn.finalTranscriptSegmentIds.has(segmentId),
     );
     if (!allCommittedSegmentsFinal) return;
-    // An enabled voice lock acts on verdicts, and enabled operator tone (on a stream that
-    // declares it) rides on the input, so each waits briefly for a reading still coming. Both
-    // waiting: one wait, bounded by the larger.
+    // Speaker verdicts decide noise and barge-in whether or not the lock is enforced, and
+    // enabled operator tone (on a stream that declares it) rides on the input, so each waits
+    // briefly for a reading still coming. Both waiting: one wait, bounded by the larger.
+    // Verdicts trail the final by 1-100 ms (18 of 48 turns, 2026-12-01).
     const waits: number[] = [];
-    if (verdicts?.settings.enabled && !verdicts.ready(turn.committedSegmentIds)) {
+    if (verdicts && !verdicts.ready(turn.committedSegmentIds)) {
       waits.push(verdicts.settings.waitMs);
     }
     if (params.operatorTone?.enabled && toneDeclared() && !tones!.ready(turn.committedSegmentIds)) {
@@ -785,6 +804,8 @@ export function createVoiceTurnController(params: {
     const turnId = state.utteranceId;
     const startedAt = state.startedAt;
     const endedAt = Date.now();
+    const short = capturingShort;
+    capturingShort = false;
     const early = endedEarly;
     endedEarly = false;
     if (decider) params.logger.info({ ...decider.summary(), early }, "voice_turn.decider");
@@ -805,6 +826,7 @@ export function createVoiceTurnController(params: {
     }
     const finalizingTurn: FinalizingVoiceTurn = pendingTurn ?? {
       turnId,
+      ...(short ? { short: true } : {}),
       startedAt,
       committedSegmentIds: [],
       transcriptsBySegmentId: new Map(),
@@ -837,8 +859,20 @@ export function createVoiceTurnController(params: {
   detector.on("speech_onset", () => {
     params.callbacks.onSpeechOnset?.();
   });
-  detector.on("speech_onset_dropped", () => {
+  detector.on("speech_onset_dropped", (info) => {
     params.callbacks.onSpeechOnsetDropped?.();
+    if (!info || info.durationMs < SHORT_SPEECH_MIN_MS) return;
+    if (state.status !== "listening" || !params.callbacks.wantsShortSpeech?.()) return;
+    // The pre-roll holds the whole sound (the drop comes after its silence): send it as a turn.
+    params.logger.info({ durationMs: info.durationMs }, "voice_turn.short_speech");
+    void runSerial(async () => {
+      if (state.status !== "listening") return;
+      await handleSpeechStarted();
+      // handleSpeechStarted moved the state on (TypeScript keeps the narrowing from above).
+      if ((state as VoiceInputState).status !== "capturing") return;
+      capturingShort = true;
+      await handleSpeechStopped();
+    });
   });
   detector.on("speech_started", () => {
     void runSerial(handleSpeechStarted);

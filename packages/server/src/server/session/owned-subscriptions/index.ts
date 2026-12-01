@@ -190,6 +190,11 @@ export class SessionDelivery {
     this.sources.delete(socket);
   }
 
+  /** The session is closing: every source goes for good, none will reconnect. */
+  get isClosing(): boolean {
+    return this.closing !== undefined;
+  }
+
   close(): Promise<void> {
     this.closing ??= Promise.resolve().then(() => this.dispose());
     return this.closing;

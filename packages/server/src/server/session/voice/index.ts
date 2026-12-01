@@ -23,11 +23,32 @@ interface ActiveVoiceSource {
   owner: OwnedOperation;
   pending: Set<Promise<void>>;
   closing: boolean;
+  /** Released on purpose (idle), not by its socket going away. */
+  releasing: boolean;
 }
+
+/** A voice conversation whose socket dropped, kept for the client to come back to. */
+interface ParkedVoiceSource {
+  active: ActiveVoiceSource;
+  /** What it said meanwhile, in order, for the socket that adopts it. */
+  held: SessionOutboundMessage[];
+  timer: ReturnType<typeof setTimeout>;
+}
+
+/**
+ * How long a voice conversation outlives its socket. A relay blip drops the socket for under a
+ * second (2026-12-01: 5 in one session, one cut a reply mid-sentence); the client then resumes
+ * the same session and sends its next voice message, which adopts the conversation: the reply
+ * keeps streaming, its playback confirmations match, and the voice agent keeps its context.
+ */
+export const VOICE_RECONNECT_GRACE_MS = 30_000;
+/** Messages held for a reconnecting client; past this the conversation is not worth keeping. */
+const MAX_HELD_VOICE_MESSAGES = 4000;
 
 /** Audio conversations belong to their requesting socket, including bootstrap and finalization. */
 export class VoiceSessions {
   private readonly sources = new Map<object, ActiveVoiceSource>();
+  private parked: ParkedVoiceSource | null = null;
 
   constructor(
     private readonly options: VoiceSessionOptions,
@@ -36,11 +57,11 @@ export class VoiceSessions {
   ) {}
 
   get hasDemand(): boolean {
-    return [...this.sources.values()].some((source) => !source.closing);
+    return this.parked !== null || [...this.sources.values()].some((source) => !source.closing);
   }
 
   isActiveForAgent(agentId: string): boolean {
-    return [...this.sources.values()].some(
+    return [...this.sources.values(), ...(this.parked ? [this.parked.active] : [])].some(
       (source) => !source.closing && source.voice.isActiveForAgent(agentId),
     );
   }
@@ -50,7 +71,7 @@ export class VoiceSessions {
     if (!source) throw new Error("Voice request has no source");
     const existing = this.sources.get(source);
     if (existing?.closing) return existing.owner.release().then(() => this.handleMessage(message));
-    const active = existing ?? this.startSource(source);
+    const active = existing ?? this.adoptParked(source) ?? this.startSource(source);
     const pending = Promise.resolve().then(() => {
       return active.closing ? undefined : this.dispatch(active.voice, message);
     });
@@ -65,35 +86,113 @@ export class VoiceSessions {
   }
 
   private startSource(source: object): ActiveVoiceSource {
-    const owner = this.delivery.operation(isVoiceOutput, async () => {
-      active.closing = true;
-      this.demandChanged();
-      // Cancel input immediately; restore agent configuration after bootstrap has settled.
-      try {
-        active.voice.cancel();
-      } finally {
-        await Promise.allSettled(active.pending);
-        await active.voice.cleanup();
-      }
-      if (this.sources.get(source) === active) this.sources.delete(source);
-    });
     const active: ActiveVoiceSource = {
-      owner,
+      owner: null as unknown as OwnedOperation,
       pending: new Set(),
       closing: false,
+      releasing: false,
       voice: new VoiceSession({
         ...this.options,
-        host: { ...this.options.host, emit: (message) => owner.emit(message) },
+        host: { ...this.options.host, emit: (message) => this.emitFor(active, message) },
         onIdle: () => this.releaseIdle(active),
       }),
     };
+    active.owner = this.ownOperation(source, active);
     this.sources.set(source, active);
     this.demandChanged();
     return active;
   }
 
+  /** The socket's hold on the conversation; when the socket goes, the conversation is parked. */
+  private ownOperation(source: object, active: ActiveVoiceSource): OwnedOperation {
+    return this.delivery.operation(isVoiceOutput, async () => {
+      if (this.shouldPark(active)) {
+        if (this.sources.get(source) === active) this.sources.delete(source);
+        this.park(active);
+        return;
+      }
+      await this.close(active);
+      if (this.sources.get(source) === active) this.sources.delete(source);
+    });
+  }
+
+  private emitFor(active: ActiveVoiceSource, message: SessionOutboundMessage): void {
+    const parked = this.parked;
+    if (parked?.active !== active) {
+      active.owner.emit(message);
+      return;
+    }
+    if (!isVoiceOutput(message)) return;
+    parked.held.push(message);
+    if (parked.held.length > MAX_HELD_VOICE_MESSAGES) {
+      this.options.logger.info({ held: parked.held.length }, "voice_reconnect.overflow");
+      this.unpark(parked);
+      void this.close(active);
+    }
+  }
+
+  private shouldPark(active: ActiveVoiceSource): boolean {
+    return (
+      !active.releasing && !active.closing && !this.delivery.isClosing && active.voice.inVoiceMode
+    );
+  }
+
+  private park(active: ActiveVoiceSource): void {
+    if (this.parked) {
+      const previous = this.parked;
+      this.unpark(previous);
+      void this.close(previous.active);
+    }
+    const parked: ParkedVoiceSource = {
+      active,
+      held: [],
+      timer: setTimeout(() => {
+        if (this.parked !== parked) return;
+        this.options.logger.info({ graceMs: VOICE_RECONNECT_GRACE_MS }, "voice_reconnect.expired");
+        this.unpark(parked);
+        void this.close(active);
+      }, VOICE_RECONNECT_GRACE_MS),
+    };
+    this.parked = parked;
+    this.options.logger.info("voice_reconnect.parked");
+  }
+
+  private unpark(parked: ParkedVoiceSource): void {
+    clearTimeout(parked.timer);
+    if (this.parked === parked) this.parked = null;
+    this.demandChanged();
+  }
+
+  /** The client is back on a new socket: its conversation carries on there. */
+  private adoptParked(source: object): ActiveVoiceSource | null {
+    const parked = this.parked;
+    if (!parked) return null;
+    const { active } = parked;
+    this.unpark(parked);
+    active.owner = this.ownOperation(source, active);
+    this.sources.set(source, active);
+    this.options.logger.info({ held: parked.held.length }, "voice_reconnect.adopted");
+    for (const message of parked.held) active.owner.emit(message);
+    this.demandChanged();
+    return active;
+  }
+
+  private async close(active: ActiveVoiceSource): Promise<void> {
+    if (active.closing) return;
+    active.closing = true;
+    this.demandChanged();
+    // Cancel input immediately; restore agent configuration after bootstrap has settled.
+    try {
+      active.voice.cancel();
+    } finally {
+      await Promise.allSettled(active.pending);
+      await active.voice.cleanup();
+    }
+  }
+
   private releaseIdle(source: ActiveVoiceSource): void {
     if (source.closing || source.pending.size > 0 || source.voice.hasDemand) return;
+    source.releasing = true;
     void source.owner
       .release()
       .catch((error) =>

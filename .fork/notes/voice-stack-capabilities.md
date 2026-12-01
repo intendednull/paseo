@@ -14,6 +14,7 @@ layer like this would not be necessary."
    | ------------------------------------------ | ------------------------------- | ----------------------------------------------------------------------- |
    | Transcripts, partials                      | STT / realtime stream           | `segmentsItself`, partial events                                        |
    | Turn signals (`turn.signal`, `pEndOfTurn`) | realtime stream's turn model    | stream `signals.turn`                                                   |
+   | Short speech (a lone "yeah" as a turn)     | turn detector                   | `speech_onset_dropped` with `durationMs`                                |
    | Turn decider                               | turn signals                    | config (off by default), needs `signals.turn`                           |
    | Speaker verdicts / voice lock              | realtime stream's speaker model | stream `signals.speaker`                                                |
    | Operator tone                              | realtime stream's tone model    | stream `signals.tone`                                                   |
@@ -47,6 +48,8 @@ caps, and strips every tag without them.
   `{"turn": {}, "speaker": {"enrolled": true}, "tone": {"labels": [...]}}`. Absent `signals`
   (voxswap before this contract): Paseo falls back to the signals it actually receives.
 - **Voice agent model:** the voice-agent config (`hears`, `audioInput`); text-only by default.
+- **Turn detector:** the events it emits. `speech_onset` lets playback duck at once;
+  `speech_onset_dropped` with `durationMs` turns on short speech (Silero does both).
 
 ## Hard-wired today (2026-12-01 audit)
 

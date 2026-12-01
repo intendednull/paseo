@@ -435,7 +435,10 @@ export class LocalSpeechWorkerClient {
         emitter.emit("speech_onset");
         return;
       case "session.speech_onset_dropped":
-        emitter.emit("speech_onset_dropped");
+        emitter.emit(
+          "speech_onset_dropped",
+          message.durationMs === undefined ? undefined : { durationMs: message.durationMs },
+        );
         return;
       case "session.speech_started":
         emitter.emit("speech_started");

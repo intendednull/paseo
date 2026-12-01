@@ -13,6 +13,11 @@ Rebuilt 2026-12-01 after the reboot wiped `/tmp/voice-work` (the old scratch bac
 
 ## Next
 
+- After the restart, check the operator-feedback fixes (2026-12-01) in the first session:
+  `voice_turn.short_speech` turns (a bare "yeah" should land; keyboard noise should not), `voice_barge_in.*`
+  lines (duck, stop, dismiss with score), `voice_reconnect.parked/adopted` on relay blips, and fewer `late: true`
+  voice-lock lines (shadow now waits up to 300 ms).
+
 - Vendor voxswap after the held restart, not before: merge tts-clone (live d96506b, includes a92e829 tone) with
   main >= 41b8406 (STT round 4: voice-lock score as prepare hint, WER split realtime/batch). Brings
   `voxswap.prebuffer_ms` (e9224e7), which Paseo already reads.

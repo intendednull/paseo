@@ -696,6 +696,40 @@ describe("VoiceSession soft barge-in", () => {
     await voiceSession.cleanup();
   });
 
+  test("over playback only the operator's voice takes the turn, with the lock in shadow too", async () => {
+    const shadow = () => ({
+      voiceMode: { enabled: false, waitMs: 300 },
+      dictation: { enabled: false, waitMs: 300 },
+    });
+    async function overPlayback(transcript: string, verdict: "accept" | "reject", score: number) {
+      const setup = createVoiceSession(streamingTts, undefined, undefined, shadow);
+      const { voiceSession, detector, sttSession, host, speak } = setup;
+      await voiceSession.handleSetVoiceMode(true, VOICE_AGENT_ID, undefined, { softBargeIn: true });
+      await speak({
+        text: "The build passed and the deploy is next.",
+        callerAgentId: VOICE_AGENT_ID,
+      });
+      await vi.waitFor(() => expect(audioIds(host).length).toBeGreaterThan(0));
+      detector.emit("speech_started");
+      await settle();
+      detector.emit("speech_stopped");
+      await settle();
+      sttSession.emitCommitted({ segmentId: "o", previousSegmentId: null });
+      sttSession.emit("speaker_verdict", { segmentId: "o", verdict, score, partial: false });
+      sttSession.emitTranscript({ segmentId: "o", transcript, isFinal: true });
+      await vi.waitFor(() => expect(bargeInStates(host)).toHaveLength(2));
+      await voiceSession.cleanup();
+      return host;
+    }
+    // Someone else talking in the room: the reply carries on and their words go nowhere.
+    const other = await overPlayback("And now the weather for the weekend.", "reject", 0.1);
+    expect(bargeInStates(other)).toEqual(["pending", "dismissed"]);
+    expect(other.spokenInput).toEqual([]);
+    const operator = await overPlayback("Wait, which branch?", "accept", 0.62);
+    expect(bargeInStates(operator)).toEqual(["pending", "committed"]);
+    expect(spokenTexts(operator)).toEqual(["Wait, which branch?"]);
+  });
+
   test("a client that did not ask for it gets a hard stop", async () => {
     const { voiceSession, detector, host, speak } = createVoiceSession(streamingTts);
     await voiceSession.handleSetVoiceMode(true, VOICE_AGENT_ID);
@@ -1048,6 +1082,67 @@ describe("VoiceSession noise", () => {
       { agentId: VOICE_AGENT_ID, text: "Ship the parser fix today." },
     ]);
   }, 15_000);
+});
+
+describe("VoiceSession short speech", () => {
+  const LOCK_SHADOW = () => ({
+    voiceMode: { enabled: false, waitMs: 300 },
+    dictation: { enabled: false, waitMs: 300 },
+  });
+
+  async function shortReply(
+    setup: ReturnType<typeof createVoiceSession>,
+    transcript: string,
+    score?: number,
+  ) {
+    setup.detector.emit("speech_onset");
+    await settle();
+    setup.detector.emit("speech_onset_dropped", { durationMs: 512 });
+    await vi.waitFor(() => expect(setup.sttSession.commitCount).toBe(1));
+    setup.sttSession.emitCommitted({ segmentId: "short", previousSegmentId: null });
+    if (score !== undefined)
+      setup.sttSession.emit("speaker_verdict", {
+        segmentId: "short",
+        verdict: "unknown",
+        score,
+        partial: false,
+      });
+    setup.sttSession.emitTranscript({ segmentId: "short", transcript, isFinal: true });
+  }
+
+  test("a lone yeah, too short for the detector to confirm, answers the agent", async () => {
+    const setup = createVoiceSession(streamingTts, undefined, undefined, LOCK_SHADOW);
+    await setup.voiceSession.handleSetVoiceMode(true, VOICE_AGENT_ID, undefined, {
+      softBargeIn: true,
+    });
+    await shortReply(setup, "Yeah.", 0.45);
+    await vi.waitFor(() => expect(spokenTexts(setup.host)).toEqual(["Yeah."]));
+    await setup.voiceSession.cleanup();
+  });
+
+  test("a short sound far from the operator's voice is noise", async () => {
+    const setup = createVoiceSession(streamingTts, undefined, undefined, LOCK_SHADOW);
+    await setup.voiceSession.handleSetVoiceMode(true, VOICE_AGENT_ID, undefined, {
+      softBargeIn: true,
+    });
+    await shortReply(setup, "Oh.", -0.1);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(setup.host.spokenInput).toEqual([]);
+    expect(audioIds(setup.host)).toEqual([]); // and no "didn't catch that"
+    await setup.voiceSession.cleanup();
+  });
+
+  test("mid-reply, a short sound is not transcribed: the reply carries on", async () => {
+    const setup = await startSoftPlayback();
+    setup.detector.emit("speech_onset");
+    await settle();
+    setup.detector.emit("speech_onset_dropped", { durationMs: 512 });
+    await settle();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(setup.sttSession.commitCount).toBe(0);
+    expect(bargeInStates(setup.host)).toEqual(["pending", "dismissed"]);
+    await setup.voiceSession.cleanup();
+  });
 });
 
 describe("VoiceSession operator tone", () => {
