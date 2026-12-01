@@ -87,9 +87,12 @@ const MAX_TTS_SEGMENT_CHARS = 4000;
 // at most TTS_PCM_CHUNK_GROWTH times the previous one, so a provider generating faster than
 // real time (RTF <= 1 / growth) always has the next chunk ready before the current one ends.
 // Tuned on Qwen3-TTS via voxswap (bursty ~0.5 s arrivals, RTF ~0.8): 0.8 s / 1.1 played
-// 3-21 s replies with no stalls, starting after ~1.2 s; 0.4 s starts sooner but stalls.
+// 3-21 s replies with no stalls, starting after ~1.2 s; 0.4 s starts sooner but stalls. Higgs
+// Audio v3 under streaming STT (RTF 0.80, 0.71-0.97 per reply) needs up to 0.71 s of start
+// buffer, so the first chunk is 1.0 s. TODO(voice-stack-capabilities): take the start buffer
+// from the TTS model's declaration instead of one constant for every model.
 const TTS_PCM_BYTES_PER_SECOND = 24000 * 2;
-const TTS_PCM_FIRST_CHUNK_SECONDS = 0.8;
+const TTS_PCM_FIRST_CHUNK_SECONDS = 1.0;
 const TTS_PCM_CHUNK_GROWTH = 1.1;
 const TTS_PCM_MAX_CHUNK_SECONDS = 4;
 // Held back until the stream ends, so the final (isLastChunk) chunk is never empty.

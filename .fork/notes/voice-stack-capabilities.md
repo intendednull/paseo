@@ -10,16 +10,16 @@ layer like this would not be necessary."
 1. **Every stage is optional.** Paseo runs a stage only when the component that feeds it
    declares the capability, or the operator's config turns it on. The stages:
 
-   | Stage | Fed by | Declared as |
-   | --- | --- | --- |
-   | Transcripts, partials | STT / realtime stream | `segmentsItself`, partial events |
-   | Turn signals (`turn.signal`, `pEndOfTurn`) | realtime stream's turn model | stream `signals.turn` |
-   | Turn decider | turn signals | config (off by default), needs `signals.turn` |
-   | Speaker verdicts / voice lock | realtime stream's speaker model | stream `signals.speaker` |
-   | Operator tone | realtime stream's tone model | stream `signals.tone` |
-   | Echo guard | Paseo (text of what is playing) | on while Paseo plays TTS; off for a model that declares `hears.echo` |
-   | TTS delivery | TTS model | `instructions` (style text), `direction` (inline tags), or neither |
-   | Voice agent | agent model | text-only (default) or audio-native, with `hears: [tone, speaker, ...]` |
+   | Stage                                      | Fed by                          | Declared as                                                             |
+   | ------------------------------------------ | ------------------------------- | ----------------------------------------------------------------------- |
+   | Transcripts, partials                      | STT / realtime stream           | `segmentsItself`, partial events                                        |
+   | Turn signals (`turn.signal`, `pEndOfTurn`) | realtime stream's turn model    | stream `signals.turn`                                                   |
+   | Turn decider                               | turn signals                    | config (off by default), needs `signals.turn`                           |
+   | Speaker verdicts / voice lock              | realtime stream's speaker model | stream `signals.speaker`                                                |
+   | Operator tone                              | realtime stream's tone model    | stream `signals.tone`                                                   |
+   | Echo guard                                 | Paseo (text of what is playing) | on while Paseo plays TTS; off for a model that declares `hears.echo`    |
+   | TTS delivery                               | TTS model                       | `instructions` (style text), `direction` (inline tags), or neither      |
+   | Voice agent                                | agent model                     | text-only (default) or audio-native, with `hears: [tone, speaker, ...]` |
 
 2. **No stage assumes another exists.** A missing signal is never an error or a "missing"
    verdict: the stage that needs it stays off, and its shadow log says so once.
@@ -49,13 +49,13 @@ caps, and strips every tag without them.
 
 ## Hard-wired today (2026-12-01 audit)
 
-| Spot | What is assumed | Fix |
-| --- | --- | --- |
-| `realtime-stt.ts` turn / speaker events | signals inferred from events arriving, no declaration | read `signals` from `session.created`; expose on the session |
-| `voice-config.ts` speak `style` guidance | every TTS takes a style | include only with `instructions` or `direction` caps |
-| `voice-session.ts` `DETECTOR_SILENCE_MS`, `DIDNT_CATCH_SPAN_MS`, turn-detection docs | Silero's 800 ms confirm and 1 s silence | the turn-detection session declares `confirmMs` / `silenceMs`; Silero values become its defaults |
-| `tts-manager.ts` PCM chunking | 24 kHz PCM; first chunk 0.8 s / growth 1.1 tuned on Qwen3-TTS (RTF ~0.8) | rate from the stream format; chunking from measured arrival rate or a declared RTF |
-| Echo guard | always on while TTS plays | skip when the input side declares echo-free audio or the agent hears echo itself |
-| Voice agent pipeline | STT → text → agent → TTS | the audio-native seam in rule 4; not built |
+| Spot                                                                                 | What is assumed                                                                                                                 | Fix                                                                                              |
+| ------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| `realtime-stt.ts` turn / speaker events                                              | signals inferred from events arriving, no declaration                                                                           | read `signals` from `session.created`; expose on the session                                     |
+| `voice-config.ts` speak `style` guidance                                             | every TTS takes a style                                                                                                         | include only with `instructions` or `direction` caps                                             |
+| `voice-session.ts` `DETECTOR_SILENCE_MS`, `DIDNT_CATCH_SPAN_MS`, turn-detection docs | Silero's 800 ms confirm and 1 s silence                                                                                         | the turn-detection session declares `confirmMs` / `silenceMs`; Silero values become its defaults |
+| `tts-manager.ts` PCM chunking                                                        | 24 kHz PCM; first chunk 1.0 s (Higgs under load needs up to 0.71 s) / growth 1.1, which stalls when a reply runs above RTF 0.91 | rate from the stream format; chunking from measured arrival rate or a declared RTF               |
+| Echo guard                                                                           | always on while TTS plays                                                                                                       | skip when the input side declares echo-free audio or the agent hears echo itself                 |
+| Voice agent pipeline                                                                 | STT → text → agent → TTS                                                                                                        | the audio-native seam in rule 4; not built                                                       |
 
 Fix the cheap ones while touching those files. None of them blocks a restart.

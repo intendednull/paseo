@@ -141,7 +141,7 @@ describe("TTSManager", () => {
     expect(chunks.length).toBeGreaterThan(3);
     expect(chunks.map((c) => c.index)).toEqual(chunks.map((_, i) => i));
     expect(chunks.filter((c) => c.last)).toEqual([chunks[chunks.length - 1]]);
-    expect(chunks[0].bytes).toBe(Math.round(0.8 * second));
+    expect(chunks[0].bytes).toBe(Math.round(1.0 * second));
     expect(chunks.every((c) => c.bytes % 2 === 0 && c.bytes > 0)).toBe(true);
     for (let i = 1; i < chunks.length - 1; i += 1) {
       expect(chunks[i].bytes).toBeLessThanOrEqual(Math.ceil(chunks[i - 1].bytes * 1.1) + 2);
@@ -347,9 +347,9 @@ describe("TTSManager", () => {
         (prefix) => heard.push(prefix),
       );
       await vi.waitFor(() => expect(chunks.length).toBeGreaterThan(1));
-      // Two seconds of audio, all sent: playback starts now. 1 s in, the first 0.8 s chunk has
-      // played, though the client has not confirmed it yet.
-      await vi.advanceTimersByTimeAsync(1000);
+      // Two seconds of audio, all sent: playback starts now. 0.8 s in, most of the first 1.0 s
+      // chunk has played, though the client has not confirmed it yet.
+      await vi.advanceTimersByTimeAsync(800);
       expect(heard.at(-1)).toBe("one two three four");
       abort.abort();
       await task;
