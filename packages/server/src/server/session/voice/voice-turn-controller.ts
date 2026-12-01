@@ -18,6 +18,12 @@ import {
   type VoiceLockSettings,
   type VoiceLockSummary,
 } from "./voice-lock.js";
+import {
+  ToneReadings,
+  type OperatorToneReading,
+  type OperatorToneSettings,
+  type ToneSource,
+} from "./operator-tone.js";
 
 const VOICE_FINAL_TRANSCRIPT_TIMEOUT_MS = 10_000;
 /**
@@ -139,6 +145,13 @@ interface VoiceFinalTranscript {
   /** The voice lock's verdicts, when the STT stream sends them; rejected words are already out
    * of `transcript` when the lock is enabled. */
   voiceLock?: VoiceLockSummary;
+  /**
+   * How the user sounded (operator tone), when the stream declares a tone model: the turn's
+   * readings summarised, attached whether or not the stage is enabled (shadow logging).
+   */
+  tone?: OperatorToneReading;
+  /** How long the finished turn waited for side readings (speaker verdicts, tone), ms. */
+  sideWaitMs?: number;
   /** Some words came from partials: their finals did not arrive in time. */
   fromPartials?: boolean;
 }
@@ -151,8 +164,9 @@ interface FinalizingVoiceTurn {
   finalTranscriptSegmentIds: Set<string>;
   transcriptMetaBySegmentId: Map<string, TranscriptSegmentMeta>;
   timeout: ReturnType<typeof setTimeout>;
-  /** Waiting for speaker verdicts after every final came (voice lock). */
-  lockWait?: ReturnType<typeof setTimeout>;
+  /** Waiting for speaker verdicts or tone readings after every final came, and since when. */
+  sideWait?: ReturnType<typeof setTimeout>;
+  sideWaitStartedAt?: number;
   fired: boolean;
 }
 
@@ -165,6 +179,8 @@ export function createVoiceTurnController(params: {
   turnDecider?: TurnDeciderSettings;
   /** Drop turns (and segments) the STT stream's speaker model says are not the operator's. */
   voiceLock?: VoiceLockSettings;
+  /** Read the operator's tone per turn, when the STT stream declares a tone model. */
+  operatorTone?: OperatorToneSettings;
   callbacks: VoiceTurnControllerCallbacks;
 }): VoiceTurnController {
   const detector = params.turnDetection.createSession({
@@ -188,6 +204,18 @@ export function createVoiceTurnController(params: {
    * in shadow the verdict is logged when it arrives (`late: true`) instead of never.
    */
   const lateVerdicts = new Map<string, { turnId: string; hasWords: boolean }>();
+
+  const tones = params.operatorTone ? new ToneReadings() : null;
+  /**
+   * Segments of turns that went out before their tone reading came, with when they went. A late
+   * reading is logged (`voice_tone.late`) and dropped: it never rides on the next input.
+   */
+  const lateTones = new Map<string, { turnId: string; firedAt: number }>();
+
+  /** The stream declared a tone model (stage present), whether or not it is enabled. */
+  function toneDeclared(): boolean {
+    return tones !== null && sttSession?.signals?.tone !== undefined;
+  }
 
   let state: VoiceInputState = { status: "idle" };
   let resampler: Pcm16MonoResampler | null = null;
@@ -317,6 +345,27 @@ export function createVoiceTurnController(params: {
     return filled;
   }
 
+  /**
+   * The turn's tone reading, on a stream that declares tone (enabled or not: shadow logging).
+   * Segments still without one are remembered so a late reading is logged, never carried on.
+   */
+  function attachTone(turn: FinalizingVoiceTurn, finalTranscript: VoiceFinalTranscript): void {
+    if (!tones) return;
+    if (toneDeclared()) {
+      finalTranscript.tone = tones.summarize(turn.committedSegmentIds);
+      const firedAt = Date.now();
+      for (const segmentId of turn.committedSegmentIds) {
+        if (tones.has(segmentId)) continue;
+        lateTones.set(segmentId, { turnId: turn.turnId, firedAt });
+        if (lateTones.size > MAX_REMEMBERED_PARTIALS) {
+          const oldest = lateTones.keys().next().value;
+          if (oldest !== undefined) lateTones.delete(oldest);
+        }
+      }
+    }
+    tones.forget(turn.committedSegmentIds);
+  }
+
   function fireFinalTranscript(turn: FinalizingVoiceTurn, reason: "complete" | "timeout"): void {
     if (turn.fired || currentFinalizingTurn?.turnId !== turn.turnId) {
       return;
@@ -324,7 +373,7 @@ export function createVoiceTurnController(params: {
 
     turn.fired = true;
     clearTimeout(turn.timeout);
-    if (turn.lockWait) clearTimeout(turn.lockWait);
+    if (turn.sideWait) clearTimeout(turn.sideWait);
     currentFinalizingTurn = null;
 
     const receivedFinals = turn.finalTranscriptSegmentIds.size;
@@ -332,6 +381,10 @@ export function createVoiceTurnController(params: {
     for (const segmentId of turn.committedSegmentIds) latestPartialBySegmentId.delete(segmentId);
     const finalTranscript = assembleFinalTranscript(turn);
     if (fromPartials > 0) finalTranscript.fromPartials = true;
+    if (turn.sideWaitStartedAt !== undefined) {
+      finalTranscript.sideWaitMs = Date.now() - turn.sideWaitStartedAt;
+    }
+    attachTone(turn, finalTranscript);
     const awaitingVerdict = verdicts
       ? turn.committedSegmentIds.filter((segmentId) => !verdicts.get(segmentId))
       : [];
@@ -391,12 +444,19 @@ export function createVoiceTurnController(params: {
       turn.finalTranscriptSegmentIds.has(segmentId),
     );
     if (!allCommittedSegmentsFinal) return;
-    // The voice lock acts on verdicts, so an enabled lock waits briefly for one still coming.
+    // An enabled voice lock acts on verdicts, and enabled operator tone (on a stream that
+    // declares it) rides on the input, so each waits briefly for a reading still coming. Both
+    // waiting: one wait, bounded by the larger.
+    const waits: number[] = [];
     if (verdicts?.settings.enabled && !verdicts.ready(turn.committedSegmentIds)) {
-      turn.lockWait ??= setTimeout(
-        () => fireFinalTranscript(turn, "complete"),
-        verdicts.settings.waitMs,
-      );
+      waits.push(verdicts.settings.waitMs);
+    }
+    if (params.operatorTone?.enabled && toneDeclared() && !tones!.ready(turn.committedSegmentIds)) {
+      waits.push(params.operatorTone.waitMs);
+    }
+    if (waits.length > 0) {
+      turn.sideWaitStartedAt ??= Date.now();
+      turn.sideWait ??= setTimeout(() => fireFinalTranscript(turn, "complete"), Math.max(...waits));
       return;
     }
     fireFinalTranscript(turn, "complete");
@@ -413,6 +473,7 @@ export function createVoiceTurnController(params: {
       const nextSession = createSttSession();
       await nextSession.connect();
       sttSession = nextSession;
+      logToneDeclaration(nextSession);
       params.logger.info("voice_turn.stt_reconnected");
     } catch (error) {
       fail(error);
@@ -523,6 +584,20 @@ export function createVoiceTurnController(params: {
     });
   }
 
+  /** Once per stream: whether it declared a tone model (no tone stage without one). */
+  function logToneDeclaration(session: StreamingTranscriptionSession): void {
+    if (!tones) return;
+    const declared = session.signals?.tone;
+    if (declared) {
+      params.logger.info(
+        { tone: declared, enabled: params.operatorTone?.enabled ?? false },
+        "voice_tone.declared",
+      );
+    } else {
+      params.logger.debug("voice_tone.undeclared");
+    }
+  }
+
   function createSttSession(): StreamingTranscriptionSession {
     const session = params.stt.createSession({
       logger: params.logger.child({ component: "stt" }),
@@ -569,6 +644,30 @@ export function createVoiceTurnController(params: {
         }
         const turn = currentFinalizingTurn;
         if (turn?.committedSegmentIds.includes(verdict.segmentId)) maybeFireFinalTranscript(turn);
+      });
+    }
+    if (tones) {
+      // Optional stream events (see operator-tone.ts); ignored unless the stream declared tone.
+      (session as unknown as ToneSource).on?.("tone", (reading) => {
+        if (session.signals?.tone === undefined) return;
+        const late = lateTones.get(reading.segmentId);
+        if (late) {
+          lateTones.delete(reading.segmentId);
+          params.logger.info(
+            {
+              turnId: late.turnId,
+              lateMs: Date.now() - late.firedAt,
+              top: reading.top,
+              early: reading.early ?? false,
+              elapsedMs: reading.elapsedMs,
+            },
+            "voice_tone.late",
+          );
+          return;
+        }
+        tones.record(reading);
+        const turn = currentFinalizingTurn;
+        if (turn?.committedSegmentIds.includes(reading.segmentId)) maybeFireFinalTranscript(turn);
       });
     }
     session.on("committed", ({ segmentId }) => {
@@ -753,6 +852,7 @@ export function createVoiceTurnController(params: {
     async start(): Promise<void> {
       sttSession = createSttSession();
       await sttSession.connect();
+      logToneDeclaration(sttSession);
       await detector.connect();
       state = { status: "listening" };
     },

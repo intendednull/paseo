@@ -1,0 +1,15 @@
+import { describe, expect, test } from "vitest";
+import { wrapSpokenInput } from "./voice-config.js";
+
+describe("wrapSpokenInput", () => {
+  test("the operator-tone block follows the spoken input only when given", () => {
+    const plain = wrapSpokenInput("ship it");
+    expect(plain).not.toContain("<operator-tone");
+    const toned = wrapSpokenInput("ship it", { operatorTone: "upbeat (0.72); laughed" });
+    const lines = toned.split("\n");
+    expect(lines.slice(0, 3)).toEqual(["<spoken-input>", "ship it", "</spoken-input>"]);
+    expect(lines[3]).toMatch(
+      /^<operator-tone note="[^"]+">upbeat \(0\.72\); laughed<\/operator-tone>$/,
+    );
+  });
+});

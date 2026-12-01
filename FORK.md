@@ -109,6 +109,7 @@ The commit trailers are authoritative; this is the summary.
 | feat(voice): directed speech for voices that take delivery tags            | upstream's voice agent directs a TTS model's delivery tags            |
 | feat(voice): voice lock: act only on the operator's voice                  | upstream verifies the speaker before acting on voice input            |
 | feat(app): group ephemeral hosts and hide inactive ones                    | upstream groups or hides short-lived connected hosts                  |
+| feat(voice): operator tone: a hint of how the user sounded                 | the voice agent hears the user's audio, or upstream passes tone       |
 
 ## Branches
 

@@ -149,6 +149,20 @@ const VoiceLockSchema = z
   })
   .strict();
 
+/**
+ * Operator tone: a hint of how the user sounded, for the voice agent's delivery, from the tone
+ * model a streaming STT declares (`signals.tone`). Off, it logs what it would have sent.
+ */
+const OperatorToneSchema = z
+  .object({
+    enabled: z.boolean().optional(),
+    /** How long a finished voice turn waits for a reading still on its way (default 150). */
+    waitMs: z.number().int().min(0).max(2000).optional(),
+    /** The least confidence for the hint to name an emotion (default 0.5). */
+    minP: z.number().min(0).max(1).optional(),
+  })
+  .strict();
+
 const FeatureDictationSchema = z
   .object({
     enabled: z.boolean().optional(),
@@ -202,6 +216,7 @@ const FeatureVoiceModeSchema = z
       .strict()
       .optional(),
     voiceLock: VoiceLockSchema.optional(),
+    operatorTone: OperatorToneSchema.optional(),
     stt: SpeechSttConfigSchema.optional(),
     turnDetection: z
       .object({
