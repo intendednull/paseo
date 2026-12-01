@@ -40,7 +40,8 @@ caps, and strips every tag without them.
 
 ## Where capabilities are declared
 
-- **TTS model:** its `/v1/models` entry (`direction`; `instructions: true` to come).
+- **TTS model:** its `/v1/models` entry (`direction`, with `max_stack`, the most tags at one spot,
+  3 when undeclared; `instructions: true` to come).
 - **Realtime stream:** `session.created.session.signals`, one key per side model attached to
   the stream, each with its own vocabulary:
   `{"turn": {}, "speaker": {"enrolled": true}, "tone": {"labels": [...]}}`. Absent `signals`

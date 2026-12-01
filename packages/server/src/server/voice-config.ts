@@ -219,6 +219,7 @@ export function buildDirectionPromptSection(caps: DirectionCaps): string[] {
     "",
     `Delivery tags: your voice takes tags inside your speak text that change how it sounds, written exactly as ${syntax}, lowercase, no spaces. The user never sees or hears them: Paseo removes them from everything but the voice, and drops any that are unknown or out of place.`,
     ...directionCategoryLines(caps),
+    `- Use only the values listed, at most ${caps.maxStack} tags at one spot; Paseo drops the rest.`,
     ...caps.rules.slice(0, 8).map((rule) => `- ${rule}`),
     '- Defaults, unless the "Voice direction" section of <voice-preferences> says otherwise: use them sparingly. Most replies need none; when one does, a short stack at the start of the sentence that needs it (an emotion plus a prosody), or a pause before a punchline. No sound effects.',
     '- The "Voice direction" section overrides these defaults. When the operator asks to change how you sound ("more expressive", "less sighing", "no sound effects"), update that section and confirm in a few words. Keep its lines `Delivery tags: on|off`, `Sound effects: on|off` and `Avoid: <values>` in that form: Paseo enforces them.',
