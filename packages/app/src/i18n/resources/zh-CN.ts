@@ -171,6 +171,12 @@ export const zhCN: TranslationResources = {
       dictation: "听写",
       interruptBeforeVoice: "启动语音模式前请先中断 Agent",
       call: {
+        untitled: "语音通话",
+        ongoing: "语音通话",
+        muted: "语音通话 · 已静音",
+        mute: "静音",
+        unmute: "取消静音",
+        hangUp: "挂断",
         moveTitle: "移动语音通话？",
         moveMessage: "语音正在与另一个会话通话。要把通话移到此会话吗？",
         moveConfirm: "移动通话",

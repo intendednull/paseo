@@ -173,6 +173,12 @@ export const fr: TranslationResources = {
       dictation: "Dictée",
       interruptBeforeVoice: "Interrompez l’agent avant de démarrer le mode vocal",
       call: {
+        untitled: "Appel vocal",
+        ongoing: "Appel vocal",
+        muted: "Appel vocal · micro coupé",
+        mute: "Couper le micro",
+        unmute: "Réactiver le micro",
+        hangUp: "Raccrocher",
         moveTitle: "Déplacer l’appel vocal ?",
         moveMessage:
           "La voix est en appel avec une autre session. Déplacer l’appel vers celle-ci ?",

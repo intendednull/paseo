@@ -172,6 +172,12 @@ export const ja: TranslationResources = {
       dictation: "音声入力",
       interruptBeforeVoice: "音声モードを開始する前にエージェントを中断してください",
       call: {
+        untitled: "音声通話",
+        ongoing: "音声通話",
+        muted: "音声通話・ミュート中",
+        mute: "ミュート",
+        unmute: "ミュート解除",
+        hangUp: "通話を終了",
         moveTitle: "音声通話を移動しますか？",
         moveMessage: "別のセッションと音声通話中です。このセッションに通話を移動しますか？",
         moveConfirm: "通話を移動",
