@@ -6772,6 +6772,7 @@ describe("speak MCP tool", () => {
       "answer_permission",
       "stop_session",
       "show_on_screen",
+      "send_to_operator",
       "inbox_read",
     ]) {
       expect(lookupTool(server, name), name).toBeDefined();

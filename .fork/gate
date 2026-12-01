@@ -37,6 +37,7 @@ npm run typecheck --workspace=@getpaseo/server --workspace=@getpaseo/client --wo
 (cd packages/server && npx vitest run \
   src/server/agent/agent-manager.test.ts -t "collected resumes it")
 (cd packages/cli && npx vitest run src/commands/permit)
+(cd plugins && npx vitest run voice-transcript)
 (cd packages/client && npx vitest run \
   src/daemon-client.test.ts -t "streamFile|readFile")
 (cd packages/app && npx vitest run --project unit \

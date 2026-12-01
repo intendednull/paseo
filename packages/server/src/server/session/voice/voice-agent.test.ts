@@ -161,6 +161,7 @@ describe("VoiceAgentLink", () => {
         "mcp__paseo__answer_permission",
         "mcp__paseo__stop_session",
         "mcp__paseo__show_on_screen",
+        "mcp__paseo__send_to_operator",
         "mcp__paseo__inbox_read",
         "mcp__paseo__home_list",
         "mcp__paseo__home_read",
@@ -710,6 +711,40 @@ describe("VoiceAgentLink", () => {
     expect(link.inboxForInput()).toContain("vxlan0");
     await expect(link.bridge.inboxRead([1])).resolves.toEqual({ read: 1, left: 0 });
     expect(link.inboxForInput()).toBeUndefined();
+    await link.dispose();
+  });
+
+  test("the conversation journal gets sends, inbox events and cards linked to the session", async () => {
+    const entries: Array<Record<string, unknown>> = [];
+    const fake = createHost();
+    const link = new VoiceAgentLink({
+      host: fake.host,
+      logger: pino({ level: "silent" }),
+      settings: DEFAULT_VOICE_AGENT_SETTINGS,
+      sessionAgentId: SESSION_ID,
+      voiceAgentId: VOICE_ID,
+      onConversation: (entry) => entries.push(entry),
+    });
+    await link.start();
+    await settle();
+    await link.bridge.tellSession("Run the soak test.", "queue");
+    fake.state.lastReply = "Soak passed.";
+    fake.emit(SESSION_ID, { type: "turn_started", provider: "claude" });
+    fake.emit(SESSION_ID, { type: "turn_completed", provider: "claude" });
+    await settle();
+    await link.bridge.inboxRead([1]);
+    await link.bridge.sendToOperator({ title: "Soak log", markdown: "`/tmp/soak.log`" });
+    expect(entries.map((entry) => [entry.kind, entry.event ?? entry.via ?? entry.when])).toEqual([
+      ["to-session", "queue"],
+      ["inbox", "queued"],
+      ["inbox", "read"],
+      ["card", "send_to_operator"],
+    ]);
+    expect(entries[1]).toMatchObject({ headline: "Soak passed.", ids: [1] });
+    expect(entries[3]).toMatchObject({
+      title: "Soak log",
+      session: { agentId: SESSION_ID, title: "Fix the build" },
+    });
     await link.dispose();
   });
 

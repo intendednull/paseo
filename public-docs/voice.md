@@ -80,6 +80,12 @@ whose chat you are in, does the work. You never wait for the session's turn to e
   fails, the result waits in the voice agent's inbox. At the next quiet moment it says what came
   back in a line and asks if you want it now. Say "yes", "later" or ask about it any time. To hear
   something the moment it's done, say so when you ask ("tell me as soon as it's done").
+- The Voice tab shows the conversation as it happens: what you said (and what you are saying), its
+  replies, what it sent the session and what came back. Open it from the Command Center ("Open
+  voice transcript") or with `/voice` in the session's composer. Links, paths, commands and
+  results it would rather you read land there as cards, each linked to its session. The
+  conversation is kept on the daemon host for 30 days, under
+  `~/.paseo/voice-journal/conversations/`.
 - Permission requests and questions from the session come at once, since the session waits on
   your answer. Beyond that it says nothing unless you ask ("how's it going?", "what exactly did
   it change?").

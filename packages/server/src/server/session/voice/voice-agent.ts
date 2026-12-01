@@ -9,6 +9,7 @@ import type {
 } from "../../agent/agent-sdk-types.js";
 import { VOICE_AGENT_TOOL_NAMES } from "../../agent/tools/voice-agent-tools.js";
 import { SessionInbox, type InboxItem } from "./session-inbox.js";
+import type { ConversationEntry } from "./conversation-journal.js";
 import { buildVoiceAgentSystemPrompt } from "../../voice-config.js";
 import { classifySpokenConsent } from "./spoken-consent.js";
 import type { SpeechPriority } from "./speech-queue.js";
@@ -352,6 +353,8 @@ interface VoiceAgentLinkOptions {
    * or queued. Session results wait in the inbox until it is (and the voice agent is idle).
    */
   conversationQuiet?: () => boolean;
+  /** The conversation journal behind the Voice tab. */
+  onConversation?: (entry: ConversationEntry) => void;
   /** Scheduling seams for tests. */
   now?: () => number;
   schedule?: (run: () => void, ms: number) => () => void;
@@ -404,6 +407,7 @@ export class VoiceAgentLink {
   private voiceAgentBusy = false;
   /** The user asked to hear the next result the moment it lands (tell_session notify_when_done). */
   private tellOnArrival = false;
+  private readonly onConversation: (entry: ConversationEntry) => void;
   /** The user's words awaiting the voice agent's reply, numbered so a stale check can tell. */
   private pendingUserWords: { text: string; seq: number } | null = null;
   private userTurnSeq = 0;
@@ -428,10 +432,12 @@ export class VoiceAgentLink {
     this.now = options.now ?? Date.now;
     this.startedAt = this.now();
     const conversationQuiet = options.conversationQuiet;
+    this.onConversation = options.onConversation ?? (() => {});
     this.inbox = new SessionInbox({
       logger: this.logger,
       quiet: () => !this.voiceAgentBusy && (conversationQuiet?.() ?? true),
       herald: (items) => this.heraldInbox(items),
+      record: (entry) => this.onConversation({ kind: "inbox", ...entry }),
       now: this.now,
       ...(options.schedule ? { schedule: options.schedule } : {}),
     });
@@ -488,7 +494,24 @@ export class VoiceAgentLink {
         title: title ? `Voice: ${title}` : "Voice",
         markdown: content,
       });
+      this.onConversation({
+        kind: "card",
+        ...(title ? { title } : {}),
+        markdown: content,
+        via: "show_on_screen",
+        session: this.sessionRef(),
+      });
       return { shown: true };
+    },
+    sendToOperator: async ({ title, markdown }) => {
+      this.onConversation({
+        kind: "card",
+        ...(title ? { title } : {}),
+        markdown,
+        via: "send_to_operator",
+        session: this.sessionRef(),
+      });
+      return { sent: true };
     },
     homeList: async (path) => ({ entries: await this.requireHome().list(path) }),
     homeRead: async (path) => ({ content: await this.requireHome().read(path) }),
@@ -572,13 +595,21 @@ export class VoiceAgentLink {
     this.recentTells.set(key, now);
     for (const [other, at] of this.recentTells)
       if (now - at >= DUPLICATE_TELL_MS) this.recentTells.delete(other);
+    const guidance = await this.host.sendAgentMessage({
+      recipientId: this.sessionAgentId,
+      senderId: this.voiceAgentId,
+      text: message,
+      behavior: when,
+    });
+    this.onConversation({ kind: "to-session", text: message, when });
+    return { guidance };
+  }
+
+  /** This session, for a Voice tab card that links back to it. */
+  private sessionRef(): { agentId: string; title?: string } {
     return {
-      guidance: await this.host.sendAgentMessage({
-        recipientId: this.sessionAgentId,
-        senderId: this.voiceAgentId,
-        text: message,
-        behavior: when,
-      }),
+      agentId: this.sessionAgentId,
+      ...(this.sessionTitle ? { title: this.sessionTitle } : {}),
     };
   }
 

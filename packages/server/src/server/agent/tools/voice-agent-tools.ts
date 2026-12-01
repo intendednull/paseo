@@ -10,6 +10,7 @@ export const VOICE_AGENT_TOOL_NAMES = [
   "answer_permission",
   "stop_session",
   "show_on_screen",
+  "send_to_operator",
   "inbox_read",
   "home_list",
   "home_read",
@@ -60,6 +61,19 @@ export function registerVoiceAgentTools(registerTool: RegisterTool, bridge: Voic
     },
     async ({ message, when, notify_when_done }) =>
       result(await bridge.tellSession(message, when ?? "queue", notify_when_done === true)),
+  );
+
+  registerTool(
+    "send_to_operator",
+    {
+      title: "Send to the user",
+      description:
+        "Put something in the user's Voice tab, where they can read and copy it later: links, file paths, commands, code, short notes, or a session result's full text they'd rather read than hear. Markdown. Say in a few words that it's in their Voice tab. It is linked to this session automatically.",
+      inputSchema: { title: z.string().trim().min(1).optional(), markdown: z.string().min(1) },
+      outputSchema: { sent: z.boolean() },
+    },
+    async ({ title, markdown }) =>
+      result(await bridge.sendToOperator({ ...(title ? { title } : {}), markdown })),
   );
 
   registerTool(

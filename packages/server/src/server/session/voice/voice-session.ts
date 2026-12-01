@@ -29,6 +29,7 @@ import { isBackchannel } from "./spoken-consent.js";
 import { TurnLatencyRecorder } from "./turn-latency.js";
 import { EchoGuard } from "./echo-guard.js";
 import { PlaybackJournal, summarizePlayback, type PlaybackReport } from "./playback-journal.js";
+import { ConversationJournal } from "./conversation-journal.js";
 import type { TurnDeciderSettings } from "./turn-decider.js";
 import type { SpeakerVerdict, VoiceLockConfig } from "./voice-lock.js";
 import { VoiceAgentLink, type VoiceAgentHost, type VoiceAgentSettings } from "./voice-agent.js";
@@ -199,6 +200,8 @@ export interface VoiceSessionOptions {
   voiceLock?: () => VoiceLockConfig;
   /** Where client playback reports are journaled (`$PASEO_HOME/voice-journal/playback`). */
   playbackJournalDir?: string;
+  /** Where the voice conversation is journaled for the Voice tab (`…/voice-journal/conversations`). */
+  conversationJournalDir?: string;
 }
 
 /**
@@ -257,6 +260,11 @@ export class VoiceSession {
   private readonly voiceAgentOptions: VoiceSessionOptions["voiceAgent"];
   private readonly turnDeciderSettings: (() => TurnDeciderSettings) | undefined;
   private readonly voiceLockConfig: (() => VoiceLockConfig) | undefined;
+  private readonly conversationJournalDir: string | null;
+  /** The voice conversation of the session agent in voice mode, for the Voice tab. */
+  private conversation: ConversationJournal | null = null;
+  /** The last delivered final was assembled from partials (its final came too late). */
+  private finalFromPartials = false;
   /** The speech being captured scored as not the operator's voice (voice lock, mid-turn). */
   private speakerPartialReject = false;
   /** When the decider last ended a turn early, and how many speak calls there had been. */
@@ -326,6 +334,7 @@ export class VoiceSession {
     this.playbackJournal = options.playbackJournalDir
       ? new PlaybackJournal(options.playbackJournalDir)
       : null;
+    this.conversationJournalDir = options.conversationJournalDir ?? null;
     this.speech = new SpeechQueue({
       play: (text, signal, onHeard, style) =>
         this.playHeardByEchoGuard(text, () =>
@@ -549,6 +558,7 @@ export class VoiceSession {
           );
           const refreshedAgentId = await this.enableAgent(normalizedAgentId, wantsVoiceAgent);
           this.voiceModeAgentId = refreshedAgentId;
+          this.openConversation(refreshedAgentId);
           if (this.closed) {
             await this.disableVoiceModeForActiveAgent(true);
             return;
@@ -707,9 +717,11 @@ export class VoiceSession {
       ...(options.homeDir ? { homeDir: options.homeDir } : {}),
       userTurnOpen: () => this.isUserTurnOpen(),
       conversationQuiet: () => !this.isUserTurnOpen() && this.speech.isIdle,
+      onConversation: (entry) => this.conversation?.append(entry),
       speakUnspokenReply: (text) => {
         this.latency.spoke();
         this.speakCount += 1;
+        this.conversation?.append({ kind: "voice", text });
         this.speech.enqueue(text);
       },
     });
@@ -761,6 +773,12 @@ export class VoiceSession {
       startedAt: start?.at ?? Date.now(),
       overSpeech: start?.overSpeech ?? false,
     });
+    this.conversation?.append({
+      kind: "you",
+      text: text.trim(),
+      ...(this.finalFromPartials ? { fromPartials: true } : {}),
+    });
+    this.finalFromPartials = false;
     const cut = this.speech.takeCut();
     const continuesPrevious = this.continuesEarlyEnd;
     this.continuesEarlyEnd = false;
@@ -772,6 +790,27 @@ export class VoiceSession {
       ...agentContext,
     });
     this.latency.delivered();
+  }
+
+  /** Start journaling the conversation for the Voice tab, if this daemon keeps one. */
+  private openConversation(agentId: string): void {
+    this.closeConversation();
+    if (!this.conversationJournalDir) return;
+    this.conversation = new ConversationJournal(
+      this.conversationJournalDir,
+      agentId,
+      this.sessionLogger,
+    );
+    this.conversation.append({ kind: "voice-mode", event: "on" });
+  }
+
+  private closeConversation(): void {
+    const conversation = this.conversation;
+    if (!conversation) return;
+    this.conversation = null;
+    conversation.setLive(null);
+    conversation.append({ kind: "voice-mode", event: "off" });
+    void conversation.flush();
   }
 
   /** What the voice agent gets with a spoken input, besides the words. */
@@ -803,6 +842,7 @@ export class VoiceSession {
   }
 
   private async disableVoiceModeForActiveAgent(restoreAgentConfig: boolean): Promise<void> {
+    this.closeConversation();
     await this.stopVoiceTurnController();
     this.speech.stop();
     this.speech.takeCut();
@@ -890,6 +930,7 @@ export class VoiceSession {
         onSpeechOnset: () => this.handleVoiceSpeechOnset(),
         onCaption: (caption) => {
           this.lastPartialText = `${caption.stable} ${caption.unstable}`.trim();
+          this.conversation?.setLive(this.lastPartialText || null);
           if (this.escalateOnWords) this.maybeEscalateBargeIn();
           if (this.partialCaptions)
             this.emit({ type: "voice_partial_transcript", payload: caption });
@@ -934,7 +975,10 @@ export class VoiceSession {
           avgLogprob,
           isLowConfidence,
           voiceLock,
+          fromPartials,
         }) => {
+          this.conversation?.setLive(null);
+          this.finalFromPartials = fromPartials === true;
           if (voiceLock?.enforced && voiceLock.verdict === "reject") {
             await this.dropOtherVoice(voiceLock.segments.map((s) => s.score));
             return;
@@ -1546,6 +1590,7 @@ export class VoiceSession {
         { spanMs: this.lastSpeechSpanMs },
         "Speech without words; reprompting",
       );
+      this.conversation?.append({ kind: "voice", text: DIDNT_CATCH_THAT });
       this.speech.enqueue(DIDNT_CATCH_THAT);
     }
   }
@@ -1662,6 +1707,7 @@ export class VoiceSession {
       );
       this.latency.spoke();
       this.speakCount += 1;
+      this.conversation?.append({ kind: "voice", text });
       return this.speech.enqueue(text, this.voiceAgentLink?.currentSpeechPriority(), style);
     });
 

@@ -82,6 +82,19 @@ escalation, decider retune, agent-home.
   `notify_when_done` for "tell me as soon as it's done". Logs: `voice_inbox.queued`,
   `heads_up` (waitedMs), `read` (waitedMs, afterHeadsUpMs), `expired`, `immediate`.
 
+- **Voice tab** (operator, 2026-12-01). `ConversationJournal` (`session/voice/
+conversation-journal.ts`) writes `$PASEO_HOME/voice-journal/conversations/<sessionAgentId>/
+<UTC day>.jsonl` (0700/0600, 30 days) plus `live.json` (the partial, throttled to 200 ms):
+  your turns (`fromPartials` when a final was late), voice replies, `tell_session` sends, inbox
+  queued/heads-up/read, and cards. The voice agent's `send_to_operator` (and `show_on_screen`)
+  makes a card linked to its session. The built-in plugin `plugins/voice-transcript` (the first
+  built-in with a client entry) streams it: a subscription polls file sizes every 500 ms and
+  pushes a snapshot, appends and live changes to an agent panel "Voice", opened from the Command
+  Center or `/voice`. No APK (plugin bundles ship from the daemon). Browser e2e
+  `voice-transcript-panel.spec.ts` (desktop and phone). Backlog: an "open file" action for paths
+  (the plugin SDK has no open-local-file call; paths are copyable text), and voice settings in
+  the host's voice settings tab (voice picker, decider, voice lock, barge-in, brevity).
+
 ### Open decisions
 
 - App prebuffer (1.2 s) once the TTS speed lead's audio.cpp Q8_0 talker goes live (staged by
