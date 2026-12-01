@@ -108,6 +108,10 @@ import type { TurnDeciderSettings } from "./session/voice/turn-decider.js";
 import type { VoiceLockConfig } from "./session/voice/voice-lock.js";
 import type { OperatorToneSettings } from "./session/voice/operator-tone.js";
 import {
+  DEFAULT_VOICE_BEHAVIOUR,
+  type VoiceBehaviourSettings,
+} from "./session/voice/voice-session.js";
+import {
   computeNotificationPlan,
   isPushEligibleAttentionReason,
   type ClientPresenceState,
@@ -639,6 +643,7 @@ export class VoiceAssistantWebSocketServer {
   private turnDeciderSettings: TurnDeciderSettings | null = null;
   private voiceLockConfig: VoiceLockConfig | null = null;
   private operatorToneSettings: OperatorToneSettings | null = null;
+  private voiceBehaviour: VoiceBehaviourSettings | null = null;
   private readonly workspaceSetupObservation = new WorkspaceSetupObservation();
   private readonly workspaceSetupRuntime: WorkspaceSetupRuntime;
   // One lane per workspace and per checkout across the daemon, so archive, undo, and restore
@@ -1801,6 +1806,7 @@ export class VoiceAssistantWebSocketServer {
       ...(this.operatorToneSettings
         ? { operatorToneSettings: () => this.operatorToneSettings! }
         : {}),
+      voiceBehaviour: () => this.voiceBehaviour ?? DEFAULT_VOICE_BEHAVIOUR,
       dictation:
         this.dictation || this.speech
           ? {
@@ -2096,6 +2102,9 @@ export class VoiceAssistantWebSocketServer {
         ...(this.voiceAgentSettings?.enabled
           ? { voiceAgent: true, voicePlaybackReport: true }
           : {}),
+        // COMPAT(voiceCapabilities): fork feature; voice.capabilities.request and the voice
+        // behaviour settings.
+        voiceCapabilities: true,
         connectedHosts: true,
         hostMultiplexing: true,
         // COMPAT(relayProtectedSecurity): added in v0.13.0, remove gate after 2027-04-21.
@@ -2396,6 +2405,10 @@ export class VoiceAssistantWebSocketServer {
 
   public setOperatorToneSettings(settings: OperatorToneSettings): void {
     this.operatorToneSettings = settings;
+  }
+
+  public setVoiceBehaviour(settings: VoiceBehaviourSettings): void {
+    this.voiceBehaviour = settings;
   }
 
   public resolveVoiceSpeakHandler(callerAgentId: string): VoiceSpeakHandler | null {

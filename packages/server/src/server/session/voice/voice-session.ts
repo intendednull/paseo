@@ -207,6 +207,19 @@ export interface VoiceSessionHost {
   hasActiveAgentRun(agentId: string | null): boolean;
 }
 
+/** Voice-mode behaviour read per use (host voice settings), so a config patch applies live. */
+export interface VoiceBehaviourSettings {
+  /** A lone word too short for the detector to confirm is a turn when a reply is due. */
+  shortSpeech: boolean;
+  /** Soft barge-in allowed; the client must also ask for it. */
+  softBargeIn: boolean;
+}
+
+export const DEFAULT_VOICE_BEHAVIOUR: VoiceBehaviourSettings = {
+  shortSpeech: true,
+  softBargeIn: true,
+};
+
 export interface VoiceSessionOptions {
   host: VoiceSessionHost;
   logger: pino.Logger;
@@ -244,6 +257,8 @@ export interface VoiceSessionOptions {
   voiceLock?: () => VoiceLockConfig;
   /** Operator tone settings; absent ignores tone readings. */
   operatorTone?: () => OperatorToneSettings;
+  /** Short speech and barge-in, per host; absent is DEFAULT_VOICE_BEHAVIOUR. */
+  behaviour?: (() => VoiceBehaviourSettings) | undefined;
   /** Where client playback reports are journaled (`$PASEO_HOME/voice-journal/playback`). */
   playbackJournalDir?: string;
   /** Where the voice conversation is journaled for the Voice tab (`…/voice-journal/conversations`). */
@@ -307,6 +322,7 @@ export class VoiceSession {
   private readonly turnDeciderSettings: (() => TurnDeciderSettings) | undefined;
   private readonly voiceLockConfig: (() => VoiceLockConfig) | undefined;
   private readonly operatorToneSettings: (() => OperatorToneSettings) | undefined;
+  private readonly behaviour: () => VoiceBehaviourSettings;
   /** The voice agent's preferences turned operator tone off; logged once. */
   private toneMutedLogged = false;
   private readonly conversationJournalDir: string | null;
@@ -387,6 +403,7 @@ export class VoiceSession {
     this.turnDeciderSettings = options.turnDecider;
     this.voiceLockConfig = options.voiceLock;
     this.operatorToneSettings = options.operatorTone;
+    this.behaviour = options.behaviour ?? (() => DEFAULT_VOICE_BEHAVIOUR);
     this.playbackJournal = options.playbackJournalDir
       ? new PlaybackJournal(options.playbackJournalDir)
       : null;
@@ -568,7 +585,7 @@ export class VoiceSession {
     enabled: boolean,
     options: { softBargeIn?: boolean; partialCaptions?: boolean },
   ): void {
-    this.softBargeIn = enabled && options.softBargeIn === true;
+    this.softBargeIn = enabled && options.softBargeIn === true && this.behaviour().softBargeIn;
     this.partialCaptions = enabled && options.partialCaptions === true;
   }
 
@@ -1721,7 +1738,7 @@ export class VoiceSession {
    * user's turn to talk: nothing is playing, or what is playing asks or is ending.
    */
   private wantsShortSpeech(): boolean {
-    if (!this.isVoiceMode || this.speechInProgress) return false;
+    if (!this.isVoiceMode || this.speechInProgress || !this.behaviour().shortSpeech) return false;
     return this.speech.isIdle || this.isReplyMoment(this.speech.playing);
   }
 

@@ -234,10 +234,23 @@ export function buildDirectionPromptSection(caps: DirectionCaps): string[] {
   ];
 }
 
+/** The operator's reply style (voice settings); it narrows or widens the length rule above. */
+const REPLY_STYLE_RULES: Record<string, string[]> = {
+  brief: [
+    "- The operator chose brief replies: one short sentence unless they ask for more. Drop the extra fact.",
+  ],
+  normal: [],
+  detailed: [
+    "- The operator chose detailed replies: after the point, add the two or three facts that matter, still in short spoken sentences, and offer more on screen.",
+  ],
+};
+
 export function buildVoiceAgentSystemPrompt(params: {
   sessionTitle: string | null;
   /** The voice's delivery tags (directed speech); the section is added only when present. */
   direction?: DirectionCaps | null;
+  /** How much to say (the host's voice settings); normal adds nothing. */
+  replyStyle?: "brief" | "normal" | "detailed";
 }): string {
   const session = params.sessionTitle
     ? `the session agent ("${params.sessionTitle}")`
@@ -257,6 +270,7 @@ export function buildVoiceAgentSystemPrompt(params: {
     "- Say counts first and name at most three items. Say a file by its name, not its path; never read hashes, URLs or long commands. When the user needs the exact text (paths, commands, a diff, a log, a long list), show_on_screen it, give the gist aloud and say it's on screen.",
     "- speak returns at once; queued speech plays in order. Don't repeat what you already queued.",
     "- The user waits for your first words, so make them quick: when a reply runs past one sentence, speak the first sentence (the point) on its own, then the rest in a second speak.",
+    ...(REPLY_STYLE_RULES[params.replyStyle ?? "normal"] ?? []),
     "- Anything that needs work, code, files or commands: forward it with tell_session and say so in a few words that name the task. Never invent results, and never say it's done before the session says so.",
     '- A correction or change of plan for running work: tell_session with when "steer". "Stop" or "cancel that": stop_session.',
     '- Questions you can answer from the conversation, answer directly. Each spoken input carries <session-status> (working or idle, waiting requests, the last turn\'s result): answer "how\'s it going?" from it. Call get_session_status only for more (its last reply, recent activity). For details ("what exactly did it change?"), get_session_activity and summarise.',

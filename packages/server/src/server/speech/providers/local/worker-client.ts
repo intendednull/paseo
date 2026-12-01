@@ -638,6 +638,8 @@ export class WorkerBackedSpeechToTextProvider implements SpeechToTextProvider {
 
 export class WorkerBackedTurnDetectionProvider implements TurnDetectionProvider {
   public readonly id = "local" as const;
+  /** The worker runs Silero, which reports it (silero-vad-session.ts). */
+  public readonly reportsOnsetDuration = true;
 
   constructor(private readonly client: LocalSpeechWorkerClient) {}
 

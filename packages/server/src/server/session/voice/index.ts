@@ -1,5 +1,8 @@
 import type { SessionInboundMessage, SessionOutboundMessage } from "../../messages.js";
 import type { OwnedOperation, SessionDelivery } from "../owned-subscriptions/index.js";
+import type { VoiceCapabilities } from "@getpaseo/protocol/speech/rpc-schemas";
+import { toResolver } from "../../speech/provider-resolver.js";
+import { readVoiceCapabilities } from "./voice-capabilities.js";
 import { VoiceSession, type VoiceSessionOptions } from "./voice-session.js";
 
 type VoiceMessage = Extract<
@@ -64,6 +67,18 @@ export class VoiceSessions {
     return [...this.sources.values(), ...(this.parked ? [this.parked.active] : [])].some(
       (source) => !source.closing && source.voice.isActiveForAgent(agentId),
     );
+  }
+
+  /** What the host's voice providers declare (voice.capabilities.request). */
+  capabilities(): Promise<VoiceCapabilities> {
+    return readVoiceCapabilities({
+      tts: toResolver(this.options.tts)(),
+      stt: toResolver(this.options.stt)(),
+      turnDetection: this.options.voice?.turnDetection
+        ? toResolver(this.options.voice.turnDetection)()
+        : null,
+      logger: this.options.logger,
+    });
   }
 
   handleMessage(message: VoiceMessage): Promise<void> {

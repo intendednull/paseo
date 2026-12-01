@@ -3,6 +3,8 @@ import type { VoiceAgentSettings } from "./session/voice/voice-agent.js";
 import type { TurnDeciderSettings } from "./session/voice/turn-decider.js";
 import type { VoiceLockConfig } from "./session/voice/voice-lock.js";
 import type { OperatorToneSettings } from "./session/voice/operator-tone.js";
+import type { VoiceBehaviourSettings } from "./session/voice/voice-session.js";
+import type { VoiceLayerSettings } from "./voice-layer-settings.js";
 import { createRestartRecovery } from "./agent/restart-recovery/index.js";
 import { sendPromptToAgent, unarchiveAgentState } from "./agent/agent-prompt.js";
 import { createChangeRequestWatches } from "./agent/change-request-watches/index.js";
@@ -489,6 +491,7 @@ export interface PaseoDaemonConfig {
   turnDecider?: TurnDeciderSettings;
   voiceLock?: VoiceLockConfig;
   operatorTone?: OperatorToneSettings;
+  voiceBehaviour?: VoiceBehaviourSettings;
   dictationFinalTimeoutMs?: number;
   downloadTokenTtlMs?: number;
   agentProviderSettings?: AgentProviderRuntimeSettingsMap;
@@ -546,12 +549,16 @@ export interface PaseoDaemonDependencies {
   };
 }
 
-/** The voice layer's settings (voice agent, decider, lock, tone), when configured. */
-function applyVoiceSettings(wsServer: VoiceAssistantWebSocketServer, config: PaseoDaemonConfig) {
+/** The voice layer's settings (voice agent, decider, lock, tone, behaviour), when configured. */
+function applyVoiceSettings(
+  wsServer: VoiceAssistantWebSocketServer,
+  config: Partial<VoiceLayerSettings>,
+) {
   if (config.voiceAgent) wsServer.setVoiceAgentSettings(config.voiceAgent);
   if (config.turnDecider) wsServer.setTurnDeciderSettings(config.turnDecider);
   if (config.voiceLock) wsServer.setVoiceLockConfig(config.voiceLock);
   if (config.operatorTone) wsServer.setOperatorToneSettings(config.operatorTone);
+  if (config.voiceBehaviour) wsServer.setVoiceBehaviour(config.voiceBehaviour);
 }
 
 function resolveBuiltinPluginLoader(dependencies: PaseoDaemonDependencies): BuiltinPluginLoader {
@@ -674,6 +681,8 @@ export async function createPaseoDaemon(
   const elapsed = () => `${(performance.now() - bootstrapStart).toFixed(0)}ms`;
   const daemonVersion = config.daemonVersion ?? resolveDaemonVersion(import.meta.url);
   const initialMutableConfig = createInitialMutableDaemonConfig(config);
+  // Set once the server is up: voice settings patched before then apply at its start.
+  let voiceLayerSink: ((settings: VoiceLayerSettings) => void) | null = null;
   const speechService = createSpeechService({
     logger,
     openaiConfig: config.openai,
@@ -687,6 +696,7 @@ export async function createPaseoDaemon(
       paseoHome: config.paseoHome,
       env: resolveReloadEnv(config),
       speechService,
+      applyVoiceLayer: (settings) => voiceLayerSink?.(settings),
     }),
     reloadSource: {
       resolve: (persisted) => {
@@ -1995,6 +2005,8 @@ export async function createPaseoDaemon(
               workspaceArchiveOperations,
             );
             applyVoiceSettings(wsServer, config);
+            const voiceServer = wsServer;
+            voiceLayerSink = (settings) => applyVoiceSettings(voiceServer, settings);
             wsServer.setHostWakeHandler(
               (event, options) => pluginRuntime.hostRouteOffline(event, options),
               config.hostWakeTimeoutMs,

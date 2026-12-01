@@ -97,6 +97,7 @@ import {
   SpeechLocalModelsListResponseSchema,
   SpeechSettingsPatchSchema,
   SpeechSettingsSchema,
+  VoiceCapabilitiesSchema,
 } from "./speech/rpc-schemas.js";
 import {
   LoopRunRequestSchema,
@@ -1644,6 +1645,12 @@ export const WaitForFinishRequestSchema = z.object({
 
 export const DaemonGetStatusRequestSchema = z.object({
   type: z.literal("daemon.get_status.request"),
+  requestId: z.string(),
+});
+
+// COMPAT(voiceCapabilities): fork feature; gate on server_info.features.voiceCapabilities.
+export const VoiceCapabilitiesRequestSchema = z.object({
+  type: z.literal("voice.capabilities.request"),
   requestId: z.string(),
 });
 
@@ -3715,6 +3722,7 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
   SendAgentMessageRequestSchema,
   WaitForFinishRequestSchema,
   DaemonGetStatusRequestSchema,
+  VoiceCapabilitiesRequestSchema,
   DaemonGetPairingOfferRequestSchema,
   DaemonConfigReloadRequestSchema,
   HubManagementDaemonConnectRequestSchema,
@@ -4167,6 +4175,9 @@ export const ServerInfoStatusPayloadSchema = z
         voiceAgent: z.boolean().optional(),
         // COMPAT(voicePlaybackReport): fork feature; the client sends voice_playback_report.
         voicePlaybackReport: z.boolean().optional(),
+        // COMPAT(voiceCapabilities): fork feature; voice.capabilities.request, and the voice
+        // behaviour settings (voiceLock, turnDecider, shortSpeech, bargeIn, ...) in speech settings.
+        voiceCapabilities: z.boolean().optional(),
         // COMPAT(relayConfig): added in v0.2.6, remove gate after 2027-01-31.
         relayConfig: z.boolean().optional(),
         // COMPAT(pushTokenRevocation): added in v0.3.2, remove gate after 2027-02-10.
@@ -5692,6 +5703,15 @@ export const GetDaemonConfigResponseMessageSchema = z.object({
       config: MutableDaemonConfigSchema,
     })
     .passthrough(),
+});
+
+export const VoiceCapabilitiesResponseSchema = z.object({
+  type: z.literal("voice.capabilities.response"),
+  payload: z.object({
+    requestId: z.string(),
+    capabilities: VoiceCapabilitiesSchema.nullable(),
+    error: z.string().nullable().optional(),
+  }),
 });
 
 export const DaemonGetStatusResponseSchema = z.object({
@@ -7910,6 +7930,7 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
   SendAgentMessageResponseMessageSchema,
   SetVoiceModeResponseMessageSchema,
   DaemonGetStatusResponseSchema,
+  VoiceCapabilitiesResponseSchema,
   DaemonGetPairingOfferResponseSchema,
   DaemonConfigReloadResponseSchema,
   HubManagementDaemonConnectResponseSchema,

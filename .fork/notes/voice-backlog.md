@@ -31,7 +31,6 @@ Rebuilt 2026-12-01 after the reboot wiped `/tmp/voice-work` (the old scratch bac
 
 - #19 dynamic endpointing.
 - Voice tab "open file".
-- Voice settings tab.
 - HTML-preview APK verification.
 - Bad-example list for the direction prompt. Paseo now drops unknown values and caps a stack at 3
   (2026-12-01 Higgs probe); the remaining examples belong in voxswap's `direction.rules`.

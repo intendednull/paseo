@@ -40,6 +40,8 @@ export interface VoiceAgentSettings {
   progressUpdateMs: number;
   /** The delegation checker's model (provider claude); null turns the check off. */
   delegationCheckModel: string | null;
+  /** How much the voice agent says (voice settings); absent is normal. */
+  replyStyle?: "brief" | "normal" | "detailed";
 }
 
 export const DEFAULT_VOICE_AGENT_SETTINGS: VoiceAgentSettings = {
@@ -746,6 +748,7 @@ export class VoiceAgentLink {
       systemPrompt: buildVoiceAgentSystemPrompt({
         sessionTitle: subject.title,
         direction: this.direction,
+        ...(this.settings.replyStyle ? { replyStyle: this.settings.replyStyle } : {}),
       }),
       // Its tools are few and always needed: no ToolSearch round trip before the first speak.
       eagerPaseoTools: true,

@@ -1132,6 +1132,28 @@ describe("VoiceSession short speech", () => {
     await setup.voiceSession.cleanup();
   });
 
+  test("the host's settings turn short speech and soft barge-in off", async () => {
+    const off = { shortSpeech: false, softBargeIn: false };
+    const setup = createVoiceSession(streamingTts, undefined, undefined, LOCK_SHADOW, {
+      behaviour: () => off,
+    });
+    await setup.voiceSession.handleSetVoiceMode(true, VOICE_AGENT_ID, undefined, {
+      softBargeIn: true,
+    });
+    setup.detector.emit("speech_onset");
+    await settle();
+    setup.detector.emit("speech_onset_dropped", { durationMs: 512 });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(setup.sttSession.commitCount).toBe(0);
+    // Hard barge-in: speech over playback stops it, no duck.
+    await setup.speak({ text: "Hello there.", callerAgentId: VOICE_AGENT_ID });
+    await vi.waitFor(() => expect(audioIds(setup.host).length).toBeGreaterThan(0));
+    setup.detector.emit("speech_started");
+    await settle();
+    expect(bargeInStates(setup.host)).toEqual([]);
+    await setup.voiceSession.cleanup();
+  });
+
   test("mid-reply, a short sound is not transcribed: the reply carries on", async () => {
     const setup = await startSoftPlayback();
     setup.detector.emit("speech_onset");

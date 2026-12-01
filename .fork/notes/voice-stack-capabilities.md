@@ -51,6 +51,17 @@ caps, and strips every tag without them.
 - **Turn detector:** the events it emits. `speech_onset` lets playback duck at once;
   `speech_onset_dropped` with `durationMs` turns on short speech (Silero does both).
 
+## What a client sees
+
+`voice.capabilities.request` (feature `voiceCapabilities`) returns what the host's providers
+declare: the TTS provider's speech models (voxswap `/v1/models` entries with `voxswap.task: "tts"`),
+the realtime STT stream's side models (a probe reads its `session.created`, cached 60 s), and
+whether the turn detector reports onset lengths. The per-host Voice settings page shows the voice
+picker and each behaviour row (voice lock, turn decider, operator tone, short speech) only when
+the matching capability is there; barge-in (soft/hard) and reply style always apply. The settings
+live in `features.voiceMode` and reach the running daemon without a restart
+(`voice-layer-settings.ts`); the decider, lock and tone apply from the next voice-mode start.
+
 ## Hard-wired today (2026-12-01 audit)
 
 | Spot                                                                                 | What is assumed                                                                                                                                                                                                                                                            | Fix                                                                                                                                                                                         |

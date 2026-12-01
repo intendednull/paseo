@@ -202,6 +202,7 @@ import type { VoiceAgentHost, VoiceAgentSettings } from "./session/voice/voice-a
 import type { TurnDeciderSettings } from "./session/voice/turn-decider.js";
 import type { VoiceLockConfig } from "./session/voice/voice-lock.js";
 import type { OperatorToneSettings } from "./session/voice/operator-tone.js";
+import type { VoiceBehaviourSettings } from "./session/voice/voice-session.js";
 import { summarizeAgentActivity } from "./agent/activity-curator.js";
 import { isVoicePermissionAllowed } from "./voice-permission-policy.js";
 import {
@@ -648,6 +649,8 @@ export interface SessionOptions {
   voiceLockConfig?: () => VoiceLockConfig;
   /** Operator tone settings; absent ignores tone readings. */
   operatorToneSettings?: () => OperatorToneSettings;
+  /** Short speech and barge-in, per host. */
+  voiceBehaviour?: () => VoiceBehaviourSettings;
   dictation?: {
     finalTimeoutMs?: number;
     stt?: Resolvable<SpeechToTextProvider | null>;
@@ -981,6 +984,7 @@ export class Session {
       turnDeciderSettings,
       voiceLockConfig,
       operatorToneSettings,
+      voiceBehaviour,
       dictation,
       serverId,
       daemonVersion,
@@ -1441,6 +1445,7 @@ export class Session {
         turnDecider: turnDeciderSettings,
         voiceLock: voiceLockConfig,
         operatorTone: operatorToneSettings,
+        behaviour: voiceBehaviour,
         playbackJournalDir: join(this.paseoHome, "voice-journal", "playback"),
         conversationJournalDir: join(this.paseoHome, "voice-journal", "conversations"),
       },
@@ -3496,6 +3501,23 @@ export class Session {
         return undefined;
       case "daemon.get_status.request":
         return this.daemonSession.handleGetStatusRequest(msg);
+      case "voice.capabilities.request":
+        return this.voiceSessions.capabilities().then(
+          (capabilities) =>
+            this.emit({
+              type: "voice.capabilities.response",
+              payload: { requestId: msg.requestId, capabilities, error: null },
+            }),
+          (error: unknown) =>
+            this.emit({
+              type: "voice.capabilities.response",
+              payload: {
+                requestId: msg.requestId,
+                capabilities: null,
+                error: error instanceof Error ? error.message : String(error),
+              },
+            }),
+        );
       case "daemon.get_pairing_offer.request":
         return this.daemonSession.handleGetPairingOfferRequest(msg);
       case "daemon.config.reload.request":

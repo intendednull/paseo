@@ -119,6 +119,11 @@ describe("OpenAITTS", () => {
       expect(await sohee.startBufferSeconds()).toBeNull();
       const openai = new OpenAITTS({ apiKey: "k" }, logger);
       expect(await openai.directionCaps()).toBeNull();
+      // The voice picker: only models that declare they speak (sohee here declares nothing).
+      expect(await higgs.listModels()).toEqual([
+        { id: "higgs", direction: true, instructions: false },
+      ]);
+      expect(await openai.listModels()).toBeNull();
     } finally {
       server.close();
     }

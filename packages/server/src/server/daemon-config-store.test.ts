@@ -1748,6 +1748,45 @@ describe("DaemonConfigStore speech settings", () => {
     });
   });
 
+  test("reads voice behaviour with its defaults and patches it without losing nested fields", async () => {
+    const { paseoHome, store, applied } = createSpeechStore({
+      features: { voiceMode: { voiceLock: { waitMs: 250 }, agent: { model: "claude-opus-5-5" } } },
+    });
+    expect(store.get().features?.voiceMode).toMatchObject({
+      voiceLock: { enabled: false },
+      turnDecider: { enabled: false },
+      operatorTone: { enabled: false },
+      shortSpeech: { enabled: true },
+      bargeIn: "soft",
+      agent: { enabled: true, replyStyle: "normal" },
+    });
+    const patched = await store.patch({
+      features: {
+        voiceMode: {
+          voiceLock: { enabled: true },
+          shortSpeech: { enabled: false },
+          bargeIn: "hard",
+          agent: { replyStyle: "brief" },
+        },
+      },
+    });
+    expect(patched.features?.voiceMode).toMatchObject({
+      voiceLock: { enabled: true },
+      shortSpeech: { enabled: false },
+      bargeIn: "hard",
+      agent: { replyStyle: "brief" },
+    });
+    expect(loadPersistedConfig(paseoHome).features?.voiceMode).toMatchObject({
+      voiceLock: { enabled: true, waitMs: 250 },
+      agent: { model: "claude-opus-5-5", replyStyle: "brief" },
+      shortSpeech: { enabled: false },
+      bargeIn: "hard",
+    });
+    expect(applied).toHaveLength(1); // the speech owner re-applies (and with it the voice layer)
+    await store.patch({ features: { voiceMode: { bargeIn: null } } });
+    expect(store.get().features?.voiceMode.bargeIn).toBe("soft");
+  });
+
   test("keeps voice mode off until it is turned on", async () => {
     const { paseoHome, store } = createSpeechStore();
 

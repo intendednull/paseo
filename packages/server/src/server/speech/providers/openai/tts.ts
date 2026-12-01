@@ -1,7 +1,11 @@
 import type pino from "pino";
 import { OpenAI } from "openai";
 import { PassThrough, Readable } from "node:stream";
-import type { SpeechStreamResult, TextToSpeechProvider } from "../../speech-provider.js";
+import type {
+  SpeechStreamResult,
+  TextToSpeechProvider,
+  TtsModelInfo,
+} from "../../speech-provider.js";
 import { parseDirectionCaps, type DirectionCaps } from "../../direction-caps.js";
 
 /** voxswap's caps change only with its config; re-read them at most this often. */
@@ -54,16 +58,16 @@ export class OpenAITTS implements TextToSpeechProvider {
     return this.config;
   }
 
-  private modelCache: { at: number; entry: Record<string, unknown> | null } | null = null;
+  private modelsCache: { at: number; entries: Array<Record<string, unknown>> | null } | null = null;
 
   /**
-   * The model's `<baseUrl>/models` entry, where voxswap declares what the model takes (direction
-   * caps, start buffer). OpenAI itself and any failure mean none.
+   * The provider's `<baseUrl>/models` entries, where voxswap declares what each model takes
+   * (direction caps, start buffer, task). OpenAI itself and any failure mean none.
    */
-  private async modelEntry(): Promise<Record<string, unknown> | null> {
-    const cached = this.modelCache;
-    if (cached && Date.now() - cached.at < DIRECTION_CAPS_TTL_MS) return cached.entry;
-    let entry: Record<string, unknown> | null = null;
+  private async modelEntries(): Promise<Array<Record<string, unknown>> | null> {
+    const cached = this.modelsCache;
+    if (cached && Date.now() - cached.at < DIRECTION_CAPS_TTL_MS) return cached.entries;
+    let entries: Array<Record<string, unknown>> | null = null;
     if (this.config.baseUrl) {
       try {
         const response = await fetch(`${this.config.baseUrl.replace(/\/+$/, "")}/models`, {
@@ -72,14 +76,43 @@ export class OpenAITTS implements TextToSpeechProvider {
         });
         if (response.ok) {
           const body = (await response.json()) as { data?: Array<Record<string, unknown>> };
-          entry = body.data?.find((model) => model.id === this.config.model) ?? null;
+          entries = Array.isArray(body.data) ? body.data : null;
         }
       } catch (error) {
-        this.logger.debug({ err: error }, "TTS model entry unavailable");
+        this.logger.debug({ err: error }, "TTS model entries unavailable");
       }
     }
-    this.modelCache = { at: Date.now(), entry };
-    return entry;
+    this.modelsCache = { at: Date.now(), entries };
+    return entries;
+  }
+
+  /** The configured model's entry, or null. */
+  private async modelEntry(): Promise<Record<string, unknown> | null> {
+    return (await this.modelEntries())?.find((model) => model.id === this.config.model) ?? null;
+  }
+
+  /**
+   * The speech models the provider declares (voxswap: `voxswap.task` is `tts`), for a voice
+   * picker. Null when it declares none: a provider that lists models without saying which speak
+   * (OpenAI) gets no picker rather than a list of every model it has.
+   */
+  public async listModels(): Promise<TtsModelInfo[] | null> {
+    const entries = await this.modelEntries();
+    const models = (entries ?? []).flatMap((entry): TtsModelInfo[] => {
+      const voxswap = entry.voxswap as Record<string, unknown> | undefined;
+      if (typeof entry.id !== "string" || voxswap?.task !== "tts") return [];
+      return [
+        {
+          id: entry.id,
+          ...(typeof voxswap.default_voice === "string"
+            ? { defaultVoice: voxswap.default_voice }
+            : {}),
+          direction: parseDirectionCaps(entry.direction) !== null,
+          instructions: voxswap.instructions === true,
+        },
+      ];
+    });
+    return models.length > 0 ? models : null;
   }
 
   /** The inline delivery tags the model takes (voxswap's `direction`), or null. */

@@ -196,6 +196,8 @@ const FeatureVoiceModeSchema = z
          */
         delegationCheck: z.boolean().optional(),
         delegationCheckModel: z.string().min(1).optional(),
+        /** How much the voice agent says: brief, normal (default) or detailed. */
+        replyStyle: z.enum(["brief", "normal", "detailed"]).optional(),
       })
       .strict()
       .optional(),
@@ -217,6 +219,16 @@ const FeatureVoiceModeSchema = z
       .optional(),
     voiceLock: VoiceLockSchema.optional(),
     operatorTone: OperatorToneSchema.optional(),
+    /**
+     * A lone word too short for the turn detector to confirm ("yeah") is a turn when a reply is
+     * due. Needs a detector that reports onset lengths (Silero). Default on.
+     */
+    shortSpeech: z.object({ enabled: z.boolean().optional() }).strict().optional(),
+    /**
+     * Speech over playback: `soft` (default) ducks it and only the operator's words take the turn,
+     * for a client that can duck; `hard` stops playback on any detected speech.
+     */
+    bargeIn: z.enum(["soft", "hard"]).optional(),
     stt: SpeechSttConfigSchema.optional(),
     turnDetection: z
       .object({
