@@ -161,6 +161,7 @@ describe("VoiceAgentLink", () => {
         "mcp__paseo__answer_permission",
         "mcp__paseo__stop_session",
         "mcp__paseo__show_on_screen",
+        "mcp__paseo__inbox_read",
         "mcp__paseo__home_list",
         "mcp__paseo__home_read",
         "mcp__paseo__home_write",
@@ -201,23 +202,22 @@ describe("VoiceAgentLink", () => {
     expect(created[0]!.config.model).toBeUndefined();
   });
 
-  test("relays the session's finish, failure, permission requests and questions", async () => {
-    const { emit, notifications, state } = await startLink();
+  test("results wait in the inbox; permission requests and questions come at once", async () => {
+    const { emit, notifications, state, link } = await startLink();
     state.lastReply = "All tests pass.";
     emit(SESSION_ID, { type: "turn_started", provider: "claude" });
     emit(SESSION_ID, { type: "turn_completed", provider: "claude" });
     await settle();
     emit(SESSION_ID, { type: "turn_failed", provider: "claude", error: "rate limited" });
     emit(SESSION_ID, { type: "permission_requested", provider: "claude", request: bash });
-    expect(notifications.map((n) => n.event)).toEqual([
-      "finished",
-      "errored",
-      "permission-required",
-    ]);
-    expect(notifications[0]!.text).toContain("All tests pass.");
-    expect(notifications[1]!.text).toContain("rate limited");
-    expect(notifications[2]!.text).toContain("requestId perm-1");
-    expect(notifications[2]!.text).toContain("in plain words");
+    expect(notifications.map((n) => n.event)).toEqual(["permission-required"]);
+    expect(notifications[0]!.text).toContain("requestId perm-1");
+    expect(notifications[0]!.text).toContain("in plain words");
+    const inbox = link.inboxForInput() ?? "";
+    expect(inbox).toContain('<item id="1" event="finished"');
+    expect(inbox).toContain("All tests pass.");
+    expect(inbox).toContain('<item id="2" event="errored"');
+    expect(inbox).toContain("rate limited");
   });
 
   test("what the user typed to the session reaches the voice agent once, with the next update", async () => {
@@ -234,8 +234,7 @@ describe("VoiceAgentLink", () => {
 
     emit(SESSION_ID, typed("Use the staging config."));
     state.lastReply = "Done.";
-    emit(SESSION_ID, { type: "turn_started", provider: "claude" });
-    emit(SESSION_ID, { type: "turn_completed", provider: "claude" });
+    emit(SESSION_ID, { type: "permission_requested", provider: "claude", request: bash });
     await settle();
     expect(notifications[0]!.text).toContain("<typed-to-session");
     expect(notifications[0]!.text).toContain("- Use the staging config.");
@@ -260,7 +259,8 @@ describe("VoiceAgentLink", () => {
     });
     emit(SESSION_ID, { type: "turn_completed", provider: "claude" });
     await settle();
-    const text = notifications[0]!.text;
+    expect(notifications).toEqual([]);
+    const text = link.inboxForInput() ?? "";
     expect(text).toContain("verdict: needs_you");
     expect(text).toContain("headline: Fixed the flaky test.");
     expect(text).toContain("- Changed 1 file: clock.test.ts");
@@ -299,7 +299,8 @@ describe("VoiceAgentLink", () => {
     clock = 61_000;
     chatty.emit(SESSION_ID, message);
     await settle();
-    expect(chatty.notifications.map((n) => n.event)).toEqual(["message"]);
+    expect(chatty.notifications).toEqual([]);
+    expect(chatty.link.inboxForInput()).toContain("Halfway there.");
   });
 
   test("a stop it asked for is not reported back; one from elsewhere is", async () => {
@@ -307,9 +308,10 @@ describe("VoiceAgentLink", () => {
     state.running = true;
     await expect(link.bridge.stopSession()).resolves.toMatchObject({ stopped: true });
     emit(SESSION_ID, { type: "turn_canceled", provider: "claude", reason: "stop" });
-    expect(notifications).toEqual([]);
+    expect(link.inboxForInput()).toBeUndefined();
     emit(SESSION_ID, { type: "turn_canceled", provider: "claude", reason: "stop" });
-    expect(notifications.map((n) => n.event)).toEqual(["message"]);
+    expect(notifications).toEqual([]);
+    expect(link.inboxForInput()).toContain("was stopped (not by you)");
   });
 
   test("answers the session's pending requests by voice, including questions", async () => {
@@ -500,35 +502,42 @@ describe("VoiceAgentLink", () => {
     expect(spoken).toEqual(["Just one line. Want it on screen?"]);
   });
 
-  test("holds session updates while the user speaks, and merges them", async () => {
-    const { link, emit, notifications, state } = await startLink();
+  test("holds session requests while the user speaks, and merges them", async () => {
+    const { link, emit, notifications } = await startLink();
     link.holdNotifications();
-    state.lastReply = "Done.";
-    emit(SESSION_ID, { type: "turn_failed", provider: "claude", error: "rate limited" });
     emit(SESSION_ID, { type: "permission_requested", provider: "claude", request: bash });
+    emit(SESSION_ID, {
+      type: "permission_requested",
+      provider: "claude",
+      request: { ...bash, id: "perm-2" },
+    });
     expect(notifications).toEqual([]);
     const merged = link.takeHeldNotifications() ?? "";
     expect(merged).toContain("2 session updates arrived while the user was speaking");
-    expect(merged).toContain("rate limited");
     expect(merged).toContain("requestId perm-1");
+    expect(merged).toContain("requestId perm-2");
 
     link.holdNotifications();
     emit(SESSION_ID, { type: "turn_failed", provider: "claude", error: "again" });
     emit(SESSION_ID, { type: "permission_requested", provider: "claude", request: bash });
     link.releaseNotifications();
     expect(notifications.map((n) => n.event)).toEqual(["permission-required"]);
-    expect(notifications[0]!.text).toContain("again");
+    expect(link.inboxForInput()).toContain("again"); // a result waits in the inbox instead
   });
 
   test("a relay counts as heard only once speech queued after it plays in full", async () => {
     const { link, emit } = await startLink();
     expect(link.takeUnheardRelays()).toBeUndefined(); // the warm-up is not a relay
-    emit(SESSION_ID, { type: "turn_failed", provider: "claude", error: "rate limited" });
+    emit(SESSION_ID, { type: "permission_requested", provider: "claude", request: bash });
     link.notePlayed(Date.now() - 60_000); // older speech finishing says nothing about it
-    expect(link.takeUnheardRelays()).toContain("rate limited");
+    expect(link.takeUnheardRelays()).toContain("requestId perm-1");
     expect(link.takeUnheardRelays()).toBeUndefined();
 
-    emit(SESSION_ID, { type: "turn_failed", provider: "claude", error: "again" });
+    emit(SESSION_ID, {
+      type: "permission_requested",
+      provider: "claude",
+      request: { ...bash, id: "perm-2" },
+    });
     await new Promise((resolve) => setTimeout(resolve, 2));
     link.notePlayed(Date.now());
     expect(link.takeUnheardRelays()).toBeUndefined();
@@ -639,7 +648,88 @@ describe("VoiceAgentLink", () => {
     emit(SESSION_ID, { type: "turn_started", provider: "claude" });
     emit(SESSION_ID, { type: "turn_completed", provider: "claude" });
     await settle();
-    expect(link.statusLine()).toBe("Session idle; last turn: done, Fixed the flaky test.");
+    expect(link.statusLine()).toBe(
+      "Session idle; last turn: done, Fixed the flaky test; 1 unread in your inbox.",
+    );
+  });
+
+  test("the inbox heads-up waits for a quiet conversation and an idle voice agent", async () => {
+    let clock = 0;
+    let quiet = false;
+    const timers: Array<{ at: number; run: () => void }> = [];
+    const fake = createHost();
+    const link = new VoiceAgentLink({
+      host: fake.host,
+      logger: pino({ level: "silent" }),
+      settings: DEFAULT_VOICE_AGENT_SETTINGS,
+      sessionAgentId: SESSION_ID,
+      voiceAgentId: VOICE_ID,
+      now: () => clock,
+      conversationQuiet: () => quiet,
+      schedule: (run, ms) => {
+        timers.push({ at: clock + ms, run });
+        return () => {};
+      },
+    });
+    await link.start();
+    await settle();
+    fake.notifications.splice(0);
+    const advance = (ms: number) => {
+      const until = clock + ms;
+      while (timers.length && timers[0]!.at <= until) {
+        const timer = timers.shift()!;
+        clock = timer.at;
+        timer.run();
+      }
+      clock = until;
+    };
+
+    fake.state.lastReply = "The tunnel goes through drift-agent's vxlan0.";
+    fake.emit(SESSION_ID, { type: "turn_started", provider: "claude" });
+    fake.emit(SESSION_ID, { type: "turn_completed", provider: "claude" });
+    await settle();
+    advance(5_000); // the user is talking: nothing
+    expect(fake.notifications).toEqual([]);
+
+    quiet = true;
+    fake.emit(VOICE_ID, { type: "turn_started", provider: "claude" }); // the voice agent is busy
+    advance(5_000);
+    expect(fake.notifications).toEqual([]);
+    fake.emit(VOICE_ID, { type: "turn_completed", provider: "claude" });
+
+    advance(1_400);
+    expect(fake.notifications).toEqual([]);
+    advance(400); // 1.5 s of quiet
+    expect(fake.notifications).toHaveLength(1);
+    expect(fake.notifications[0]!.text).toContain("<session-inbox-heads-up>");
+    expect(fake.notifications[0]!.text).toContain("[1] finished: The tunnel goes through");
+    expect(fake.notifications[0]!.text).not.toContain("<reply>");
+    advance(10_000);
+    expect(fake.notifications).toHaveLength(1); // one heads-up per result
+
+    expect(link.inboxForInput()).toContain("vxlan0");
+    await expect(link.bridge.inboxRead([1])).resolves.toEqual({ read: 1, left: 0 });
+    expect(link.inboxForInput()).toBeUndefined();
+    await link.dispose();
+  });
+
+  test("told to report the moment it is done, the next result skips the inbox once", async () => {
+    const { link, emit, notifications, state } = await startLink();
+    await link.bridge.tellSession("Run the soak test.", "queue", true);
+    state.lastReply = "Soak passed.";
+    emit(SESSION_ID, { type: "turn_started", provider: "claude" });
+    emit(SESSION_ID, { type: "turn_completed", provider: "claude" });
+    await settle();
+    expect(notifications.map((n) => n.event)).toEqual(["finished"]);
+    expect(notifications[0]!.text).toContain("as soon as it landed");
+    expect(link.inboxForInput()).toBeUndefined();
+
+    state.lastReply = "Second run passed.";
+    emit(SESSION_ID, { type: "turn_started", provider: "claude" });
+    emit(SESSION_ID, { type: "turn_completed", provider: "claude" });
+    await settle();
+    expect(notifications).toHaveLength(1);
+    expect(link.inboxForInput()).toContain("Second run passed.");
   });
 
   test("session actions wait while the user's turn is open; noise releases them", async () => {

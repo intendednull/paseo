@@ -8,6 +8,7 @@ import type {
   ToolCallDetail,
 } from "../../agent/agent-sdk-types.js";
 import { VOICE_AGENT_TOOL_NAMES } from "../../agent/tools/voice-agent-tools.js";
+import { SessionInbox, type InboxItem } from "./session-inbox.js";
 import { buildVoiceAgentSystemPrompt } from "../../voice-config.js";
 import { classifySpokenConsent } from "./spoken-consent.js";
 import type { SpeechPriority } from "./speech-queue.js";
@@ -346,8 +347,14 @@ interface VoiceAgentLinkOptions {
   userTurnOpen?: () => boolean;
   /** The voice agent's own notes directory (`$PASEO_HOME/voice/agent-home`). */
   homeDir?: string;
-  /** Scheduling seam for tests. */
+  /**
+   * Nothing is going on in the conversation: the user's turn is closed and no speech is playing
+   * or queued. Session results wait in the inbox until it is (and the voice agent is idle).
+   */
+  conversationQuiet?: () => boolean;
+  /** Scheduling seams for tests. */
   now?: () => number;
+  schedule?: (run: () => void, ms: number) => () => void;
 }
 
 /**
@@ -392,6 +399,11 @@ export class VoiceAgentLink {
   private held: Array<{ event: VoiceAgentNotificationEvent; text: string }> | null = null;
   /** The voice agent's current turn: what it spoke, wrote, and whether it passed work on. */
   private voiceTurn = newVoiceTurn();
+  /** Session results waiting for a quiet moment (operator, 2026-12-01). */
+  private readonly inbox: SessionInbox;
+  private voiceAgentBusy = false;
+  /** The user asked to hear the next result the moment it lands (tell_session notify_when_done). */
+  private tellOnArrival = false;
   /** The user's words awaiting the voice agent's reply, numbered so a stale check can tell. */
   private pendingUserWords: { text: string; seq: number } | null = null;
   private userTurnSeq = 0;
@@ -415,6 +427,14 @@ export class VoiceAgentLink {
     this.home = options.homeDir ? new VoiceAgentHome(options.homeDir) : null;
     this.now = options.now ?? Date.now;
     this.startedAt = this.now();
+    const conversationQuiet = options.conversationQuiet;
+    this.inbox = new SessionInbox({
+      logger: this.logger,
+      quiet: () => !this.voiceAgentBusy && (conversationQuiet?.() ?? true),
+      herald: (items) => this.heraldInbox(items),
+      now: this.now,
+      ...(options.schedule ? { schedule: options.schedule } : {}),
+    });
   }
 
   /** An utterance played to its end. */
@@ -434,7 +454,8 @@ export class VoiceAgentLink {
 
   /** Register the bridge for the voice agent's id before calling start. */
   readonly bridge: VoiceAgentToolBridge = {
-    tellSession: async (message, when) => {
+    tellSession: async (message, when, notifyWhenDone) => {
+      if (notifyWhenDone) this.tellOnArrival = true;
       if (
         this.holdIfUserTurnOpen(`tell_session "${message}" (${when})`, () =>
           this.sendTell(message, when),
@@ -443,6 +464,7 @@ export class VoiceAgentLink {
         return { guidance: HELD_GUIDANCE };
       return this.sendTell(message, when);
     },
+    inboxRead: async (ids) => this.inbox.markRead(ids?.length ? ids : undefined),
     getSessionStatus: () => this.sessionStatus(),
     getSessionActivity: (limit) =>
       this.host.getActivity(this.sessionAgentId, limit ?? DEFAULT_ACTIVITY_ENTRIES),
@@ -667,6 +689,7 @@ export class VoiceAgentLink {
   async dispose(): Promise<void> {
     if (this.disposed) return;
     this.disposed = true;
+    this.inbox.dispose();
     this.unsubscribe();
     if (this.checkTimer) clearTimeout(this.checkTimer);
     const checker = this.checker;
@@ -804,7 +827,10 @@ export class VoiceAgentLink {
     const pending = this.host.getPendingPermissions(this.sessionAgentId).length;
     if (pending) parts.push(`${pending} request${pending === 1 ? "" : "s"} waiting on the user`);
     const result = this.lastResult;
-    if (result) parts.push(`last turn: ${result.verdict}, ${result.headline}`);
+    if (result)
+      parts.push(`last turn: ${result.verdict}, ${result.headline.replace(/[.!?]+$/, "")}`);
+    const unread = this.inbox.unreadCount;
+    if (unread) parts.push(`${unread} unread in your inbox`);
     const line = parts.join("; ");
     return /[.!?]$/.test(line) ? line : `${line}.`;
   }
@@ -924,7 +950,55 @@ export class VoiceAgentLink {
   ): void {
     const result = this.turn.result(params);
     this.lastResult = result;
-    this.notify(event, [lead, formatSessionResult(result), detail].filter(Boolean).join("\n"));
+    this.queueResult(
+      event,
+      result.headline,
+      [lead, formatSessionResult(result), detail].filter(Boolean).join("\n"),
+    );
+  }
+
+  /**
+   * A session result goes to the inbox, not straight into the conversation; the voice agent
+   * hears of it at the next quiet moment. If the user asked to be told the moment it lands, it
+   * goes straight to the voice agent once.
+   */
+  private queueResult(event: VoiceAgentNotificationEvent, headline: string, text: string): void {
+    if (this.disposed) return;
+    if (this.tellOnArrival) {
+      this.tellOnArrival = false;
+      this.logger.info({ event, headline }, "voice_inbox.immediate");
+      this.notify(
+        event,
+        `The user asked to hear this as soon as it landed; tell them now, briefly.\n${text}`,
+      );
+      return;
+    }
+    this.inbox.add(event, headline, text);
+  }
+
+  /** The heads-up turn: name what is waiting and offer it; the content rides the next input. */
+  private heraldInbox(items: InboxItem[]): void {
+    if (this.disposed) return;
+    const lines = items.map((item) => `- [${item.id}] ${item.event}: ${item.headline}`);
+    try {
+      this.host.notify({
+        recipientId: this.voiceAgentId,
+        senderId: this.sessionAgentId,
+        senderTitle: this.sessionTitle,
+        event: "message",
+        text: [
+          `<session-inbox-heads-up>\n${lines.join("\n")}\n</session-inbox-heads-up>`,
+          "New from the session, waiting in your inbox. In one short line, say what came back and ask if they want it now. Don't read it out: it comes with their next words.",
+        ].join("\n"),
+      });
+    } catch (error) {
+      this.logger.warn({ err: error }, "Failed to give the voice agent its inbox heads-up");
+    }
+  }
+
+  /** Unread session results, for the user's next spoken input. */
+  inboxForInput(): string | undefined {
+    return this.inbox.forInput();
   }
 
   private maybeRelayProgress(): void {
@@ -938,7 +1012,11 @@ export class VoiceAgentLink {
     const text = await this.host.getLastAssistantMessage(this.sessionAgentId);
     if (!text || text === this.lastProgressText) return;
     this.lastProgressText = text;
-    this.notify("message", `${PROGRESS_RELAY_LEAD}\n${clip(text, STATUS_REPLY_LIMIT)}`);
+    this.queueResult(
+      "message",
+      "a progress update",
+      `${PROGRESS_RELAY_LEAD}\n${clip(text, STATUS_REPLY_LIMIT)}`,
+    );
   }
 
   /**
@@ -1053,6 +1131,13 @@ export class VoiceAgentLink {
   }
 
   private onVoiceAgentEvent(event: AgentStreamEvent): void {
+    if (event.type === "turn_started") this.voiceAgentBusy = true;
+    if (
+      event.type === "turn_completed" ||
+      event.type === "turn_failed" ||
+      event.type === "turn_canceled"
+    )
+      this.voiceAgentBusy = false;
     this.trackVoiceTurn(event);
     if (event.type !== "permission_requested") return;
     const { request } = event;

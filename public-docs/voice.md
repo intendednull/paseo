@@ -76,8 +76,13 @@ When you turn voice mode on, a separate voice agent answers you while the sessio
 whose chat you are in, does the work. You never wait for the session's turn to end:
 
 - The voice agent forwards requests and corrections to the session agent. You see them in its chat.
-- It tells you when the session finishes, fails, needs permission or asks a question, and nothing
-  more unless you ask ("how's it going?", "what exactly did it change?").
+- You keep talking while the session works; nothing waits on it. When the session finishes or
+  fails, the result waits in the voice agent's inbox. At the next quiet moment it says what came
+  back in a line and asks if you want it now. Say "yes", "later" or ask about it any time. To hear
+  something the moment it's done, say so when you ask ("tell me as soon as it's done").
+- Permission requests and questions from the session come at once, since the session waits on
+  your answer. Beyond that it says nothing unless you ask ("how's it going?", "what exactly did
+  it change?").
 - It reads permission requests and questions to you and passes on your spoken answer.
 - It keeps speech short. Anything you need to read exactly, such as paths, commands, diffs or
   logs, it puts on screen as a "Voice" card in the session's chat. The session agent never sees

@@ -29,7 +29,14 @@ export interface VoiceAgentPermissionAnswer {
  * voice agent implements it; the tools never see the agent manager.
  */
 export interface VoiceAgentToolBridge {
-  tellSession(message: string, when: VoiceAgentTellBehavior): Promise<{ guidance: string }>;
+  /** `notifyWhenDone`: the user asked to hear the result the moment it lands. */
+  tellSession(
+    message: string,
+    when: VoiceAgentTellBehavior,
+    notifyWhenDone?: boolean,
+  ): Promise<{ guidance: string }>;
+  /** Mark session results in the inbox as told (no ids: all). */
+  inboxRead(ids?: number[]): Promise<{ read: number; left: number }>;
   getSessionStatus(): Promise<Record<string, unknown>>;
   getSessionActivity(limit?: number): Promise<string>;
   answerPermission(answer: VoiceAgentPermissionAnswer): Promise<{ ok: boolean; message: string }>;
