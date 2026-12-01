@@ -537,6 +537,9 @@ describe("VoiceAgentLink", () => {
       },
       said("Done."),
     );
+    // Staying silent is a choice: a bare silence marker is not read out.
+    turn(said("(silent)"));
+    turn(said("[No reply]"));
     expect(spoken).toEqual(["Just one line. Want it on screen?"]);
   });
 
