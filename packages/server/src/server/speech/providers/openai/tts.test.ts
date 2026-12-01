@@ -76,7 +76,7 @@ describe("OpenAITTS", () => {
     expect(speechCreateMock.mock.calls[1]?.[0]).not.toHaveProperty("instructions");
   });
 
-  test("reads the model's direction caps from <baseUrl>/models, and none from anything else", async () => {
+  test("reads the model's direction caps and start buffer from <baseUrl>/models, and none from anything else", async () => {
     let requests = 0;
     const server = createServer((request, response) => {
       requests += 1;
@@ -88,6 +88,7 @@ describe("OpenAITTS", () => {
             {
               id: "higgs",
               object: "model",
+              voxswap: { task: "tts", prebuffer_ms: 1000 },
               direction: {
                 open: "<|",
                 close: "|>",
@@ -111,9 +112,11 @@ describe("OpenAITTS", () => {
         categories: { emotion: { values: ["happy"], placement: "sentence_start" } },
       });
       await higgs.directionCaps(); // cached
+      expect(await higgs.startBufferSeconds()).toBe(1);
       expect(requests).toBe(1);
       const sohee = new OpenAITTS({ apiKey: "k", baseUrl, model: "sohee" }, logger);
       expect(await sohee.directionCaps()).toBeNull();
+      expect(await sohee.startBufferSeconds()).toBeNull();
       const openai = new OpenAITTS({ apiKey: "k" }, logger);
       expect(await openai.directionCaps()).toBeNull();
     } finally {

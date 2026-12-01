@@ -146,6 +146,8 @@ interface StreamingPlaybackGroup {
   ackedChunkIds: Set<string>;
   /** When the first chunk arrived, for the prebuffer's wait limit. */
   firstChunkAt: number;
+  /** The daemon's start buffer for this reply (it keeps a started reply fed); null: our own. */
+  startAfterSeconds: number | null;
   prebufferTimer: ReturnType<typeof setTimeout> | null;
   /** Per-chunk arrival, start and end (ms from the first chunk), for the playback report. */
   timeline: PlaybackTimeline["chunks"];
@@ -432,7 +434,9 @@ export function createVoiceRuntime(deps: VoiceRuntimeDeps): VoiceRuntime {
       if (rate === null) return true;
       seconds += chunk.source.size / 2 / rate;
     }
-    if (seconds >= (deps.playbackPrebufferSeconds ?? PLAYBACK_PREBUFFER_SECONDS)) return true;
+    const needed =
+      group.startAfterSeconds ?? deps.playbackPrebufferSeconds ?? PLAYBACK_PREBUFFER_SECONDS;
+    if (seconds >= needed - 1e-6) return true;
     if (!group.prebufferTimer) {
       group.prebufferTimer = setTimeout(() => {
         group.prebufferTimer = null;
@@ -813,6 +817,7 @@ export function createVoiceRuntime(deps: VoiceRuntimeDeps): VoiceRuntime {
           started: false,
           ackedChunkIds: new Set(),
           firstChunkAt: Date.now(),
+          startAfterSeconds: null,
           prebufferTimer: null,
           timeline: [],
           underrunsAtStart: null,
@@ -838,6 +843,8 @@ export function createVoiceRuntime(deps: VoiceRuntimeDeps): VoiceRuntime {
       if (payload.isLastChunk) {
         group.finalChunkIndex = chunkIndex;
       }
+      if (typeof payload.startAfterSeconds === "number")
+        group.startAfterSeconds = payload.startAfterSeconds;
 
       void processPlaybackQueue(serverId);
     },

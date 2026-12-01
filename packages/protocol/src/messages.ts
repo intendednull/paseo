@@ -3941,6 +3941,9 @@ export const AudioOutputMessageSchema = z.object({
     groupId: z.string().optional(), // Logical utterance id
     chunkIndex: z.number().int().nonnegative().optional(),
     isLastChunk: z.boolean().optional(),
+    // On a reply's first chunk: start playing once this much is buffered (the daemon keeps a
+    // started reply fed). Absent: the client's own prebuffer.
+    startAfterSeconds: z.number().positive().optional(),
   }),
 });
 

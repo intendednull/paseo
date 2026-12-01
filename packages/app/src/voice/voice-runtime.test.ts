@@ -209,6 +209,22 @@ describe("voice runtime", () => {
     await vi.waitFor(() => expect(engine.play).toHaveBeenCalledTimes(1));
   });
 
+  it("starts on the first chunk when the daemon announces its start buffer", async () => {
+    const adapter = createSessionAdapter();
+    const engine = createAudioEngineMock();
+    vi.mocked(engine.play).mockImplementation(() => new Promise<number>(() => {}));
+    const { runtime } = createRuntime({ engine, playbackPrebufferSeconds: 1.2 });
+    runtime.registerSession(adapter);
+    await runtime.startVoice("server-1", "agent-1");
+    vi.mocked(engine.play).mockClear();
+    runtime.handleAudioOutput("server-1", {
+      ...createAudioPayload({ id: "c0", groupId: "g", chunkIndex: 0, isLastChunk: false }),
+      audio: Buffer.alloc(48000).toString("base64"), // 1 s at 24 kHz
+      startAfterSeconds: 1,
+    });
+    await vi.waitFor(() => expect(engine.play).toHaveBeenCalledTimes(1));
+  });
+
   it("reports what it played for a finished reply, with the underruns during it", async () => {
     const adapter = { ...createSessionAdapter(), reportPlayback: vi.fn() };
     const engine = { ...createAudioEngineMock(), playbackStats: vi.fn() };

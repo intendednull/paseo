@@ -54,16 +54,16 @@ export class OpenAITTS implements TextToSpeechProvider {
     return this.config;
   }
 
-  private directionCache: { at: number; caps: DirectionCaps | null } | null = null;
+  private modelCache: { at: number; entry: Record<string, unknown> | null } | null = null;
 
   /**
-   * The model's direction caps from `<baseUrl>/models` (voxswap adds `direction` to a model that
-   * takes inline delivery tags). OpenAI itself and any failure mean none.
+   * The model's `<baseUrl>/models` entry, where voxswap declares what the model takes (direction
+   * caps, start buffer). OpenAI itself and any failure mean none.
    */
-  public async directionCaps(): Promise<DirectionCaps | null> {
-    const cached = this.directionCache;
-    if (cached && Date.now() - cached.at < DIRECTION_CAPS_TTL_MS) return cached.caps;
-    let caps: DirectionCaps | null = null;
+  private async modelEntry(): Promise<Record<string, unknown> | null> {
+    const cached = this.modelCache;
+    if (cached && Date.now() - cached.at < DIRECTION_CAPS_TTL_MS) return cached.entry;
+    let entry: Record<string, unknown> | null = null;
     if (this.config.baseUrl) {
       try {
         const response = await fetch(`${this.config.baseUrl.replace(/\/+$/, "")}/models`, {
@@ -72,15 +72,26 @@ export class OpenAITTS implements TextToSpeechProvider {
         });
         if (response.ok) {
           const body = (await response.json()) as { data?: Array<Record<string, unknown>> };
-          const entry = body.data?.find((model) => model.id === this.config.model);
-          caps = parseDirectionCaps(entry?.direction);
+          entry = body.data?.find((model) => model.id === this.config.model) ?? null;
         }
       } catch (error) {
-        this.logger.debug({ err: error }, "TTS direction caps unavailable");
+        this.logger.debug({ err: error }, "TTS model entry unavailable");
       }
     }
-    this.directionCache = { at: Date.now(), caps };
-    return caps;
+    this.modelCache = { at: Date.now(), entry };
+    return entry;
+  }
+
+  /** The inline delivery tags the model takes (voxswap's `direction`), or null. */
+  public async directionCaps(): Promise<DirectionCaps | null> {
+    return parseDirectionCaps((await this.modelEntry())?.direction);
+  }
+
+  /** voxswap's `voxswap.prebuffer_ms`: audio to buffer before playback starts, or null. */
+  public async startBufferSeconds(): Promise<number | null> {
+    const voxswap = (await this.modelEntry())?.voxswap as { prebuffer_ms?: unknown } | undefined;
+    const ms = voxswap?.prebuffer_ms;
+    return typeof ms === "number" && Number.isFinite(ms) && ms > 0 ? ms / 1000 : null;
   }
 
   public async synthesizeSpeech(
