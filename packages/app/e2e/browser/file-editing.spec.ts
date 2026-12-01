@@ -57,6 +57,43 @@ async function openWorkspaceFile(page: Page, filename: string): Promise<void> {
   await expectFileTabOpen(page, filename);
 }
 
+/** The audio element's duration once loaded; -1 if it failed to load. */
+function audioDuration(audio: Locator): Promise<number> {
+  return audio.evaluate((el: HTMLAudioElement) => (el.error ? -1 : el.duration));
+}
+
+/** The image's decoded width (0 until it loads). */
+function imageWidth(image: Locator): Promise<number> {
+  return image.evaluate((el: HTMLImageElement) => el.naturalWidth);
+}
+
+/** A 1x1 transparent PNG. */
+const DOT_PNG_BASE64 =
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
+
+/** 0.2 s of a 440 Hz tone, 8 kHz mono 16-bit PCM WAV. */
+function toneWav(): Buffer {
+  const rate = 8000;
+  const samples = rate / 5;
+  const data = Buffer.alloc(samples * 2);
+  for (let i = 0; i < samples; i += 1)
+    data.writeInt16LE(Math.round(8000 * Math.sin((2 * Math.PI * 440 * i) / rate)), i * 2);
+  const header = Buffer.alloc(44);
+  header.write("RIFF", 0);
+  header.writeUInt32LE(36 + data.length, 4);
+  header.write("WAVEfmt ", 8);
+  header.writeUInt32LE(16, 16);
+  header.writeUInt16LE(1, 20);
+  header.writeUInt16LE(1, 22);
+  header.writeUInt32LE(rate, 24);
+  header.writeUInt32LE(rate * 2, 28);
+  header.writeUInt16LE(2, 32);
+  header.writeUInt16LE(16, 34);
+  header.write("data", 36);
+  header.writeUInt32LE(data.length, 40);
+  return Buffer.concat([header, data]);
+}
+
 function htmlPreview(page: Page) {
   return {
     host: page.getByTestId("file-html-preview"),
@@ -869,6 +906,48 @@ test.describe("CodeMirror workspace file editing", () => {
     await expect(preview.host).toBeHidden();
     await selectFileView(page, "Preview");
     await expect(preview.host).toBeVisible();
+  });
+
+  test("an HTML page plays media and shows images that sit next to it", async ({
+    page,
+    withWorkspace,
+  }) => {
+    test.setTimeout(90_000);
+    const workspace = await withWorkspace({ prefix: "file-editing-html-media-" });
+    const dir = path.join(workspace.repoPath, "artifact");
+    await mkdir(path.join(dir, "audio"), { recursive: true });
+    await mkdir(path.join(dir, "img"), { recursive: true });
+    await writeFile(path.join(dir, "audio", "tone.wav"), toneWav());
+    await writeFile(path.join(dir, "img", "dot.png"), Buffer.from(DOT_PNG_BASE64, "base64"));
+    await writeFile(path.join(workspace.repoPath, "secret.txt"), "outside the artifact");
+    await writeFile(
+      path.join(dir, "index.html"),
+      [
+        "<!doctype html><html><body><h1>Compare</h1>",
+        "<audio controls src='audio/tone.wav'></audio>",
+        '<img alt="dot" src="./img/dot.png">',
+        '<img alt="outside" src="../secret.txt">',
+        "</body></html>",
+      ].join(""),
+    );
+    await workspace.navigateTo();
+    const tree = page.getByTestId("file-explorer-tree-scroll");
+    if (!(await tree.isVisible())) await openFileExplorer(page);
+    await expandFolder(page, "artifact");
+    await openFileFromExplorer(page, "index.html");
+    await expectFileTabOpen(page, "artifact/index.html");
+
+    const preview = htmlPreview(page);
+    await expect(preview.document.getByRole("heading", { name: "Compare" })).toBeVisible();
+    const audio = preview.document.locator("audio");
+    await expect.poll(() => audioDuration(audio), { timeout: 15_000 }).toBeGreaterThan(0);
+    const dot = preview.document.getByRole("img", { name: "dot" });
+    await expect.poll(() => imageWidth(dot)).toBe(1);
+    // A path outside the page's own directory is never read.
+    await expect(preview.document.getByRole("img", { name: "outside" })).toHaveAttribute(
+      "src",
+      "../secret.txt",
+    );
   });
 
   test("shows the changed HTML page after the file changes on disk while Source shows", async ({

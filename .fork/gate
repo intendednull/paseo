@@ -47,6 +47,6 @@ npm run typecheck --workspace=@getpaseo/server --workspace=@getpaseo/client --wo
   src/runtime/host-runtime.test.ts src/audio/audio-engine.web.test.ts \
   src/voice/voice-runtime.test.ts src/composer/input/state.test.ts \
   src/audio/play-audio.test.ts src/audio/playback.test.ts src/audio/native-audio-engine.test.ts \
-  src/components/live-caption)
+  src/components/live-caption src/file-panels/html-preview-resources.test.ts)
 npm run test --workspace=@getpaseo/desktop
 '

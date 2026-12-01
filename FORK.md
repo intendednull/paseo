@@ -104,6 +104,7 @@ The commit trailers are authoritative; this is the summary.
 | fix(voice): a late streaming final falls back to the latest partial        | upstream keeps the words when a streaming final is late               |
 | feat(voice): session results wait in the voice agent's inbox               | upstream's voice agent queues session results instead of pushing them |
 | feat(voice): a Voice tab with the conversation and the voice agent's cards | upstream ships a voice conversation view                              |
+| fix(app): an HTML preview loads the media and images next to it            | upstream's HTML preview resolves files next to the page               |
 | feat(voice): voice lock: act only on the operator's voice                  | upstream verifies the speaker before acting on voice input            |
 
 ## Branches
