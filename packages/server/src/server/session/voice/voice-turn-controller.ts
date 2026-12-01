@@ -14,10 +14,13 @@ import { TurnEndDecider, type TurnDeciderSettings, type TurnSignal } from "./tur
 
 const VOICE_FINAL_TRANSCRIPT_TIMEOUT_MS = 10_000;
 /**
- * A streaming STT's finals arrive about 0.2 s after a commit, so a stale one is given at most this
- * long (LiveKit study #10). A batch STT keeps 10 s: a long clip can take seconds to transcribe.
+ * A streaming STT's finals arrive about 0.1 s after a commit; this bounds a stale one (LiveKit
+ * study #10). Under machine load a long turn's final took over 1.5 s (2026-12-01), so it is 3 s,
+ * and a turn that still has none takes its latest partial. A batch STT keeps 10 s: a long clip
+ * can take seconds to transcribe.
  */
-const STREAMING_FINAL_TRANSCRIPT_TIMEOUT_MS = 1500;
+const STREAMING_FINAL_TRANSCRIPT_TIMEOUT_MS = 3000;
+const MAX_REMEMBERED_PARTIALS = 16;
 
 /** A streaming STT session that also reports per-frame end-of-turn signals. */
 interface TurnSignalSource {
@@ -261,6 +264,24 @@ export function createVoiceTurnController(params: {
     };
   }
 
+  /**
+   * A committed segment whose final has not come takes its latest partial. A busy STT worker can
+   * take longer than the final wait; dropping the words then made the user repeat a 30 s turn
+   * after "didn't catch that" (2026-12-01). A late final for a fired turn is ignored.
+   */
+  function fillMissingFinalsFromPartials(turn: FinalizingVoiceTurn): number {
+    let filled = 0;
+    for (const segmentId of turn.committedSegmentIds) {
+      if (turn.finalTranscriptSegmentIds.has(segmentId)) continue;
+      const partial = latestPartialBySegmentId.get(segmentId);
+      if (!partial) continue;
+      turn.transcriptsBySegmentId.set(segmentId, partial);
+      turn.finalTranscriptSegmentIds.add(segmentId);
+      filled += 1;
+    }
+    return filled;
+  }
+
   function fireFinalTranscript(turn: FinalizingVoiceTurn, reason: "complete" | "timeout"): void {
     if (turn.fired || currentFinalizingTurn?.turnId !== turn.turnId) {
       return;
@@ -270,13 +291,17 @@ export function createVoiceTurnController(params: {
     clearTimeout(turn.timeout);
     currentFinalizingTurn = null;
 
+    const receivedFinals = turn.finalTranscriptSegmentIds.size;
+    const fromPartials = reason === "timeout" ? fillMissingFinalsFromPartials(turn) : 0;
+    for (const segmentId of turn.committedSegmentIds) latestPartialBySegmentId.delete(segmentId);
     const finalTranscript = assembleFinalTranscript(turn);
     if (reason === "timeout") {
       params.logger.warn(
         {
           turnId: turn.turnId,
           committedSegments: turn.committedSegmentIds.length,
-          receivedFinals: turn.finalTranscriptSegmentIds.size,
+          receivedFinals,
+          fromPartials,
           timeoutMs: finalTranscriptTimeoutMs(),
           transcriptLength: finalTranscript.transcript.length,
         },
@@ -383,8 +408,17 @@ export function createVoiceTurnController(params: {
 
   function handleSttTranscript(event: StreamingTranscriptionEvent): void {
     if (event.isFinal) {
+      latestPartialBySegmentId.delete(event.segmentId);
       handleFinalSttTranscript(event);
       return;
+    }
+    if (event.transcript.trim()) {
+      latestPartialBySegmentId.set(event.segmentId, event.transcript.trim());
+      // Bounded: segments that never commit (noise) must not pile up.
+      if (latestPartialBySegmentId.size > MAX_REMEMBERED_PARTIALS) {
+        const oldest = latestPartialBySegmentId.keys().next().value;
+        if (oldest !== undefined) latestPartialBySegmentId.delete(oldest);
+      }
     }
 
     handlePartialSttTranscript(event);
@@ -395,6 +429,9 @@ export function createVoiceTurnController(params: {
       ? STREAMING_FINAL_TRANSCRIPT_TIMEOUT_MS
       : VOICE_FINAL_TRANSCRIPT_TIMEOUT_MS;
   }
+
+  /** The latest partial per segment, for a final that does not come in time. */
+  const latestPartialBySegmentId = new Map<string, string>();
 
   /** Finals of this turn's earlier segments, so the caption covers the whole turn. */
   let captionFinals: string[] = [];
