@@ -26,3 +26,16 @@ describe("buildVoiceAgentSystemPrompt", () => {
     );
   });
 });
+
+describe("reply style", () => {
+  test("brief and detailed add their rule; normal adds nothing", () => {
+    const normal = buildVoiceAgentSystemPrompt({ sessionTitle: "Fix" });
+    expect(buildVoiceAgentSystemPrompt({ sessionTitle: "Fix", replyStyle: "normal" })).toBe(normal);
+    expect(buildVoiceAgentSystemPrompt({ sessionTitle: "Fix", replyStyle: "brief" })).toContain(
+      "The operator chose brief replies",
+    );
+    expect(buildVoiceAgentSystemPrompt({ sessionTitle: "Fix", replyStyle: "detailed" })).toContain(
+      "The operator chose detailed replies",
+    );
+  });
+});

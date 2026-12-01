@@ -2,6 +2,8 @@ import type {
   LocalSpeechModel,
   SpeechSettings,
   SpeechSettingsPatch,
+  VoiceCapabilities,
+  VoiceTtsModel,
 } from "@getpaseo/protocol/speech/rpc-schemas";
 
 // What the Voice page needs to know about speech providers and models, kept free of React
@@ -237,4 +239,139 @@ export function formatLanguages(input: {
 function languageNames(locale: string): Intl.DisplayNames | null {
   if (typeof Intl.DisplayNames !== "function") return null;
   return new Intl.DisplayNames([locale], { type: "language" });
+}
+
+// Voice behaviour: the settings that tune voice mode's stages. Each row applies only when the
+// host declares the stage it tunes (VoiceCapabilities), so the page hides the rest.
+
+export type VoiceToggleId = "voiceLock" | "turnDecider" | "operatorTone" | "shortSpeech";
+export type VoiceBargeIn = NonNullable<SpeechSettings["voiceMode"]["bargeIn"]>;
+export type VoiceReplyStyle = NonNullable<
+  NonNullable<SpeechSettings["voiceMode"]["agent"]>["replyStyle"]
+>;
+
+export const VOICE_TOGGLES: readonly VoiceToggleId[] = [
+  "voiceLock",
+  "turnDecider",
+  "operatorTone",
+  "shortSpeech",
+];
+export const VOICE_BARGE_IN_MODES: readonly VoiceBargeIn[] = ["soft", "hard"];
+export const VOICE_REPLY_STYLES: readonly VoiceReplyStyle[] = ["brief", "normal", "detailed"];
+
+const VOICE_TOGGLE_DEFAULTS: Record<VoiceToggleId, boolean> = {
+  voiceLock: false,
+  turnDecider: false,
+  operatorTone: false,
+  shortSpeech: true,
+};
+
+export interface VoiceBehaviour {
+  toggles: Record<VoiceToggleId, boolean>;
+  bargeIn: VoiceBargeIn;
+  replyStyle: VoiceReplyStyle;
+}
+
+/** The behaviour the host runs with, filling in the defaults for keys it leaves out. */
+export function resolveVoiceBehaviour(voiceMode: SpeechSettings["voiceMode"]): VoiceBehaviour {
+  const toggle = (id: VoiceToggleId) => voiceMode[id]?.enabled ?? VOICE_TOGGLE_DEFAULTS[id];
+  return {
+    toggles: {
+      voiceLock: toggle("voiceLock"),
+      turnDecider: toggle("turnDecider"),
+      operatorTone: toggle("operatorTone"),
+      shortSpeech: toggle("shortSpeech"),
+    },
+    bargeIn: voiceMode.bargeIn ?? "soft",
+    replyStyle: voiceMode.agent?.replyStyle ?? "normal",
+  };
+}
+
+export interface VoiceBehaviourRows {
+  /** TTS model picker; lists the models the OpenAI-compatible provider declares. */
+  ttsModel: boolean;
+  toggles: Record<VoiceToggleId, boolean>;
+  bargeIn: boolean;
+  replyStyle: boolean;
+}
+
+/**
+ * Which behaviour rows apply. `capabilities` is null while they load or when the read failed;
+ * rows that depend on a declared stage stay hidden then.
+ */
+export function getVoiceBehaviourRows(input: {
+  voiceMode: SpeechSettings["voiceMode"];
+  capabilities: VoiceCapabilities | null;
+}): VoiceBehaviourRows {
+  const { voiceMode, capabilities } = input;
+  const signals = capabilities?.stt?.signals;
+  return {
+    ttsModel: voiceMode.tts.provider === "openai" && (capabilities?.tts?.models.length ?? 0) > 0,
+    toggles: {
+      voiceLock: signals?.speaker === true,
+      turnDecider: signals?.turn === true,
+      operatorTone: signals?.tone === true,
+      shortSpeech: capabilities?.shortSpeech === true,
+    },
+    bargeIn: true,
+    replyStyle: voiceMode.agent?.enabled === true,
+  };
+}
+
+/** The config path the daemon names in `envOverrides` for a behaviour setting. */
+export function voiceBehaviourFieldPath(field: VoiceToggleId | "bargeIn" | "replyStyle"): string {
+  switch (field) {
+    case "bargeIn":
+      return "features.voiceMode.bargeIn";
+    case "replyStyle":
+      return "features.voiceMode.agent.replyStyle";
+    default:
+      return `features.voiceMode.${field}.enabled`;
+  }
+}
+
+export interface TtsModelOption extends SpeechModelOption {
+  description?: string;
+}
+
+/** The declared TTS models, plus the saved one if the provider no longer declares it. */
+export function buildTtsModelOptions(
+  models: readonly VoiceTtsModel[],
+  selected: string | undefined,
+): TtsModelOption[] {
+  const options: TtsModelOption[] = models.map((model) => ({
+    value: model.id,
+    label: model.id,
+    ...(model.defaultVoice ? { description: model.defaultVoice } : {}),
+  }));
+  return selected ? withSelected(options, selected) : options;
+}
+
+export function buildTtsModelPatch(model: VoiceTtsModel): SpeechSettingsPatch {
+  return {
+    voiceMode: {
+      tts: {
+        provider: "openai",
+        model: model.id,
+        ...(model.defaultVoice ? { voice: model.defaultVoice } : {}),
+      },
+    },
+  };
+}
+
+export function buildVoiceTogglePatch(id: VoiceToggleId, enabled: boolean): SpeechSettingsPatch {
+  return { voiceMode: { [id]: { enabled } } };
+}
+
+export function buildBargeInPatch(bargeIn: VoiceBargeIn): SpeechSettingsPatch {
+  return { voiceMode: { bargeIn } };
+}
+
+export function buildReplyStylePatch(replyStyle: VoiceReplyStyle): SpeechSettingsPatch {
+  return { voiceMode: { agent: { replyStyle } } };
+}
+
+/** A voice-mode provider change can change what the host declares, so capabilities re-read. */
+export function patchChangesVoiceProviders(patch: SpeechSettingsPatch): boolean {
+  return Boolean(patch.voiceMode?.stt || patch.voiceMode?.tts);
 }

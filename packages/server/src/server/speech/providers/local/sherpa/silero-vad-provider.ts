@@ -41,6 +41,7 @@ export async function ensureSileroVadModel(modelsDir: string, logger: Logger): P
 
 export class SherpaSileroTurnDetectionProvider implements TurnDetectionProvider {
   public readonly id = "local" as const;
+  public readonly reportsOnsetDuration = true;
 
   private readonly config: SherpaSileroVadSessionConfig;
   private readonly logger: Logger;

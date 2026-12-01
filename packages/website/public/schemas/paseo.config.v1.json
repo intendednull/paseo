@@ -855,6 +855,10 @@
                 "delegationCheckModel": {
                   "type": "string",
                   "minLength": 1
+                },
+                "replyStyle": {
+                  "type": "string",
+                  "enum": ["brief", "normal", "detailed"]
                 }
               },
               "additionalProperties": false
@@ -923,6 +927,19 @@
                 }
               },
               "additionalProperties": false
+            },
+            "shortSpeech": {
+              "type": "object",
+              "properties": {
+                "enabled": {
+                  "type": "boolean"
+                }
+              },
+              "additionalProperties": false
+            },
+            "bargeIn": {
+              "type": "string",
+              "enum": ["soft", "hard"]
             },
             "stt": {
               "oneOf": [

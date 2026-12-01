@@ -1526,6 +1526,10 @@ interface BinaryFileTransferState extends PendingBinaryFileRead {
 }
 
 type RpcWaitResult<T> = { kind: "ok"; value: T } | { kind: "error"; error: DaemonRpcError };
+type VoiceCapabilitiesPayload = Extract<
+  SessionOutboundMessage,
+  { type: "voice.capabilities.response" }
+>["payload"];
 type GetDaemonConfigResponse = Extract<
   SessionOutboundMessage,
   { type: "get_daemon_config_response" }
@@ -7373,6 +7377,19 @@ export class DaemonClientCore {
     return this.sendCorrelatedSessionRequest({
       message: { type: "daemon.tailscale.set.request", enabled, confirmed },
       responseType: "daemon.tailscale.set.response",
+    });
+  }
+
+  /** What the host's voice providers declare (TTS models, STT side models, short speech). */
+  async getVoiceCapabilities(requestId?: string): Promise<VoiceCapabilitiesPayload> {
+    if (!this.lastServerInfoMessage) throw new DaemonConnectionError("Transport not connected");
+    if (this.lastServerInfoMessage?.features?.voiceCapabilities !== true) {
+      throw new Error("Update the host to read its voice capabilities.");
+    }
+    return this.sendCorrelatedSessionRequest({
+      requestId,
+      message: { type: "voice.capabilities.request" },
+      responseType: "voice.capabilities.response",
     });
   }
 

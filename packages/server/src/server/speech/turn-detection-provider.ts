@@ -40,5 +40,7 @@ export interface TurnDetectionSession {
 
 export interface TurnDetectionProvider {
   id: "openai" | "local" | (string & {});
+  /** Its sessions report `durationMs` on `speech_onset_dropped` (short speech can run). */
+  readonly reportsOnsetDuration?: boolean;
   createSession(params: { logger: pino.Logger }): TurnDetectionSession;
 }

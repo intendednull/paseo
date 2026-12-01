@@ -177,4 +177,15 @@ export interface TextToSpeechProvider {
   directionCaps?(): Promise<DirectionCaps | null>;
   /** Audio the model needs buffered before playback starts (voxswap `prebuffer_ms`); null: unknown. */
   startBufferSeconds?(): Promise<number | null>;
+  /** The speech models the provider declares, for a voice picker; null: it declares none. */
+  listModels?(): Promise<TtsModelInfo[] | null>;
+}
+
+export interface TtsModelInfo {
+  id: string;
+  defaultVoice?: string;
+  /** Takes inline delivery tags. */
+  direction: boolean;
+  /** Takes a style instruction. */
+  instructions: boolean;
 }

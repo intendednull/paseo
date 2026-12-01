@@ -6,6 +6,7 @@ import {
   SpeechTtsConfigSchema,
   type PersistedConfig,
 } from "../persisted-config.js";
+import { resolveVoiceLayerSettings } from "../voice-layer-settings.js";
 import { resolveRequestedSpeechProviders, resolveSpeechConfig } from "./speech-config-resolver.js";
 import type { SpeechService } from "./speech-runtime.js";
 import { LocalSttModelIdSchema, LocalTtsModelIdSchema } from "./providers/local/models.js";
@@ -26,6 +27,11 @@ export function createSpeechSettingsOwner(params: {
   paseoHome: string;
   env: NodeJS.ProcessEnv;
   speechService: Pick<SpeechService, "reconfigure">;
+  /**
+   * The voice layer's settings (voice agent, decider, lock, tone, behaviour) changed: hand them
+   * to the running server so they apply without a restart.
+   */
+  applyVoiceLayer?: (settings: ReturnType<typeof resolveVoiceLayerSettings>) => void;
 }): SpeechSettingsOwner {
   const { paseoHome, env, speechService } = params;
   return {
@@ -33,6 +39,7 @@ export function createSpeechSettingsOwner(params: {
     apply: (persisted) => {
       const resolved = resolveSpeechConfig({ paseoHome, env, persisted });
       speechService.reconfigure({ openaiConfig: resolved.openai, speechConfig: resolved.speech });
+      params.applyVoiceLayer?.(resolveVoiceLayerSettings(persisted));
     },
   };
 }
@@ -100,6 +107,7 @@ export function readSpeechSettings(persisted: PersistedConfig, env: NodeJS.Proce
     };
   }
 
+  const layer = resolveVoiceLayerSettings(persisted);
   return {
     features: {
       dictation: {
@@ -140,6 +148,16 @@ export function readSpeechSettings(persisted: PersistedConfig, env: NodeJS.Proce
           "PASEO_VOICE_TTS_PROVIDER",
           "PASEO_VOICE_LOCAL_TTS_MODEL",
         ),
+        // How voice mode behaves, resolved with defaults (voice settings).
+        voiceLock: { enabled: layer.voiceLock.voiceMode.enabled },
+        turnDecider: { enabled: layer.turnDecider.enabled },
+        operatorTone: { enabled: layer.operatorTone.enabled },
+        shortSpeech: { enabled: layer.voiceBehaviour.shortSpeech },
+        bargeIn: layer.voiceBehaviour.softBargeIn ? "soft" : "hard",
+        agent: {
+          enabled: layer.voiceAgent.enabled,
+          replyStyle: layer.voiceAgent.replyStyle ?? "normal",
+        },
       },
     },
     envOverrides,
@@ -188,15 +206,34 @@ export function mergeSpeechSettingsPatch(
     if (stt) next.stt = mergeSite(features.dictation?.stt, stt, "stt");
     features.dictation = PersistedConfigSchema.shape.features.unwrap().shape.dictation.parse(next);
   }
-  if (patch.voiceMode) {
-    const { stt, tts, llm, turnDetection, ...rest } = patch.voiceMode;
-    const next = mergeFields(features.voiceMode, rest);
-    if (stt) next.stt = mergeSite(features.voiceMode?.stt, stt, "stt");
-    if (tts) next.tts = mergeSite(features.voiceMode?.tts, tts, "tts");
-    if (llm) next.llm = mergeFields(features.voiceMode?.llm, llm);
-    if (turnDetection)
-      next.turnDetection = mergeFields(features.voiceMode?.turnDetection, turnDetection);
-    features.voiceMode = PersistedConfigSchema.shape.features.unwrap().shape.voiceMode.parse(next);
-  }
+  if (patch.voiceMode)
+    features.voiceMode = mergeVoiceModePatch(features.voiceMode, patch.voiceMode);
   return { ...persisted, features };
+}
+
+function mergeVoiceModePatch(
+  current: NonNullable<PersistedConfig["features"]>["voiceMode"],
+  patch: NonNullable<SpeechSettingsPatch["voiceMode"]>,
+) {
+  const {
+    stt,
+    tts,
+    llm,
+    turnDetection,
+    voiceLock,
+    turnDecider,
+    operatorTone,
+    shortSpeech,
+    agent,
+    ...rest
+  } = patch;
+  const next = mergeFields(current, rest);
+  if (stt) next.stt = mergeSite(current?.stt, stt, "stt");
+  if (tts) next.tts = mergeSite(current?.tts, tts, "tts");
+  // Nested settings keep their other fields (a lock's waitMs, the agent's model).
+  const nested = { llm, turnDetection, voiceLock, turnDecider, operatorTone, shortSpeech, agent };
+  for (const [key, value] of Object.entries(nested)) {
+    if (value) next[key] = mergeFields(current?.[key as keyof typeof nested], value);
+  }
+  return PersistedConfigSchema.shape.features.unwrap().shape.voiceMode.parse(next);
 }
