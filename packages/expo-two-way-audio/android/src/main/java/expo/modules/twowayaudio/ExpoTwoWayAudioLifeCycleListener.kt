@@ -6,13 +6,14 @@ import expo.modules.core.interfaces.ReactActivityLifecycleListener
 class ExpoTwoWayAudioLifeCycleListener : ReactActivityLifecycleListener {
     override fun onPause(activity: Activity?) {
         super.onPause(activity)
-        // At the moment background audio recording and playback is not supported
+        // Background audio runs only while a voice call's foreground service holds the mic.
+        if (ExpoTwoWayAudioModule.keepRunningInBackground) return
         ExpoTwoWayAudioModule.audioEngine?.pauseRecordingAndPlayer()
     }
 
     override fun onResume(activity: Activity?) {
         super.onResume(activity)
-        // At the moment background audio recording and playback is not supported
+        if (ExpoTwoWayAudioModule.keepRunningInBackground) return
         ExpoTwoWayAudioModule.audioEngine?.resumeRecordingAndPlayer()
     }
 }

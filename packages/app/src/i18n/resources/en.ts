@@ -169,6 +169,12 @@ export const en = {
       dictation: "Dictation",
       interruptBeforeVoice: "Interrupt the agent before starting voice mode",
       call: {
+        untitled: "Voice call",
+        ongoing: "Voice call",
+        muted: "Voice call · muted",
+        mute: "Mute",
+        unmute: "Unmute",
+        hangUp: "Hang up",
         moveTitle: "Move the voice call?",
         moveMessage: "Voice is on a call with another session. Move the call to this one?",
         moveConfirm: "Move call",

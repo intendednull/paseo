@@ -172,6 +172,12 @@ export const es: TranslationResources = {
       dictation: "Dictado",
       interruptBeforeVoice: "Interrumpir al agente antes de iniciar el modo de voz.",
       call: {
+        untitled: "Llamada de voz",
+        ongoing: "Llamada de voz",
+        muted: "Llamada de voz · silenciada",
+        mute: "Silenciar",
+        unmute: "Activar micrófono",
+        hangUp: "Colgar",
         moveTitle: "¿Mover la llamada de voz?",
         moveMessage: "La voz está en una llamada con otra sesión. ¿Mover la llamada a esta?",
         moveConfirm: "Mover llamada",
