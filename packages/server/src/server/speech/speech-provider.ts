@@ -1,3 +1,4 @@
+import type { DirectionCaps } from "./direction-caps.js";
 import type pino from "pino";
 import type { Readable } from "node:stream";
 
@@ -111,4 +112,6 @@ export interface TextToSpeechProvider {
    * `instructions`; voxswap maps it to Qwen3-TTS `instruct`). Others ignore it.
    */
   synthesizeSpeech(text: string, options?: { instructions?: string }): Promise<SpeechStreamResult>;
+  /** The inline delivery tags the model understands; absent or null: none (tags are stripped). */
+  directionCaps?(): Promise<DirectionCaps | null>;
 }

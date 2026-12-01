@@ -28,7 +28,31 @@ const MAX_TOTAL_BYTES = 256 * 1024;
 const MAX_FILES = 200;
 const MAX_HISTORY = 100;
 /** What is loaded into every spoken input, per file. */
-export const LOADED_FILE_CAP = 2048;
+export const LOADED_FILE_CAP = 4096;
+
+/**
+ * Delivery tag defaults for a directable voice (operator, 2026-12-01: tune direction through this
+ * file). The three switch lines are enforced in code (directed-text.ts `parseDirectionPolicy`); the
+ * rest guides the voice agent. Matches the operator's personality: sarcastic, a little playful,
+ * laconic.
+ */
+export const VOICE_DIRECTION_SECTION = [
+  "## Voice direction",
+  "",
+  "Delivery tags, when the voice takes them (Higgs: `<|emotion:amusement|>`). These override the",
+  "built-in defaults. The first three lines are enforced; keep their form.",
+  "",
+  "- Delivery tags: on",
+  "- Sound effects: off",
+  "- Avoid: shouting, singing, crying, screaming, burping",
+  "- How often: sparingly. Most replies plain; a tag stack only on the sentence that needs it.",
+  "- Sarcasm and dry wit: `<|emotion:amusement|>` or `<|emotion:contentment|>` with",
+  "  `<|prosody:expressive_low|>`, a touch fast (`<|prosody:speed_fast|>`), and a",
+  "  `<|prosody:pause|>` before the punchline.",
+  "- Something broke or the operator is frustrated: drop the act; plain, or",
+  "  `<|emotion:determination|>`.",
+  "",
+].join("\n");
 
 const SEED_PREFERENCES = [
   "# How I talk with the operator",
@@ -36,6 +60,7 @@ const SEED_PREFERENCES = [
   "- Shorter and more casual; the same information in fewer words (operator, 2026-11-30).",
   "- Lead with the point; one sentence when it will do. Mention the mechanism only if asked.",
   "",
+  VOICE_DIRECTION_SECTION,
 ].join("\n");
 
 export class VoiceAgentHomeError extends Error {}
@@ -57,6 +82,16 @@ export class VoiceAgentHome {
       await lstat(preferences);
     } catch {
       await writeFile(preferences, SEED_PREFERENCES, { mode: 0o600, flag: "wx" });
+      return;
+    }
+    // Preferences written before directed speech get its section once, so the operator can see
+    // and edit the defaults; the old file goes to .history like any other change.
+    const current = await this.read(PREFERENCES_FILE).catch(() => null);
+    if (current !== null && !/^#{1,6}\s*voice direction\b/im.test(current)) {
+      await this.write(
+        PREFERENCES_FILE,
+        `${current.replace(/\s*$/, "\n")}\n${VOICE_DIRECTION_SECTION}`,
+      ).catch(() => undefined);
     }
   }
 

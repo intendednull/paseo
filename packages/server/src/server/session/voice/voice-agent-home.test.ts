@@ -60,4 +60,16 @@ describe("VoiceAgentHome", () => {
     await expect(home.write("big.md", "x".repeat(17 * 1024))).rejects.toThrow("at most");
     expect(await readFile(join(base, "secret.md"), "utf8")).toBe("outside");
   });
+
+  test("seeds the Voice direction section, and adds it once to older preferences", async () => {
+    expect((await home.loadForTurn()).preferences).toContain("## Voice direction");
+    await writeFile(join(home.root, "preferences.md"), "# Mine\n\n- Sarcastic, laconic.\n");
+    await home.ensure();
+    await home.ensure();
+    const text = await home.read("preferences.md");
+    expect(text.startsWith("# Mine\n\n- Sarcastic, laconic.\n")).toBe(true);
+    expect(text.match(/## Voice direction/g)).toHaveLength(1);
+    expect(text).toContain("- Sound effects: off");
+    expect(await readdir(join(home.root, ".history"))).toHaveLength(1);
+  });
 });

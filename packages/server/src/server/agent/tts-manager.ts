@@ -5,6 +5,7 @@ import type { TextToSpeechProvider } from "../speech/speech-provider.js";
 import { toResolver, type Resolvable } from "../speech/provider-resolver.js";
 import type { SessionOutboundMessage } from "../messages.js";
 import { PlaybackClock } from "./playback-clock.js";
+import type { DirectionCaps } from "../speech/direction-caps.js";
 
 interface PendingPlayback {
   resolve: () => void;
@@ -637,6 +638,13 @@ export class TTSManager {
    * Called when client confirms audio playback completed
    * Resolves the corresponding promise
    */
+  /** The current TTS model's inline delivery tags (directed speech), or null. */
+  public async directionCaps(): Promise<DirectionCaps | null> {
+    const tts = this.resolveTts();
+    if (!tts?.directionCaps) return null;
+    return tts.directionCaps().catch(() => null);
+  }
+
   public confirmAudioPlayed(chunkId: string): void {
     const [audioId] = chunkId.includes(":") ? chunkId.split(":") : [chunkId];
     const pending = this.pendingPlaybacks.get(audioId);
