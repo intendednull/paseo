@@ -20,7 +20,8 @@ export interface VoiceLockSettings {
   enabled: boolean;
   /**
    * How long a finished voice turn waits for a verdict still on its way, once the stream has sent
-   * one (a speaker model is attached). Verdicts usually come before the final transcript.
+   * one (a speaker model is attached), enforced or in shadow: the noise gate and barge-in use the
+   * score either way. Verdicts trail the final by up to ~100 ms (2026-12-01 journal).
    */
   waitMs: number;
 }

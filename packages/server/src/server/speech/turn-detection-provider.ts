@@ -1,5 +1,10 @@
 import type pino from "pino";
 
+export interface SpeechOnsetDropped {
+  /** How long the detector heard sound before it stopped, unconfirmed. */
+  durationMs: number;
+}
+
 export interface TurnDetectionSession {
   /**
    * Required PCM16LE sample rate for `appendPcm16()`.
@@ -22,7 +27,12 @@ export interface TurnDetectionSession {
    * Optional: the first detection, before speech is confirmed (Silero confirms after 800 ms).
    * Lets playback duck at once; "speech_onset_dropped" follows if it never confirms.
    */
-  on(event: "speech_onset" | "speech_onset_dropped", handler: () => void): unknown;
+  on(event: "speech_onset", handler: () => void): unknown;
+  /**
+   * The onset never confirmed. A detector that says how long it detected sound (`durationMs`)
+   * enables short speech: a lone "yeah" shorter than the confirm window still becomes a turn.
+   */
+  on(event: "speech_onset_dropped", handler: (info?: SpeechOnsetDropped) => void): unknown;
   on(event: "speech_started", handler: () => void): unknown;
   on(event: "speech_stopped", handler: () => void): unknown;
   on(event: "error", handler: (err: unknown) => void): unknown;
