@@ -100,7 +100,14 @@ interface DictationStreamState {
   finalTimeout: ReturnType<typeof setTimeout> | null;
   /** Speaker verdicts by segment (voice lock); null when the lock is not configured. */
   verdicts: SpeakerVerdicts | null;
+  /** An enabled lock waiting (up to waitMs) for a verdict still on its way; done once it fired. */
+  lockWait: ReturnType<typeof setTimeout> | "done" | null;
+  /** The final went out; later events must not send another. */
+  finalized: boolean;
 }
+
+/** How long a finished dictation's STT stream stays open for a late speaker verdict (shadow log). */
+const LATE_VERDICT_MS = 500;
 
 export type DictationStreamOutboundMessage =
   | { type: "dictation_stream_ack"; payload: { dictationId: string; ackSeq: number } }
@@ -143,6 +150,10 @@ export class DictationStreamManager {
   private readonly autoCommitSeconds: number;
   private readonly onIdle: (() => void) | undefined;
   private readonly voiceLock: (() => VoiceLockSettings) | undefined;
+  /** A speaker model has sent verdicts on some stream, so an enabled lock waits for them. */
+  private speakerSeen = false;
+  /** Segments of finished dictations still without a verdict, logged if one comes late. */
+  private readonly lateVerdicts = new Map<string, { dictationId: string; hasWords: boolean }>();
   private readonly streams = new Map<string, DictationStreamState>();
 
   constructor(params: {
@@ -274,13 +285,37 @@ export class DictationStreamManager {
       finalSeq: null,
       finalTimeout: null,
       verdicts: this.voiceLock ? new SpeakerVerdicts(this.voiceLock()) : null,
+      lockWait: null,
+      finalized: false,
     });
 
     // Optional stream events (see session/voice/voice-lock.ts).
     (stt as unknown as SpeakerVerdictSource).on?.("speaker_verdict", (verdict) => {
+      if (!this.voiceLock) return;
+      this.speakerSeen = true;
+      if (verdict.partial) return;
+      const late = this.lateVerdicts.get(verdict.segmentId);
+      if (late) {
+        this.lateVerdicts.delete(verdict.segmentId);
+        this.logger.info(
+          {
+            dictationId: late.dictationId,
+            late: true,
+            enforced: this.voiceLock().enabled,
+            verdict: verdict.verdict,
+            score: verdict.score,
+            hasWords: late.hasWords,
+            wouldDrop: verdict.verdict === "reject" && late.hasWords,
+          },
+          "dictation.voice_lock",
+        );
+        return;
+      }
       const state = this.streams.get(dictationId);
       if (state?.stt !== stt) return;
       state.verdicts?.record(verdict);
+      if (state.lockWait && state.lockWait !== "done")
+        this.maybeFinalizeDictationStream(dictationId);
     });
 
     stt.on("committed", ({ segmentId }) => {
@@ -610,9 +645,23 @@ export class DictationStreamManager {
     if (state.finalTimeout) {
       clearTimeout(state.finalTimeout);
     }
+    if (state.lockWait && state.lockWait !== "done") clearTimeout(state.lockWait);
     this.streams.delete(dictationId);
+    const awaitingVerdict = [...this.lateVerdicts.values()].some(
+      (late) => late.dictationId === dictationId,
+    );
     try {
-      state.stt.close();
+      // Kept open briefly when a speaker verdict is still on its way, so it is logged.
+      if (awaitingVerdict) {
+        setTimeout(() => {
+          for (const [segmentId, late] of this.lateVerdicts) {
+            if (late.dictationId === dictationId) this.lateVerdicts.delete(segmentId);
+          }
+          state.stt.close();
+        }, LATE_VERDICT_MS);
+      } else {
+        state.stt.close();
+      }
     } finally {
       if (this.streams.size === 0) this.onIdle?.();
     }
@@ -742,6 +791,59 @@ export class DictationStreamManager {
     return droppedCount;
   }
 
+  /**
+   * The voice lock at finalization: logs the verdicts, and returns true while an enabled lock
+   * waits for a verdict still coming (or once the final already went out).
+   */
+  private holdForVoiceLock(
+    dictationId: string,
+    state: DictationStreamState,
+    orderedSegmentIds: string[],
+  ): boolean {
+    const verdicts = state.verdicts;
+    const missing = verdicts ? orderedSegmentIds.filter((id) => !verdicts.get(id)) : [];
+    // An enabled lock acts on verdicts: wait briefly for one still coming (once a speaker
+    // model has shown up, so a stream without one never waits).
+    if (
+      verdicts?.settings.enabled &&
+      this.speakerSeen &&
+      missing.length &&
+      state.lockWait !== "done"
+    ) {
+      state.lockWait ??= setTimeout(() => {
+        state.lockWait = "done";
+        this.maybeFinalizeDictationStream(dictationId);
+      }, verdicts.settings.waitMs);
+      return true;
+    }
+    if (state.finalized) return true;
+    state.finalized = true;
+    if (state.lockWait && state.lockWait !== "done") clearTimeout(state.lockWait);
+    for (const segmentId of this.speakerSeen ? missing : []) {
+      const hasWords = (state.transcriptsBySegmentId.get(segmentId)?.trim() ?? "").length > 0;
+      this.lateVerdicts.set(segmentId, { dictationId, hasWords });
+    }
+
+    if (state.verdicts?.seen) {
+      const lock = state.verdicts.summarize(
+        orderedSegmentIds,
+        (id) => (state.transcriptsBySegmentId.get(id)?.trim() ?? "").length > 0,
+      );
+      this.logger.info(
+        {
+          dictationId,
+          enforced: lock.enforced,
+          verdict: lock.verdict,
+          segments: lock.segments.map((seg) => ({ verdict: seg.verdict, score: seg.score })),
+          wouldDrop: lock.wouldDropSegmentIds.length,
+          dropped: lock.dropSegmentIds.length,
+        },
+        "dictation.voice_lock",
+      );
+    }
+    return false;
+  }
+
   /** The segments whose words stay: all, unless the voice lock is on and rejected some. */
   private keptSegmentIds(state: DictationStreamState, segmentIds: string[]): string[] {
     if (!state.verdicts?.settings.enabled) return segmentIds;
@@ -819,23 +921,7 @@ export class DictationStreamManager {
       return;
     }
 
-    if (state.verdicts?.seen) {
-      const lock = state.verdicts.summarize(
-        orderedSegmentIds,
-        (id) => (state.transcriptsBySegmentId.get(id)?.trim() ?? "").length > 0,
-      );
-      this.logger.info(
-        {
-          dictationId,
-          enforced: lock.enforced,
-          verdict: lock.verdict,
-          segments: lock.segments.map((seg) => ({ verdict: seg.verdict, score: seg.score })),
-          wouldDrop: lock.wouldDropSegmentIds.length,
-          dropped: lock.dropSegmentIds.length,
-        },
-        "dictation.voice_lock",
-      );
-    }
+    if (this.holdForVoiceLock(dictationId, state, orderedSegmentIds)) return;
     const orderedText = this.keptSegmentIds(state, orderedSegmentIds)
       .map((segmentId) => state.transcriptsBySegmentId.get(segmentId) ?? "")
       .join(" ")

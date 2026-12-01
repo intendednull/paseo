@@ -672,6 +672,12 @@ describe("DictationStreamManager voice lock", () => {
     await manager.handleFinish("d1", 0);
     await tick();
     session.emitCommitted("seg-3");
+    session.emit("speaker_verdict", {
+      segmentId: "seg-3",
+      verdict: "unknown",
+      score: null,
+      partial: false,
+    });
     session.emitTranscript("seg-3", "", true);
     await tick();
     const final = emitted.find((m) => m.type === "dictation_stream_final");
@@ -690,5 +696,73 @@ describe("DictationStreamManager voice lock", () => {
       partial: "Ship it. And now the weather.",
       final: "Ship it. And now the weather.",
     });
+  });
+});
+
+describe("DictationStreamManager voice lock timing", () => {
+  async function start(enabled: boolean, logs: Array<Record<string, unknown>>) {
+    const session = new FakeRealtimeSession();
+    (session as { segmentsItself?: boolean }).segmentsItself = true;
+    const emitted: Array<{ type: string; payload: unknown }> = [];
+    const manager = new DictationStreamManager({
+      logger: pino({ level: "info" }, { write: (line: string) => logs.push(JSON.parse(line)) }),
+      emit: (message) => emitted.push(message),
+      sessionId: "s1",
+      stt: new FakeSttProvider(session),
+      voiceLock: () => ({ enabled, waitMs: 300 }),
+    });
+    await manager.handleStart("d1", "audio/pcm;rate=24000;bits=16");
+    await manager.handleChunk({
+      dictationId: "d1",
+      seq: 0,
+      audioBase64: buildPcmBase64(2000, 24000),
+      format: "audio/pcm;rate=24000;bits=16",
+    });
+    // a mid-turn score shows a speaker model is attached
+    session.emit("speaker_verdict", {
+      segmentId: "x",
+      verdict: "accept",
+      score: 0.7,
+      partial: true,
+    });
+    await manager.handleFinish("d1", 0);
+    await tick();
+    session.emitCommitted("seg-1");
+    session.emitTranscript("seg-1", "And now the weather.", true);
+    await tick();
+    const final = () =>
+      (
+        emitted.find((m) => m.type === "dictation_stream_final")?.payload as
+          | { text?: string }
+          | undefined
+      )?.text;
+    const verdict = () =>
+      session.emit("speaker_verdict", {
+        segmentId: "seg-1",
+        verdict: "reject",
+        score: 0.1,
+        partial: false,
+      });
+    return { session, final, verdict };
+  }
+
+  it("an enabled lock waits for a verdict still coming", async () => {
+    const logs: Array<Record<string, unknown>> = [];
+    const { final, verdict } = await start(true, logs);
+    expect(final()).toBeUndefined();
+    verdict();
+    await vi.waitFor(() => expect(final()).toBe(""));
+  });
+
+  it("in shadow the final goes at once and a late verdict is still logged", async () => {
+    const logs: Array<Record<string, unknown>> = [];
+    const { session, final, verdict } = await start(false, logs);
+    await vi.waitFor(() => expect(final()).toBe("And now the weather."));
+    expect(session.closed).toBe(false); // held open for the verdict
+    verdict();
+    expect(logs.filter((l) => l.msg === "dictation.voice_lock")).toContainEqual(
+      expect.objectContaining({ late: true, verdict: "reject", wouldDrop: true }),
+    );
+    await vi.waitFor(() => expect(session.closed).toBe(true));
   });
 });

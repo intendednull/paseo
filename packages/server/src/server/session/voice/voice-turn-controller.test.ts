@@ -98,6 +98,10 @@ function createFakeSttProvider(
   };
 }
 
+function lockLines(logs: Array<Record<string, unknown>>) {
+  return logs.filter((line) => line.msg === "voice_turn.voice_lock");
+}
+
 async function settleSerialQueue(): Promise<void> {
   await Promise.resolve();
   await Promise.resolve();
@@ -107,6 +111,7 @@ async function settleSerialQueue(): Promise<void> {
 function createControllerHarness(options?: {
   sttLanguage?: string;
   voiceLock?: VoiceLockSettings;
+  logs?: Array<Record<string, unknown>>;
 }) {
   const detector = new FakeTurnDetectionSession();
   const sttSessions: FakeSttSession[] = [];
@@ -133,8 +138,11 @@ function createControllerHarness(options?: {
   const onSpeakerPartial = vi.fn();
   const onError = vi.fn();
 
+  const logs = options?.logs;
   const controller = createVoiceTurnController({
-    logger: pino({ level: "silent" }),
+    logger: logs
+      ? pino({ level: "info" }, { write: (line: string) => logs.push(JSON.parse(line)) })
+      : pino({ level: "silent" }),
     turnDetection: createFakeTurnDetectionProvider(detector),
     stt,
     sttLanguage: options?.sttLanguage,
@@ -797,6 +805,27 @@ describe("voice turn controller", () => {
           }),
         }),
       );
+    });
+
+    it("in shadow a verdict that comes after the turn went out is still logged", async () => {
+      const logs: Array<Record<string, unknown>> = [];
+      const harness = createControllerHarness({ voiceLock: { enabled: false, waitMs: 300 }, logs });
+      const late = await endTurn(harness, [{ id: "s1", text: "the tv", verdict: "reject" }], false);
+      expect(harness.onFinalTranscript).toHaveBeenCalledWith(
+        expect.objectContaining({ transcript: "the tv" }),
+      );
+      late();
+      expect(lockLines(logs)).toEqual([
+        expect.objectContaining({
+          late: true,
+          enforced: false,
+          verdict: "reject",
+          score: 0.1,
+          wouldDrop: true,
+        }),
+      ]);
+      late(); // a repeat is not logged twice
+      expect(lockLines(logs)).toHaveLength(1);
     });
 
     it("without a speaker model nothing waits and nothing is attached", async () => {

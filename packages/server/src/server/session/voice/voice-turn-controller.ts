@@ -180,6 +180,12 @@ export function createVoiceTurnController(params: {
       : null;
 
   const verdicts = params.voiceLock ? new SpeakerVerdicts(params.voiceLock) : null;
+  /**
+   * Segments of turns that went out before their speaker verdict came. A streaming final can
+   * land 1-50 ms after the commit while scoring takes ~90 ms, and only an enabled lock waits, so
+   * in shadow the verdict is logged when it arrives (`late: true`) instead of never.
+   */
+  const lateVerdicts = new Map<string, { turnId: string; hasWords: boolean }>();
 
   let state: VoiceInputState = { status: "idle" };
   let resampler: Pcm16MonoResampler | null = null;
@@ -323,6 +329,9 @@ export function createVoiceTurnController(params: {
     const fromPartials = reason === "timeout" ? fillMissingFinalsFromPartials(turn) : 0;
     for (const segmentId of turn.committedSegmentIds) latestPartialBySegmentId.delete(segmentId);
     const finalTranscript = assembleFinalTranscript(turn);
+    const awaitingVerdict = verdicts
+      ? turn.committedSegmentIds.filter((segmentId) => !verdicts.get(segmentId))
+      : [];
     if (finalTranscript.voiceLock) {
       const lock = finalTranscript.voiceLock;
       params.logger.info(
@@ -337,6 +346,14 @@ export function createVoiceTurnController(params: {
         "voice_turn.voice_lock",
       );
       verdicts?.forget(turn.committedSegmentIds);
+    }
+    for (const segmentId of awaitingVerdict) {
+      const hasWords = (turn.transcriptsBySegmentId.get(segmentId)?.trim() ?? "").length > 0;
+      lateVerdicts.set(segmentId, { turnId: turn.turnId, hasWords });
+      if (lateVerdicts.size > MAX_REMEMBERED_PARTIALS) {
+        const oldest = lateVerdicts.keys().next().value;
+        if (oldest !== undefined) lateVerdicts.delete(oldest);
+      }
     }
     if (reason === "timeout") {
       params.logger.warn(
@@ -527,6 +544,24 @@ export function createVoiceTurnController(params: {
         verdicts.record(verdict);
         if (verdict.partial) {
           if (state.status === "capturing") params.callbacks.onSpeakerPartial?.(verdict);
+          return;
+        }
+        const late = lateVerdicts.get(verdict.segmentId);
+        if (late) {
+          lateVerdicts.delete(verdict.segmentId);
+          verdicts.forget([verdict.segmentId]);
+          params.logger.info(
+            {
+              turnId: late.turnId,
+              late: true,
+              enforced: verdicts.settings.enabled,
+              verdict: verdict.verdict,
+              score: verdict.score,
+              hasWords: late.hasWords,
+              wouldDrop: verdict.verdict === "reject" && late.hasWords,
+            },
+            "voice_turn.voice_lock",
+          );
           return;
         }
         const turn = currentFinalizingTurn;
