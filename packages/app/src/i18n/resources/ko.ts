@@ -171,6 +171,12 @@ export const ko: TranslationResources = {
       dictation: "받아쓰기",
       interruptBeforeVoice: "음성 모드를 시작하기 전에 에이전트를 중단하세요",
       call: {
+        untitled: "음성 통화",
+        ongoing: "음성 통화",
+        muted: "음성 통화 · 음소거됨",
+        mute: "음소거",
+        unmute: "음소거 해제",
+        hangUp: "통화 종료",
         moveTitle: "음성 통화를 옮길까요?",
         moveMessage: "다른 세션과 음성 통화 중입니다. 이 세션으로 통화를 옮길까요?",
         moveConfirm: "통화 옮기기",

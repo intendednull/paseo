@@ -171,6 +171,12 @@ export const ar: TranslationResources = {
       dictation: "الإملاء",
       interruptBeforeVoice: "قم بمقاطعة الوكيل قبل بدء الوضع الصوتي",
       call: {
+        untitled: "مكالمة صوتية",
+        ongoing: "مكالمة صوتية",
+        muted: "مكالمة صوتية · الميكروفون مكتوم",
+        mute: "كتم الصوت",
+        unmute: "إلغاء الكتم",
+        hangUp: "إنهاء المكالمة",
         moveTitle: "نقل المكالمة الصوتية؟",
         moveMessage: "الصوت في مكالمة مع جلسة أخرى. هل تريد نقل المكالمة إلى هذه الجلسة؟",
         moveConfirm: "نقل المكالمة",

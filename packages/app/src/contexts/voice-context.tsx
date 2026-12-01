@@ -17,6 +17,9 @@ import {
   type VoiceRuntimeSnapshot,
   type VoiceRuntimeTelemetrySnapshot,
 } from "@/voice/voice-runtime";
+import { getVoiceCallNative } from "@/voice/voice-call-native";
+import { syncVoiceCall } from "@/voice/voice-call-sync";
+import { describeVoiceCall } from "@/voice/voice-call-display";
 
 interface VoiceContextValue extends VoiceRuntimeSnapshot {
   startVoice: (serverId: string, agentId: string) => Promise<void>;
@@ -154,6 +157,13 @@ export function VoiceProvider({ children }: VoiceProviderProps) {
 
   const engine = engineRef.current;
   const runtime = runtimeRef.current!;
+
+  // Android holds the call like a phone call: background capture, notification, headset button.
+  useEffect(() => {
+    const native = getVoiceCallNative();
+    if (!native) return;
+    return syncVoiceCall({ runtime, native, describe: describeVoiceCall });
+  }, [runtime]);
 
   useEffect(() => {
     return () => {
