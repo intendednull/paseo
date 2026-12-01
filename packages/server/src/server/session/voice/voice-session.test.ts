@@ -1012,6 +1012,44 @@ describe("VoiceSession voice lock", () => {
   });
 });
 
+describe("VoiceSession noise", () => {
+  const LOCK_SHADOW = () => ({
+    voiceMode: { enabled: false, waitMs: 300 },
+    dictation: { enabled: false, waitMs: 300 },
+  });
+
+  async function longTurn(transcript: string, score: number | null, verdict = "reject") {
+    const setup = createVoiceSession(streamingTts, undefined, undefined, LOCK_SHADOW);
+    await setup.voiceSession.handleSetVoiceMode(true, VOICE_AGENT_ID);
+    setup.detector.emit("speech_started");
+    await settle();
+    await new Promise((resolve) => setTimeout(resolve, 1800));
+    setup.detector.emit("speech_stopped");
+    await settle();
+    setup.sttSession.emitCommitted({ segmentId: "n", previousSegmentId: null });
+    if (score !== null)
+      setup.sttSession.emit("speaker_verdict", { segmentId: "n", verdict, score, partial: false });
+    setup.sttSession.emitTranscript({ segmentId: "n", transcript, isFinal: true });
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    await setup.voiceSession.cleanup();
+    return setup;
+  }
+
+  test("typing taken for speech, far from the operator's voice, gets no turn and no reprompt", async () => {
+    const noise = await longTurn("Oh.", -0.1);
+    expect(audioIds(noise.host)).toEqual([]);
+    expect(noise.host.spokenInput).toEqual([]);
+    // Without a speaker score it is still a wordless turn: asked again, as before.
+    const unscored = await longTurn("", null);
+    expect(audioIds(unscored.host).length).toBeGreaterThan(0);
+    // A real sentence is never noise, whatever the score says.
+    const words = await longTurn("Ship the parser fix today.", -0.1);
+    expect(words.host.spokenInput).toEqual([
+      { agentId: VOICE_AGENT_ID, text: "Ship the parser fix today." },
+    ]);
+  }, 15_000);
+});
+
 describe("VoiceSession operator tone", () => {
   const TONE = { tone: { model: "tone", labels: ["low", "upbeat"] } };
 

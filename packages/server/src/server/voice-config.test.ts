@@ -20,6 +20,7 @@ describe("buildVoiceAgentSystemPrompt", () => {
     expect(prompt).toContain("Saying nothing is a valid answer.");
     expect(prompt).toContain("call stay_silent and write nothing else");
     expect(prompt).toContain("Never narrate that you are staying quiet.");
+    expect(prompt).toContain("speak the first sentence (the point) on its own");
     expect(wrapSpokenInput("hi", { sessionInbox: "- [1] finished: done" })).toContain(
       "one that adds nothing new, inbox_read it and stay_silent",
     );

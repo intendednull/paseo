@@ -40,7 +40,7 @@ import {
   type DirectionPolicy,
 } from "./directed-text.js";
 import type { TurnDeciderSettings } from "./turn-decider.js";
-import type { SpeakerVerdict, VoiceLockConfig } from "./voice-lock.js";
+import type { SpeakerVerdict, VoiceLockConfig, VoiceLockSummary } from "./voice-lock.js";
 import {
   formatOperatorTone,
   operatorToneMuted,
@@ -72,8 +72,29 @@ const BARGE_IN_RESUME_MS = 2000;
  */
 const DIDNT_CATCH_SPAN_MS = 1700;
 const DIDNT_CATCH_THAT = "Sorry, I didn't catch that.";
+/**
+ * Below this speaker score, wordless "speech" is noise (typing, a door), not a quiet operator:
+ * the operator scores 0.38-0.6 on short turns, keyboard noise -0.1 (2026-12-01 journal).
+ */
+const NOISE_MAX_SPEAKER_SCORE = 0.2;
+
+/**
+ * Noise that the detector took for speech (operator, 2026-12-01: "a lot of noise and it's causing
+ * end of turn"): no real words (none, filler, or one word the STT made of it), and every scored
+ * segment far from the operator's voice. Needs a speaker model on the stream (`signals.speaker`);
+ * without verdicts nothing is noise, and the voice lock need not be enforced.
+ */
+export function isNoiseTurn(transcript: string, voiceLock: VoiceLockSummary | undefined): boolean {
+  if (!voiceLock || voiceLock.verdict !== "reject") return false;
+  const words = transcript.trim().split(/\s+/).filter(Boolean);
+  if (words.length > 1 && !isFillerOnlyTranscript(transcript)) return false;
+  const scores = voiceLock.segments
+    .map((segment) => segment.score)
+    .filter((score): score is number => typeof score === "number");
+  return scores.length > 0 && scores.every((score) => score < NOISE_MAX_SPEAKER_SCORE);
+}
 /** Speech that turns out not to take the turn. */
-type FalseStartKind = "empty" | "backchannel" | "echo" | "speaker";
+type FalseStartKind = "empty" | "backchannel" | "echo" | "speaker" | "noise";
 /** Speech that starts within this many words of an utterance's end is a reply to it. */
 const REPLY_WINDOW_WORDS = 3;
 /** The local detector's silence window (Silero's DEFAULT_SILENCE_MS): how late speech_stopped is. */
@@ -1077,6 +1098,13 @@ export class VoiceSession {
             await this.dropOtherVoice(voiceLock.segments.map((s) => s.score));
             return;
           }
+          if (isNoiseTurn(transcript, voiceLock)) {
+            await this.dropNoise(
+              transcript,
+              voiceLock!.segments.map((s) => s.score),
+            );
+            return;
+          }
           const requestId = uuidv4();
           const transcriptText = isLowConfidence ? "" : transcript.trim();
           if (isLowConfidence) {
@@ -1619,6 +1647,16 @@ export class VoiceSession {
       },
     });
     await this.resumeAfterFalseStart("speaker", 0);
+  }
+
+  /** Noise the detector took for speech: no turn, no "didn't catch that", playback resumes. */
+  private async dropNoise(transcript: string, scores: Array<number | null>): Promise<void> {
+    this.sessionLogger.info({ transcript: transcript.slice(0, 80), scores }, "voice_noise.dropped");
+    this.conversation?.append({
+      kind: "noise",
+      ...(transcript.trim() ? { text: transcript.trim() } : {}),
+    });
+    await this.resumeAfterFalseStart("noise", 0);
   }
 
   /** Speech that does not take the turn: no words, filler, or a backchannel over playback. */
