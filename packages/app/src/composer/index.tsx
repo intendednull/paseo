@@ -116,6 +116,8 @@ import {
   type AttachmentPersister,
 } from "@/composer/actions";
 import { useVoiceOptional } from "@/contexts/voice-context";
+import { requestVoiceCall } from "@/voice/voice-call-request";
+import { confirmMoveVoiceCall } from "@/voice/confirm-move-voice-call";
 import { useToast } from "@/contexts/toast-context";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { Shortcut } from "@/components/ui/shortcut";
@@ -575,13 +577,15 @@ function attemptStartRealtimeVoice(args: AttemptStartRealtimeVoiceArgs): void {
   if (!voice || !isConnected || !hasAgent) return;
   if (voice.isVoiceSwitching) return;
   if (voice.isVoiceModeForAgent(serverId, agentId)) return;
-  void voice.startVoice(serverId, agentId).catch((error) => {
-    console.error("[Composer] Failed to start voice mode", error);
-    const message = resolveErrorMessage(error);
-    if (message && message.trim().length > 0) {
-      toastErrorRef.current(message);
-    }
-  });
+  void requestVoiceCall({ voice, serverId, agentId, confirmMove: confirmMoveVoiceCall }).catch(
+    (error) => {
+      console.error("[Composer] Failed to start voice mode", error);
+      const message = resolveErrorMessage(error);
+      if (message && message.trim().length > 0) {
+        toastErrorRef.current(message);
+      }
+    },
+  );
 }
 
 function focusMessageInputWithPlatformStrategy(messageInputRef: {

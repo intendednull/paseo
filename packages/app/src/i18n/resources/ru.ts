@@ -191,6 +191,12 @@ export const ru: TranslationResources = {
       muteVoice: "Отключить голос",
       dictation: "Диктовка",
       interruptBeforeVoice: "Остановите агента перед запуском голосового режима",
+      call: {
+        moveTitle: "Перенести голосовой вызов?",
+        moveMessage: "Голос уже на вызове с другой сессией. Перенести вызов в эту?",
+        moveConfirm: "Перенести вызов",
+        moveCancel: "Отмена",
+      },
     },
     queue: {
       title: "Сообщения в очереди",
