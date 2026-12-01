@@ -46,6 +46,33 @@ import type { STTConfig } from "./stt.js";
  * (session/voice/operator-tone.ts). Like a verdict, it may come before or after the final.
  */
 
+/** A `tone.classify` event's scored labels, vocal events and cues, keeping only well-formed entries. */
+function readToneLists(ev: ServerEvent): {
+  labels: Array<{ label: string; p: number }>;
+  events: Array<{ event: string; p: number }>;
+  cues: Record<string, string>;
+} {
+  const labels = Array.isArray(ev.labels)
+    ? ev.labels.flatMap((l: unknown) => {
+        const { label, p } = (l ?? {}) as { label?: unknown; p?: unknown };
+        return typeof label === "string" && typeof p === "number" ? [{ label, p }] : [];
+      })
+    : [];
+  const events = Array.isArray(ev.events)
+    ? ev.events.flatMap((e: unknown) => {
+        const { event, p } = (e ?? {}) as { event?: unknown; p?: unknown };
+        return typeof event === "string" && typeof p === "number" ? [{ event, p }] : [];
+      })
+    : [];
+  const cues: Record<string, string> = {};
+  if (ev.cues && typeof ev.cues === "object") {
+    for (const [name, value] of Object.entries(ev.cues)) {
+      if (typeof value === "string") cues[name] = value;
+    }
+  }
+  return { labels, events, cues };
+}
+
 export const REALTIME_SAMPLE_RATE = 16000;
 const CONNECT_TIMEOUT_MS = 60_000;
 
@@ -69,6 +96,7 @@ interface ServerEvent {
   session?: { signals?: unknown };
   labels?: unknown;
   top?: unknown;
+  p?: unknown;
   events?: unknown;
   cues?: unknown;
   model?: unknown;
@@ -315,28 +343,12 @@ class RealtimeSession {
       ? (this.byItem.get(ev.item_id)?.id ?? this.completedItems.get(ev.item_id))
       : undefined;
     if (!segmentId) return;
-    const labels = Array.isArray(ev.labels)
-      ? ev.labels.flatMap((l: unknown) => {
-          const { label, p } = (l ?? {}) as { label?: unknown; p?: unknown };
-          return typeof label === "string" && typeof p === "number" ? [{ label, p }] : [];
-        })
-      : [];
-    const events = Array.isArray(ev.events)
-      ? ev.events.flatMap((e: unknown) => {
-          const { event, p } = (e ?? {}) as { event?: unknown; p?: unknown };
-          return typeof event === "string" && typeof p === "number" ? [{ event, p }] : [];
-        })
-      : [];
-    const cues: Record<string, string> = {};
-    if (ev.cues && typeof ev.cues === "object") {
-      for (const [name, value] of Object.entries(ev.cues)) {
-        if (typeof value === "string") cues[name] = value;
-      }
-    }
+    const { labels, events, cues } = readToneLists(ev);
     const tone: StreamingToneEvent = {
       segmentId,
       labels,
       top: typeof ev.top === "string" ? ev.top : null,
+      ...(typeof ev.top === "string" && typeof ev.p === "number" ? { p: ev.p } : {}),
       ...(typeof ev.speech_ms === "number" ? { speechMs: ev.speech_ms } : {}),
       ...(events.length > 0 ? { events } : {}),
       ...(Object.keys(cues).length > 0 ? { cues } : {}),

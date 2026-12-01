@@ -127,7 +127,9 @@ export function summarizeTone(readings: readonly ToneReading[], missing = 0): Op
   };
   if (!main) return summary;
   summary.top = main.top;
-  summary.p = main.top ? (main.labels.find((l) => l.label === main.top)?.p ?? null) : null;
+  summary.p = main.top
+    ? (main.p ?? main.labels.find((l) => l.label === main.top)?.p ?? null)
+    : null;
   summary.cues = { ...main.cues };
   summary.speechMs = main.speechMs ?? null;
   if (main.early) summary.early = true;
