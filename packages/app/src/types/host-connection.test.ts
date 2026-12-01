@@ -5,6 +5,7 @@ import {
   normalizeStoredHostProfile,
   orderHostsLocalFirst,
   pinRelayProtectedSecurityInProfiles,
+  pruneOrphanedRoutedConnectionsInProfiles,
   pruneRoutedConnectionsInProfiles,
   readHostRegistry,
   relayConnectionFromOffer,
@@ -670,6 +671,79 @@ describe("pruneRoutedConnectionsInProfiles", () => {
         profiles,
         originServerId: "srv_a",
         listedServerIds: new Set(["srv_listed"]),
+      }),
+    ).toBe(profiles);
+  });
+});
+
+describe("pruneOrphanedRoutedConnectionsInProfiles", () => {
+  const via = (origin: string): HostConnection => ({
+    id: `via:${origin}`,
+    type: "routed",
+    originServerId: origin,
+  });
+  const direct = (host: string): HostConnection => ({
+    id: `direct:${host}:6767`,
+    type: "directTcp",
+    endpoint: `${host}:6767`,
+    useTls: false,
+  });
+  const withConnections = (
+    serverId: string,
+    connections: HostConnection[],
+    preferredConnectionId = connections[0]?.id ?? null,
+  ): HostProfile => ({ ...makeHost(serverId), connections, preferredConnectionId });
+
+  it("forgets routed hosts whose origin is gone and keeps their direct pairings", () => {
+    const origin = withConnections("srv_a", [direct("a")]);
+    const viaSaved = withConnections("srv_ws1", [via("srv_a")]);
+    const orphan = withConnections("srv_ws2", [via("srv_gone")]);
+    const paired = withConnections("srv_paired", [direct("p"), via("srv_gone")], "via:srv_gone");
+    const pairedOnly = withConnections("srv_desk", [direct("desk")]);
+    const mixed = withConnections("srv_mixed", [via("srv_gone"), via("srv_a")]);
+
+    const next = pruneOrphanedRoutedConnectionsInProfiles({
+      profiles: [origin, viaSaved, orphan, paired, pairedOnly, mixed],
+      now: "2026-12-01T00:00:00.000Z",
+    });
+
+    expect(next.map((host) => host.serverId)).toEqual([
+      "srv_a",
+      "srv_ws1",
+      "srv_paired",
+      "srv_desk",
+      "srv_mixed",
+    ]);
+    expect(next[0]).toBe(origin);
+    expect(next[1]).toBe(viaSaved);
+    expect(next[2]).toMatchObject({
+      connections: [direct("p")],
+      preferredConnectionId: "direct:p:6767",
+      updatedAt: "2026-12-01T00:00:00.000Z",
+    });
+    expect(next[3]).toBe(pairedOnly);
+    expect(next[4]).toMatchObject({
+      connections: [via("srv_a")],
+      preferredConnectionId: "via:srv_a",
+    });
+  });
+
+  it("follows a chain of routes whose first origin is gone", () => {
+    const next = pruneOrphanedRoutedConnectionsInProfiles({
+      profiles: [
+        withConnections("srv_b", [via("srv_gone")]),
+        withConnections("srv_c", [via("srv_b")]),
+      ],
+    });
+    expect(next).toEqual([]);
+  });
+
+  it("keeps routes through a stored host this build cannot read", () => {
+    const profiles = [withConnections("srv_ws", [via("srv_future")])];
+    expect(
+      pruneOrphanedRoutedConnectionsInProfiles({
+        profiles,
+        unreadableServerIds: new Set(["srv_future"]),
       }),
     ).toBe(profiles);
   });
