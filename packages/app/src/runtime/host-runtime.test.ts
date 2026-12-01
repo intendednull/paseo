@@ -3079,6 +3079,77 @@ describe("HostRuntimeStore", () => {
     },
   );
 
+  it.each(["offline", "failing its directory"] as const)(
+    "keeps routed hosts while their origin is %s",
+    async (failure) => {
+      useHostRuntimeClock();
+      const direct = (host: string): HostConnection => ({
+        id: `direct:${host}:6767`,
+        type: "directTcp",
+        endpoint: `${host}:6767`,
+        useTls: false,
+      });
+      const viaA: HostConnection = { id: "via:srv_a", type: "routed", originServerId: "srv_a" };
+      const registry = [
+        makeHost({ serverId: "srv_a", connections: [direct("a")], preferredConnectionId: null }),
+        makeHost({ serverId: "srv_ws", connections: [viaA], preferredConnectionId: viaA.id }),
+        makeHost({
+          serverId: "srv_mine",
+          connections: [direct("mine"), viaA],
+          preferredConnectionId: viaA.id,
+        }),
+      ];
+      const states = { srv_ws: { ephemeral: true, offlineSince: "2026-12-01T10:00:00.000Z" } };
+      const storage = createMemoryHostRuntimeStorage({
+        "@paseo:e2e": "1",
+        [REGISTRY_KEY]: JSON.stringify(registry),
+        "@paseo:routed-host-state": JSON.stringify(states),
+      });
+      const origin = new FakeDaemonClient();
+      origin.connectedHosts = true;
+      const listFailure = Promise.reject(new Error("hosts.list failed"));
+      listFailure.catch(() => undefined);
+      origin.hostDirectory = listFailure;
+      const store = new HostRuntimeStore({
+        storage,
+        deps: {
+          getClientId: async () => "cid_origin_failure",
+          createClient: ({ host }) =>
+            (host.serverId === "srv_a"
+              ? origin
+              : new FakeDaemonClient()) as unknown as DaemonClient,
+          connectToDaemon: async ({ host }) => {
+            if (host.serverId !== "srv_a" || failure === "offline")
+              throw new Error(`${host.serverId} is unreachable`);
+            origin.setConnectionState({ status: "connected" });
+            return {
+              client: origin as unknown as DaemonClient,
+              serverId: host.serverId,
+              hostname: host.label,
+            };
+          },
+        },
+      });
+      try {
+        await store.boot();
+        await vi.advanceTimersByTimeAsync(60_000);
+        if (failure === "failing its directory") {
+          expect(store.getSnapshot("srv_a")?.connectionStatus).toBe("online");
+          expect(origin.hostDirectoryListeners.size).toBeGreaterThan(0);
+        } else {
+          expect(store.getSnapshot("srv_a")?.connectionStatus).not.toBe("online");
+        }
+        expect(store.getHosts().map((host) => [host.serverId, host.connections])).toEqual(
+          registry.map((host) => [host.serverId, host.connections]),
+        );
+        expect(store.getRoutedHostStates()).toEqual(states);
+        expect(JSON.parse((await storage.getItem(REGISTRY_KEY)) ?? "[]")).toHaveLength(3);
+      } finally {
+        store.syncHosts([]);
+      }
+    },
+  );
+
   it("forgets routed hosts the origin deregisters and remembers which ones are ephemeral", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date("2026-12-01T12:00:00.000Z"));
