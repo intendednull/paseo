@@ -113,6 +113,12 @@ function EntryRow({
       );
     case "inbox":
       return <InboxRow entry={entry} styles={styles} />;
+    case "silent":
+      return (
+        <Text style={styles.divider}>
+          {clock(entry.at)} voice stayed silent{entry.reason ? ` (${entry.reason})` : ""}
+        </Text>
+      );
     case "card":
       return <CardRow entry={entry} styles={styles} navigation={navigation} />;
     case "voice-mode":
@@ -148,6 +154,14 @@ function InboxRow({ entry, styles }: { entry: TranscriptEntry; styles: Styles })
         </View>
         {open && entry.text ? <Markdown>{entry.text}</Markdown> : null}
       </View>
+    );
+  }
+  if (entry.event === "auto-read") {
+    return (
+      <Text style={styles.divider}>
+        {clock(entry.at)} ← Session: {entry.headline ?? "a result"} (nothing new
+        {entry.reason ? `: ${entry.reason}` : ""}, not said)
+      </Text>
     );
   }
   const waited =

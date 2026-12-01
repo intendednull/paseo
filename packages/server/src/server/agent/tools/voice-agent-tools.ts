@@ -12,6 +12,7 @@ export const VOICE_AGENT_TOOL_NAMES = [
   "show_on_screen",
   "send_to_operator",
   "inbox_read",
+  "stay_silent",
   "home_list",
   "home_read",
   "home_write",
@@ -86,6 +87,20 @@ export function registerVoiceAgentTools(registerTool: RegisterTool, bridge: Voic
       outputSchema: { read: z.number(), left: z.number() },
     },
     async ({ ids }) => result(await bridge.inboxRead(ids)),
+  );
+
+  registerTool(
+    "stay_silent",
+    {
+      title: "Stay silent",
+      description:
+        "Say nothing this turn: when what came in adds nothing new (a repeat, a bare ack, a done already told). Nothing is spoken or shown; the Voice tab notes it. Mark inbox items read first if there are any. Write no other text this turn.",
+      inputSchema: {
+        reason: z.string().trim().max(200).optional().describe("A few words, for the Voice tab."),
+      },
+      outputSchema: { silent: z.boolean() },
+    },
+    async ({ reason }) => result(await bridge.staySilent(reason)),
   );
 
   registerTool(

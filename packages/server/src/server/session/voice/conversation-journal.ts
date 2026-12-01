@@ -16,12 +16,16 @@ export type ConversationEntry =
   | { kind: "to-session"; text: string; when: string }
   | {
       kind: "inbox";
-      event: "queued" | "heads-up" | "read";
+      event: "queued" | "heads-up" | "read" | "auto-read";
       ids: number[];
       headline?: string;
       text?: string;
       waitedMs?: number;
+      /** auto-read: why it was not worth a heads-up ("ack", "repeat"). */
+      reason?: string;
     }
+  /** The voice agent chose to say nothing (stay_silent, or a reply that only marked silence). */
+  | { kind: "silent"; reason?: string }
   | {
       kind: "card";
       title?: string;

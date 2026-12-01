@@ -39,6 +39,8 @@ export interface VoiceAgentToolBridge {
   sendToOperator(card: { title?: string; markdown: string }): Promise<{ sent: boolean }>;
   /** Mark session results in the inbox as told (no ids: all). */
   inboxRead(ids?: number[]): Promise<{ read: number; left: number }>;
+  /** Say nothing this turn: no speech, no caption; a "silent" line in the Voice tab. */
+  staySilent(reason?: string): Promise<{ silent: boolean }>;
   getSessionStatus(): Promise<Record<string, unknown>>;
   getSessionActivity(limit?: number): Promise<string>;
   answerPermission(answer: VoiceAgentPermissionAnswer): Promise<{ ok: boolean; message: string }>;

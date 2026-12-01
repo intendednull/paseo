@@ -32,11 +32,12 @@ interface SessionInboxOptions {
   herald: (items: InboxItem[]) => void;
   /** The conversation journal (Voice tab): what arrived, was heralded and was read. */
   record?: (entry: {
-    event: "queued" | "heads-up" | "read";
+    event: "queued" | "heads-up" | "read" | "auto-read";
     ids: number[];
     headline?: string;
     text?: string;
     waitedMs?: number;
+    reason?: string;
   }) => void;
   now?: () => number;
   schedule?: (run: () => void, ms: number) => () => void;
@@ -88,6 +89,22 @@ export class SessionInbox {
     });
     this.watch();
     return item;
+  }
+
+  /**
+   * A result with nothing new in it (a bare ack, a repeat of a message the voice agent already
+   * has): journaled as read at once, with no heads-up turn (operator, 2026-12-01).
+   */
+  autoRead(event: string, headline: string, text: string, reason: string): void {
+    const id = this.nextId++;
+    this.options.logger.info({ id, event, headline, reason }, "voice_inbox.auto_read");
+    this.options.record?.({
+      event: "auto-read",
+      ids: [id],
+      headline: headline.trim() || event,
+      text: text.length > ITEM_TEXT_LIMIT ? `${text.slice(0, ITEM_TEXT_LIMIT)}…` : text,
+      reason,
+    });
   }
 
   get unreadCount(): number {

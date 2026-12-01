@@ -14,6 +14,7 @@ export const TranscriptEntrySchema = z
     ids: z.array(z.number()).optional(),
     headline: z.string().optional(),
     waitedMs: z.number().optional(),
+    reason: z.string().optional(),
     title: z.string().optional(),
     markdown: z.string().optional(),
     via: z.string().optional(),

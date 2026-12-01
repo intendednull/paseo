@@ -84,12 +84,16 @@ escalation, decider retune, agent-home.
   never waits (a steer no longer waits up to 10 s for its outcome) and takes
   `notify_when_done` for "tell me as soon as it's done". Logs: `voice_inbox.queued`,
   `heads_up` (waitedMs), `read` (waitedMs, afterHeadsUpMs), `expired`, `immediate`.
-  Silence is a valid outcome (operator, 2026-12-01): an item, heads-up or message that adds
-  nothing new (a repeat, a bare "Noted.", a done ping already told) is marked read without
-  speaking, and the turn ends with no text; a reply that is only a silence marker ("(silent)") is
-  not spoken either (`voice_agent.silent`). It still shows in the Voice tab. Still open: a session
-  agent that messages the voice agent and then finishes delivers the content twice; collapse a
-  finish result contained in that turn's message, or make it a low-priority done ping.
+  Silence is a valid outcome (operator, 2026-12-01), in the harness, not only the prompt:
+  - A finished result with nothing new is auto-read, with no heads-up turn
+    (`voice_inbox.auto_read`, a dim line in the Voice tab): a bare ack (at most four words, all
+    ack words like "Noted, thanks."; "Done." is not one, it is the news after a request), or a
+    repeat of a message the session agent itself sent the voice agent during that turn (contained
+    in it, or 80% of words shared; this link's own notifications don't count). Not when the user
+    asked to hear it the moment it's done.
+  - The voice agent can call `stay_silent {reason}`: that turn's text is neither spoken nor
+    captioned, and the Voice tab gets "voice stayed silent". A reply that is only punctuation or a
+    marker ("." or "(silent)") counts as silent too (`voice_agent.silent`).
 
 - **Voice tab** (operator, 2026-12-01). `ConversationJournal` (`session/voice/
 conversation-journal.ts`) writes `$PASEO_HOME/voice-journal/conversations/<sessionAgentId>/

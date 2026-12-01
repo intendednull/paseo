@@ -18,9 +18,10 @@ describe("buildVoiceAgentSystemPrompt", () => {
   test("silence is a valid answer to an item that adds nothing new", () => {
     const prompt = buildVoiceAgentSystemPrompt({ sessionTitle: "Fix" });
     expect(prompt).toContain("Saying nothing is a valid answer.");
-    expect(prompt).toContain("end your turn with no text at all");
+    expect(prompt).toContain("call stay_silent and write nothing else");
+    expect(prompt).toContain("Never narrate that you are staying quiet.");
     expect(wrapSpokenInput("hi", { sessionInbox: "- [1] finished: done" })).toContain(
-      "one that adds nothing new, inbox_read without saying it",
+      "one that adds nothing new, inbox_read it and stay_silent",
     );
   });
 });
