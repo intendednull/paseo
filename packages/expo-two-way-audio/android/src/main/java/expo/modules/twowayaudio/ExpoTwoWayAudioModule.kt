@@ -45,7 +45,6 @@ class ExpoTwoWayAudioModule : Module() {
 
          Function("setBackgroundCapture") { enabled: Boolean ->
              keepRunningInBackground = enabled
-             null
          }
 
          Function("isRecording") {
