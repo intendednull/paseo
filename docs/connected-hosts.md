@@ -4,6 +4,12 @@ A saved host belongs to the daemon that stores it. The app's saved connections r
 Connect A to B through `paseo --host A host` or `paseo.hosts`. Consumers select B by its learned `serverId`; management uses the stable
 `registrationId` created before B is reachable.
 
+The app adds every host in a connected daemon's directory to its saved hosts as a routed
+connection, and drops that connection once the registration is gone. A producer whose hosts are
+short-lived sets `ephemeral=true` in the registration metadata (fly-dispatch's `managed-by` stamp
+counts too). Host pickers list those under Ephemeral and hide the ones offline for more than 30
+minutes behind a toggle (`packages/app/src/hosts/ephemeral.ts`).
+
 ## Ownership and authority
 
 Credentials live in A's `hosts.json`, written atomically with mode `0600` on POSIX systems. Discovery returns a safe

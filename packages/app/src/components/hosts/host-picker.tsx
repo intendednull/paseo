@@ -9,13 +9,17 @@ import {
 import { useTranslation } from "react-i18next";
 import { Text, View } from "react-native";
 import Check from "lucide-react-native/icons/check";
+import ChevronDown from "lucide-react-native/icons/chevron-down";
+import ChevronRight from "lucide-react-native/icons/chevron-right";
 import Plus from "lucide-react-native/icons/plus";
 import Server from "lucide-react-native/icons/server";
 import Settings from "lucide-react-native/icons/settings";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
-import { HostStatusDot } from "@/components/host-status-dot";
+import { HOST_STATUS_DOT_SIZE, HostStatusDot } from "@/components/host-status-dot";
+import { isWeb } from "@/constants/platform";
 import {
   Combobox,
+  ComboboxItem,
   ComboboxTrailingAction,
   useComboboxOptionRowAccessibilityProps,
   type ComboboxProps,
@@ -35,6 +39,7 @@ import {
   getHostRuntimeStore,
   useHostRuntimeConnectionStatus,
   useHosts,
+  useRoutedHostStates,
 } from "@/runtime/host-runtime";
 import { useSessionStore } from "@/stores/session-store";
 import { ICON_SIZE, type Theme } from "@/styles/theme";
@@ -45,6 +50,12 @@ import {
   ENABLE_BUILT_IN_DAEMON_OPTION_ID,
   getHostPickerLabel,
 } from "./host-picker-constants";
+import {
+  buildHostPickerOptions,
+  EPHEMERAL_SECTION_OPTION_ID,
+  isHostPickerStructuralOption,
+  TOGGLE_INACTIVE_OPTION_ID,
+} from "./host-picker-options";
 
 export {
   ADD_HOST_OPTION_ID,
@@ -60,6 +71,8 @@ const HOST_ROW_ICON_SIZE = 14;
 type RenderHostOption = NonNullable<ComboboxProps["renderOption"]>;
 
 const ThemedCheck = withUnistyles(Check);
+const ThemedChevronDown = withUnistyles(ChevronDown);
+const ThemedChevronRight = withUnistyles(ChevronRight);
 const ThemedPlus = withUnistyles(Plus);
 const ThemedServer = withUnistyles(Server);
 const ThemedSettings = withUnistyles(Settings);
@@ -272,6 +285,35 @@ function ActionOptionRow({
   );
 }
 
+function InactiveHostsToggle({
+  label,
+  expanded,
+  active,
+  onToggle,
+}: {
+  label: string;
+  expanded: boolean;
+  active: boolean;
+  onToggle: () => void;
+}): ReactElement {
+  const Icon = expanded ? ThemedChevronDown : ThemedChevronRight;
+  const leadingSlot = useMemo(
+    () => <Icon size={LEADING_RAIL_SIZE} uniProps={mutedIconMapping} />,
+    [Icon],
+  );
+  // Toggling calls `onToggle` rather than the row's select handler, so the picker stays open.
+  return (
+    <ComboboxItem
+      label={label}
+      leadingSlot={leadingSlot}
+      active={active}
+      onPress={onToggle}
+      accessibilityLabel={label}
+      testID="host-picker-toggle-inactive"
+    />
+  );
+}
+
 export interface HostPickerProps {
   hosts: HostPickerHost[];
   value: string;
@@ -322,6 +364,9 @@ export function HostPicker({
   const { t } = useTranslation();
   const localServerId = useLocalDaemonServerId();
   const allHostProfiles = useHosts();
+  const routedHostStates = useRoutedHostStates();
+  const [showInactive, setShowInactive] = useState(false);
+  const [searchQuery, setSearchQuery] = useState("");
   const orderedHosts = useMemo(
     () => orderHostsLocalFirst(hosts, localServerId),
     [hosts, localServerId],
@@ -340,22 +385,36 @@ export function HostPicker({
     getHostRuntimeStore().refreshActiveLatencies(orderedHosts.map((host) => host.serverId));
   }, [open, orderedHosts]);
 
-  const options = useMemo(() => {
-    const hostOptions = orderedHosts.map((host) => ({ id: host.serverId, label: host.label }));
-    if (includeAllHost) {
-      hostOptions.unshift({ id: ALL_HOSTS_OPTION_ID, label: t("sidebar.display.hostFilter.all") });
-    }
-    if (includeAddHost) {
-      hostOptions.push({ id: ADD_HOST_OPTION_ID, label: t("settings.addHost") });
-    }
-    if (includeEnableBuiltInDaemon) {
-      hostOptions.push({
-        id: ENABLE_BUILT_IN_DAEMON_OPTION_ID,
-        label: t("settings.enableBuiltInDaemon"),
-      });
-    }
-    return hostOptions;
-  }, [orderedHosts, includeAllHost, includeAddHost, includeEnableBuiltInDaemon, t]);
+  const isSearchable = searchable === true && orderedHosts.length > SEARCHABLE_THRESHOLD;
+  const searching = isSearchable && searchQuery.trim().length > 0;
+  const resolvedTitle = title ?? t("sidebar.actions.hosts");
+
+  const options = useMemo(
+    () =>
+      buildHostPickerOptions({
+        hosts: orderedHosts,
+        states: routedHostStates,
+        // Read when the picker opens; `open` is a dependency for that reason.
+        nowMs: open ? Date.now() : 0,
+        selectedServerId: value,
+        showInactive,
+        searching,
+        includeAllHost,
+        includeAddHost,
+        includeEnableBuiltInDaemon,
+      }),
+    [
+      orderedHosts,
+      routedHostStates,
+      open,
+      value,
+      showInactive,
+      searching,
+      includeAllHost,
+      includeAddHost,
+      includeEnableBuiltInDaemon,
+    ],
+  );
 
   let firstActionOptionId: string | null = null;
   if (includeAddHost) {
@@ -364,31 +423,46 @@ export function HostPicker({
     firstActionOptionId = ENABLE_BUILT_IN_DAEMON_OPTION_ID;
   }
 
-  const isSearchable = searchable === true && orderedHosts.length > SEARCHABLE_THRESHOLD;
-  const resolvedTitle = title ?? t("sidebar.actions.hosts");
+  const handleOpenChange = useCallback(
+    (nextOpen: boolean) => {
+      if (!nextOpen) {
+        setShowInactive(false);
+        setSearchQuery("");
+      }
+      onOpenChange(nextOpen);
+    },
+    [onOpenChange],
+  );
+
+  const toggleInactive = useCallback(() => setShowInactive((shown) => !shown), []);
 
   const handleSelect = useCallback(
     (id: string) => {
+      if (id === TOGGLE_INACTIVE_OPTION_ID) {
+        toggleInactive();
+        return;
+      }
+      if (isHostPickerStructuralOption(id)) return;
       if (id === ADD_HOST_OPTION_ID) {
-        onOpenChange(false);
+        handleOpenChange(false);
         onAddHost?.();
         return;
       }
       if (id === ENABLE_BUILT_IN_DAEMON_OPTION_ID) {
-        onOpenChange(false);
+        handleOpenChange(false);
         onEnableBuiltInDaemon?.();
         return;
       }
       onSelect(id);
-      onOpenChange(false);
+      handleOpenChange(false);
     },
-    [onAddHost, onEnableBuiltInDaemon, onOpenChange, onSelect],
+    [handleOpenChange, onAddHost, onEnableBuiltInDaemon, onSelect, toggleInactive],
   );
 
   const handleManageHosts = useCallback(() => {
-    onOpenChange(false);
+    handleOpenChange(false);
     onManageHosts?.();
-  }, [onManageHosts, onOpenChange]);
+  }, [onManageHosts, handleOpenChange]);
 
   const manageHostsAction = useMemo(
     () => (onManageHosts ? <ManageHostsButton onPress={handleManageHosts} /> : null),
@@ -397,6 +471,23 @@ export function HostPicker({
 
   const renderOption = useCallback<RenderHostOption>(
     ({ option, selected, active, onPress }) => {
+      if (option.id === EPHEMERAL_SECTION_OPTION_ID) {
+        return (
+          <View style={styles.sectionLabel} testID="host-picker-ephemeral-section">
+            <Text style={styles.sectionLabelText}>{option.label}</Text>
+          </View>
+        );
+      }
+      if (option.id === TOGGLE_INACTIVE_OPTION_ID) {
+        return (
+          <InactiveHostsToggle
+            label={option.label}
+            expanded={showInactive}
+            active={active}
+            onToggle={toggleInactive}
+          />
+        );
+      }
       if (option.id === ALL_HOSTS_OPTION_ID) {
         return (
           <AllHostsOption
@@ -451,6 +542,8 @@ export function HostPicker({
       hostOptionTestID,
       manageHostsAction,
       orderedHosts.length,
+      showInactive,
+      toggleInactive,
     ],
   );
 
@@ -463,10 +556,13 @@ export function HostPicker({
         onSelect={handleSelect}
         renderOption={renderOption}
         searchable={isSearchable}
+        onSearchQueryChange={setSearchQuery}
+        // handleSelect closes the picker itself, so the inactive toggle can leave it open.
+        keepOpenOnSelect
         searchPlaceholder={t("sidebar.host.searchPlaceholder")}
         title={resolvedTitle}
         open={open}
-        onOpenChange={onOpenChange}
+        onOpenChange={handleOpenChange}
         anchorRef={anchorRef}
         restoreFocusRef={restoreFocusRef}
         desktopPlacement={desktopPlacement}
@@ -479,6 +575,19 @@ export function HostPicker({
 const styles = StyleSheet.create((theme) => ({
   rowEnvelope: {
     position: "relative",
+  },
+  // On the combobox rows' rail: their padding, their native inset, and the status dot's ink.
+  sectionLabel: {
+    paddingLeft: theme.spacing[3] + (theme.iconSize.sm - HOST_STATUS_DOT_SIZE) / 2,
+    paddingRight: theme.spacing[3],
+    paddingTop: theme.spacing[2],
+    paddingBottom: theme.spacing[1],
+    marginHorizontal: isWeb ? 0 : theme.spacing[1],
+  },
+  sectionLabelText: {
+    fontSize: theme.fontSize.sm,
+    fontWeight: theme.fontWeight.medium,
+    color: theme.colors.foregroundMuted,
   },
   // Shared leading rail: the status dot on host rows and the '+' / All hosts glyph share one
   // centered 16px column aligned to the first line's 18px line-height.
