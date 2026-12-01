@@ -1,11 +1,19 @@
 import type { Page } from "@playwright/test";
 import { expect, test } from "../support/fixtures";
+import { openSettings } from "../support/helpers/app";
 import { connectDaemonClient } from "../support/helpers/daemon-client-loader";
+import { getE2EDaemonPort } from "../support/helpers/daemon-port";
+import { addConnectedHostAndReload } from "../support/helpers/hosts";
 import {
   type IsolatedHostDaemon,
   startIsolatedHostDaemon,
 } from "../support/helpers/isolated-host-daemon";
 import { getServerId } from "../support/helpers/server-id";
+import {
+  openHostSection,
+  removeHostFromHostPage,
+  selectSettingsHost,
+} from "../support/helpers/settings";
 
 type DaemonClient = import("@getpaseo/client/internal/daemon-client").DaemonClient;
 
@@ -141,6 +149,87 @@ test.describe("New workspace host picker on a phone", () => {
       await Promise.allSettled(registrations.map((id) => origin.removeHost(id)));
       await origin.close();
       await Promise.allSettled(daemons.map((daemon) => daemon.close()));
+    }
+  });
+});
+
+function hostStatus(host: { status: string }): string {
+  return host.status;
+}
+
+/** Each saved host's serverId with its connection ids, as the app stored them. */
+function storedHosts(page: Page): Promise<Array<[string, string[]]>> {
+  return page.evaluate(() =>
+    (
+      JSON.parse(localStorage.getItem("@paseo:daemon-registry") ?? "[]") as Array<{
+        serverId: string;
+        connections: Array<{ id: string }>;
+      }>
+    ).map((host) => [host.serverId, host.connections.map((connection) => connection.id)]),
+  );
+}
+
+test.describe("Routed hosts whose origin is removed", () => {
+  test("removing the origin forgets the hosts it routed and keeps direct pairings", async ({
+    page,
+  }) => {
+    test.setTimeout(240_000);
+    const run = crypto.randomUUID().slice(0, 8);
+    const originDaemon = await startIsolatedHostDaemon(`srv_origin_${run}`);
+    const routedDaemon = await startIsolatedHostDaemon(`srv_fly_ws_${run}`);
+    const origin = await connectDaemonClient<DaemonClient>({
+      port: originDaemon.port,
+      clientIdPrefix: "orphaned-routes-origin",
+    });
+    const self = getServerId();
+    const originId = originDaemon.serverId;
+    const routedId = routedDaemon.serverId;
+    const selfDirect = `direct:localhost:${getE2EDaemonPort()}`;
+
+    try {
+      // The origin routes to a fly-dispatch host, and to this app's own daemon too.
+      for (const [connection, label, metadata] of [
+        [`127.0.0.1:${routedDaemon.port}`, "fly-ws", { "managed-by": "fly-dispatch" }],
+        [`127.0.0.1:${getE2EDaemonPort()}`, "self", {}],
+      ] as const) {
+        await origin.addHost({ connection, label, metadata });
+      }
+      const statuses = async () => (await origin.listHosts()).hosts.map(hostStatus);
+      await expect.poll(statuses, { timeout: 60_000 }).toEqual(["online", "online"]);
+
+      await page.goto("/new");
+      await addConnectedHostAndReload(page, {
+        serverId: originId,
+        label: "origin",
+        port: originDaemon.port,
+      });
+      await expect
+        .poll(() => storedHosts(page), { timeout: 60_000 })
+        .toEqual([
+          [self, [selfDirect, `via:${originId}`]],
+          [originId, [`direct:localhost:${originDaemon.port}`]],
+          [routedId, [`via:${originId}`]],
+        ]);
+
+      await openSettings(page);
+      await selectSettingsHost(page, originId);
+      await openHostSection(page, originId, "host");
+      await removeHostFromHostPage(page, originId);
+
+      await expect.poll(() => storedHosts(page)).toEqual([[self, [selfDirect]]]);
+      await page.locator('[data-testid="settings-host-picker"]:visible').click();
+      await expect(
+        page.locator(`[data-testid="settings-host-picker-item-${self}"]:visible`),
+      ).toBeVisible();
+      await expect(page.locator(`[data-testid^="settings-host-picker-item-"]:visible`)).toHaveCount(
+        1,
+      );
+      await page.screenshot({
+        path: test.info().outputPath("settings-hosts-after-origin-removed.png"),
+      });
+    } finally {
+      await origin.close();
+      await Promise.allSettled([originDaemon.close(), routedDaemon.close()]);
     }
   });
 });

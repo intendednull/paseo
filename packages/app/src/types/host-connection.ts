@@ -406,16 +406,53 @@ export function pruneRoutedConnectionsInProfiles(input: {
   listedServerIds: ReadonlySet<string>;
   now?: string;
 }): HostProfile[] {
-  const isStale = (host: HostProfile, connection: HostConnection): boolean =>
-    connection.type === "routed" &&
-    connection.originServerId === input.originServerId &&
-    !input.listedServerIds.has(host.serverId);
-  if (!input.profiles.some((host) => host.connections.some((c) => isStale(host, c)))) {
-    return input.profiles;
+  return dropConnectionsInProfiles(
+    input.profiles,
+    (host, connection) =>
+      connection.type === "routed" &&
+      connection.originServerId === input.originServerId &&
+      !input.listedServerIds.has(host.serverId),
+    input.now,
+  );
+}
+
+/**
+ * Drops the routed connections whose origin is no longer a saved host, and the hosts left without
+ * a connection. No directory is observed for a removed origin, so nothing else would ever prune
+ * them. `unreadableServerIds` names stored hosts this build can't read; they still count as
+ * saved. Returns `profiles` itself when nothing was dropped.
+ */
+export function pruneOrphanedRoutedConnectionsInProfiles(input: {
+  profiles: HostProfile[];
+  unreadableServerIds?: ReadonlySet<string>;
+  now?: string;
+}): HostProfile[] {
+  let profiles = input.profiles;
+  for (;;) {
+    const saved = new Set(profiles.map((host) => host.serverId));
+    const next = dropConnectionsInProfiles(
+      profiles,
+      (_host, connection) =>
+        connection.type === "routed" &&
+        !saved.has(connection.originServerId) &&
+        !input.unreadableServerIds?.has(connection.originServerId),
+      input.now,
+    );
+    if (next === profiles) return profiles;
+    profiles = next;
   }
-  const now = input.now ?? new Date().toISOString();
-  return input.profiles.flatMap((host) => {
-    const connections = host.connections.filter((connection) => !isStale(host, connection));
+}
+
+function dropConnectionsInProfiles(
+  profiles: HostProfile[],
+  isDropped: (host: HostProfile, connection: HostConnection) => boolean,
+  now = new Date().toISOString(),
+): HostProfile[] {
+  if (!profiles.some((host) => host.connections.some((c) => isDropped(host, c)))) {
+    return profiles;
+  }
+  return profiles.flatMap((host) => {
+    const connections = host.connections.filter((connection) => !isDropped(host, connection));
     if (connections.length === host.connections.length) return [host];
     if (connections.length === 0) return [];
     const preferredConnectionId = connections.some((c) => c.id === host.preferredConnectionId)
@@ -745,6 +782,15 @@ export function forgetUnreadableHost(
     hosts: unreadable.hosts.filter((entry) => readStoredServerId(entry) !== serverId),
     connectionsByServerId,
   };
+}
+
+export function unreadableHostServerIds(unreadable: UnreadableHostEntries): Set<string> {
+  const ids = new Set<string>();
+  for (const entry of unreadable.hosts) {
+    const serverId = readStoredServerId(entry);
+    if (serverId) ids.add(serverId);
+  }
+  return ids;
 }
 
 function readStoredServerId(entry: unknown): string | null {

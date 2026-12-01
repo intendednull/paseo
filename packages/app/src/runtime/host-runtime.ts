@@ -19,6 +19,7 @@ import {
   createRemoteSshHostConnection,
   forgetUnreadableHost,
   pinRelayProtectedSecurityInProfiles,
+  pruneOrphanedRoutedConnectionsInProfiles,
   pruneRoutedConnectionsInProfiles,
   readHostRegistry,
   upsertHostConnectionInProfiles,
@@ -28,6 +29,7 @@ import {
   type HostConnection,
   type HostProfile,
   type UnreadableHostEntries,
+  unreadableHostServerIds,
 } from "@/types/host-connection";
 import { defaultHostAppearance, type HostBadgeDisplay, type HostColor } from "@/hosts/appearance";
 import {
@@ -2034,8 +2036,12 @@ export class HostRuntimeStore {
         if (registry.movedConnectionPassword) {
           shouldPersistHosts = true;
         }
-        profiles = registry.hosts.filter((entry) => !isPlaceholderServerId(entry.serverId));
-        if (profiles.length !== registry.hosts.length) {
+        const loaded = registry.hosts.filter((entry) => !isPlaceholderServerId(entry.serverId));
+        profiles = pruneOrphanedRoutedConnectionsInProfiles({
+          profiles: loaded,
+          unreadableServerIds: unreadableHostServerIds(registry.unreadable),
+        });
+        if (profiles !== loaded || loaded.length !== registry.hosts.length) {
           shouldPersistHosts = true;
         }
       }
@@ -2529,8 +2535,11 @@ export class HostRuntimeStore {
 
   async removeHost(serverId: string): Promise<void> {
     await this.revokePushNotifications({ client: this.getClient(serverId), serverId });
-    const remaining = this.hosts.filter((daemon) => daemon.serverId !== serverId);
     this.unreadableHosts = forgetUnreadableHost(this.unreadableHosts, serverId);
+    const remaining = pruneOrphanedRoutedConnectionsInProfiles({
+      profiles: this.hosts.filter((daemon) => daemon.serverId !== serverId),
+      unreadableServerIds: unreadableHostServerIds(this.unreadableHosts),
+    });
     this.setHostsAndSync(remaining);
     await this.persistHosts();
   }
