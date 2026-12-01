@@ -698,6 +698,7 @@ export class VoiceSession {
       voiceAgentId: options.createAgentId?.() ?? uuidv4(),
       ...(options.homeDir ? { homeDir: options.homeDir } : {}),
       userTurnOpen: () => this.isUserTurnOpen(),
+      conversationQuiet: () => !this.isUserTurnOpen() && this.speech.isIdle,
       speakUnspokenReply: (text) => {
         this.latency.spoke();
         this.speakCount += 1;
@@ -771,6 +772,7 @@ export class VoiceSession {
     const unheardUpdates = link.takeUnheardRelays();
     const heldActions = link.takeHeldActionsForReview();
     const typedToSession = link.takeTypedMessages();
+    const sessionInbox = link.inboxForInput();
     const sessionStatus = link.statusLine();
     const home = await link.loadHome();
     const sessionContext = await link.takeSessionContext().catch(() => undefined);
@@ -780,6 +782,7 @@ export class VoiceSession {
       ...(unheardUpdates ? { unheardUpdates } : {}),
       ...(heldActions ? { heldActions } : {}),
       ...(typedToSession ? { typedToSession } : {}),
+      ...(sessionInbox ? { sessionInbox } : {}),
       ...(home?.preferences ? { voicePreferences: home.preferences } : {}),
       ...(home?.index ? { voiceMemoryIndex: home.index } : {}),
       ...(sessionStatus ? { sessionStatus } : {}),

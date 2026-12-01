@@ -10,6 +10,7 @@ export const VOICE_AGENT_TOOL_NAMES = [
   "answer_permission",
   "stop_session",
   "show_on_screen",
+  "inbox_read",
   "home_list",
   "home_read",
   "home_write",
@@ -49,14 +50,28 @@ export function registerVoiceAgentTools(registerTool: RegisterTool, bridge: Voic
     {
       title: "Tell the session",
       description:
-        'Forward a request or correction to the session agent, which does the work. Returns at once. "queue" (default) waits for its current turn; "steer" joins the running turn (corrections); "interrupt" stops the turn and starts a new one with this message.',
+        'Forward a request or correction to the session agent, which does the work. Returns at once; never wait for the session. "queue" (default) waits for its current turn; "steer" joins the running turn (corrections); "interrupt" stops the turn and starts a new one with this message. Its result lands in your inbox; set notify_when_done only if the user asked to hear it the moment it\'s done.',
       inputSchema: {
         message: z.string().trim().min(1),
         when: z.enum(["queue", "steer", "interrupt"]).optional(),
+        notify_when_done: z.boolean().optional(),
       },
       outputSchema: { guidance: z.string() },
     },
-    async ({ message, when }) => result(await bridge.tellSession(message, when ?? "queue")),
+    async ({ message, when, notify_when_done }) =>
+      result(await bridge.tellSession(message, when ?? "queue", notify_when_done === true)),
+  );
+
+  registerTool(
+    "inbox_read",
+    {
+      title: "Mark inbox items told",
+      description:
+        "After telling the user a session result from <session-inbox>, mark it told with its id, so it stops coming with their words. Leave items the user said to keep for later.",
+      inputSchema: { ids: z.array(z.number().int()).optional() },
+      outputSchema: { read: z.number(), left: z.number() },
+    },
+    async ({ ids }) => result(await bridge.inboxRead(ids)),
   );
 
   registerTool(

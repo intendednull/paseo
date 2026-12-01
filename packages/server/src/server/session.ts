@@ -1909,7 +1909,9 @@ export class Session {
         receipt.dispatched.catch((error: unknown) =>
           logger.warn({ err: error, recipientId }, "Voice agent message was not delivered"),
         );
-        return settledGuidance(receipt);
+        // Never wait on the session (a steer's outcome can take seconds): the voice agent goes
+        // straight back to the user, and the session's reply arrives in its inbox.
+        return receipt.guidance;
       },
       notify: ({ recipientId, senderId, senderTitle, event, text }) => {
         const receipt = this.agentMessages.enqueue({

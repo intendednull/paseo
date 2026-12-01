@@ -71,6 +71,17 @@ escalation, decider retune, agent-home.
   too, RTF 1.25-2.05). Fixed: the streaming final wait is 3 s, and a turn whose final has not come
   takes its latest partial (`voice_turn.final_transcript_timeout` logs `fromPartials`).
 
+- **Async session inbox** (operator, 2026-12-01: "keep having a conversation with the voice agent
+  as the session is working in the background, and then when the session replies… it's just
+  queued in the inbox"). Results (finished, failed, stopped, progress) go to `SessionInbox`
+  (`session-inbox.ts`) instead of starting a voice agent turn. After 1.5 s of quiet (user turn
+  closed, speech idle, voice agent idle) one heads-up turn names them and offers them; unread
+  items ride every spoken input as `<session-inbox>`; `inbox_read` marks them told (8 items
+  max, 30 min expiry). Permission requests and questions still come at once. `tell_session`
+  never waits (a steer no longer waits up to 10 s for its outcome) and takes
+  `notify_when_done` for "tell me as soon as it's done". Logs: `voice_inbox.queued`,
+  `heads_up` (waitedMs), `read` (waitedMs, afterHeadsUpMs), `expired`, `immediate`.
+
 ### Open decisions
 
 - App prebuffer (1.2 s) once the TTS speed lead's audio.cpp Q8_0 talker goes live (staged by

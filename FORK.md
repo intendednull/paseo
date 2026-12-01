@@ -29,7 +29,7 @@ Contributions upstream are OFF unless the operator asks, for that change only.
 
 `git log --reverse $(cat .fork/base)..sync/<tag>` — `.fork/base` names the upstream tag the
 queue sits on. Every commit carries `Upstream-Status:`
-(backport | submitted | closed (<reason>) | unsent | local) and `Drop-When:`.
+(backport | submitted | closed (<reason>) | unsent | local | fork-only) and `Drop-When:`.
 
 ## Drop-When at a glance
 
@@ -102,6 +102,7 @@ The commit trailers are authoritative; this is the summary.
 | fix(app): hand the next voice chunk to native before the current ends      | upstream's native PCM playback has no join underruns                  |
 | fix(voice): the end-of-turn decider re-checks in steady quiet              | upstream's end-of-turn decider handles change-only signals            |
 | fix(voice): a late streaming final falls back to the latest partial        | upstream keeps the words when a streaming final is late               |
+| feat(voice): session results wait in the voice agent's inbox               | upstream's voice agent queues session results instead of pushing them |
 
 ## Branches
 

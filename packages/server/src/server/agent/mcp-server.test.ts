@@ -6772,6 +6772,7 @@ describe("speak MCP tool", () => {
       "answer_permission",
       "stop_session",
       "show_on_screen",
+      "inbox_read",
     ]) {
       expect(lookupTool(server, name), name).toBeDefined();
     }
@@ -6779,7 +6780,7 @@ describe("speak MCP tool", () => {
       expect(lookupTool(server, name), name).toBeUndefined();
     }
     await registeredTool(server, "tell_session").handler({ message: "Run the tests" });
-    expect(tellSession).toHaveBeenCalledWith("Run the tests", "queue");
+    expect(tellSession).toHaveBeenCalledWith("Run the tests", "queue", false);
   });
 
   it("does not register speak tool unless voice tools are enabled", async () => {
