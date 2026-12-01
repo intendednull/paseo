@@ -61,6 +61,21 @@ export interface VoiceRuntimeSnapshot {
   hasVoiceAgent: boolean;
 }
 
+/**
+ * Voice is already talking to another session. A call moves only by an explicit user action
+ * (`moveVoice`): nothing else may re-target it (ISS-006, a call that jumped to the session that
+ * had just finished a turn).
+ */
+export class VoiceCallActiveError extends Error {
+  constructor(
+    readonly activeServerId: string,
+    readonly activeAgentId: string,
+  ) {
+    super("Voice is already on a call with another session");
+    this.name = "VoiceCallActiveError";
+  }
+}
+
 export interface VoiceRuntimeTelemetrySnapshot {
   volume: number;
   isSpeaking: boolean;
@@ -222,7 +237,10 @@ export interface VoiceRuntime {
   handleCapturePcm(chunk: Uint8Array): void;
   handleCaptureVolume(level: number): void;
   handleAudioOutput(serverId: string, payload: AudioOutputPayload): void;
+  /** Starts a call; rejects with `VoiceCallActiveError` while a call with another session runs. */
   startVoice(serverId: string, agentId: string): Promise<void>;
+  /** Moves the call to another session; only for an explicit user action. */
+  moveVoice(serverId: string, agentId: string): Promise<void>;
   stopVoice(): Promise<void>;
   destroy(): Promise<void>;
   toggleMute(): void;
@@ -710,6 +728,86 @@ export function createVoiceRuntime(deps: VoiceRuntimeDeps): VoiceRuntime {
     }
   }
 
+  /** Starts voice for an agent, ending the call with any other one first. */
+  async function beginVoice(serverId: string, agentId: string): Promise<void> {
+    const session = sessions.get(serverId);
+    if (!session) {
+      throw new Error(`Voice runtime is not ready for host ${serverId}`);
+    }
+    if (!session.connected) {
+      throw new Error(`Host ${serverId} is not connected`);
+    }
+
+    const serverInfo = deps.getServerInfo(serverId);
+    const unavailableMessage = resolveVoiceUnavailableMessage({
+      serverInfo,
+      mode: "voice",
+    });
+    if (unavailableMessage) {
+      throw new Error(unavailableMessage);
+    }
+
+    const previousServerId = state.snapshot.activeServerId;
+    const previousAgentId = state.snapshot.activeAgentId;
+    const generation = state.generation + 1;
+    let enabledCurrentVoiceMode = false;
+    state.generation = generation;
+    state.transportReady = false;
+    patchSnapshot((prev) => ({
+      ...prev,
+      isVoiceSwitching: true,
+      phase: "starting",
+      activeServerId: serverId,
+      activeAgentId: agentId,
+    }));
+
+    try {
+      if (
+        state.snapshot.isVoiceMode &&
+        previousServerId &&
+        (previousServerId !== serverId || previousAgentId !== agentId)
+      ) {
+        const previousSession = sessions.get(previousServerId);
+        if (previousSession) {
+          previousSession.adapter.setAssistantAudioPlaying(false);
+          await previousSession.adapter.setVoiceMode(false);
+        }
+      }
+
+      await deps.activateKeepAwake(KEEP_AWAKE_TAG).catch((error) => {
+        console.warn("[VoiceRuntime] Failed to activate keep-awake:", error);
+      });
+
+      await deps.engine.initialize();
+      const result = await session.adapter.setVoiceMode(true, agentId);
+      enabledCurrentVoiceMode = true;
+      const hasVoiceAgent = Boolean(result?.voiceAgentId);
+      patchSnapshot((prev) => ({ ...prev, hasVoiceAgent }));
+      await deps.engine.startCapture();
+      if (state.generation !== generation) {
+        return;
+      }
+
+      state.transportReady = true;
+      state.turnInProgress = false;
+      uploader.reset();
+      resetCaptureTelemetry();
+      patchSnapshot((prev) => ({
+        ...prev,
+        isVoiceMode: true,
+        isVoiceSwitching: false,
+        phase: "listening",
+        isMuted: deps.engine.isMuted(),
+      }));
+    } catch (error) {
+      if (enabledCurrentVoiceMode) {
+        await session.adapter.setVoiceMode(false).catch(() => undefined);
+      }
+      await performLocalStop();
+      throw error;
+    }
+  }
+
   const api: VoiceRuntime = {
     subscribe(listener) {
       listeners.add(listener);
@@ -853,82 +951,24 @@ export function createVoiceRuntime(deps: VoiceRuntimeDeps): VoiceRuntime {
     },
 
     async startVoice(serverId, agentId) {
-      const session = sessions.get(serverId);
-      if (!session) {
-        throw new Error(`Voice runtime is not ready for host ${serverId}`);
+      const { isVoiceMode, phase, activeServerId, activeAgentId } = state.snapshot;
+      if (
+        isVoiceMode &&
+        phase !== "stopping" &&
+        activeServerId &&
+        activeAgentId &&
+        (activeServerId !== serverId || activeAgentId !== agentId)
+      ) {
+        throw new VoiceCallActiveError(activeServerId, activeAgentId);
       }
-      if (!session.connected) {
-        throw new Error(`Host ${serverId} is not connected`);
-      }
+      await beginVoice(serverId, agentId);
+    },
 
-      const serverInfo = deps.getServerInfo(serverId);
-      const unavailableMessage = resolveVoiceUnavailableMessage({
-        serverInfo,
-        mode: "voice",
-      });
-      if (unavailableMessage) {
-        throw new Error(unavailableMessage);
-      }
-
-      const previousServerId = state.snapshot.activeServerId;
-      const previousAgentId = state.snapshot.activeAgentId;
-      const generation = state.generation + 1;
-      let enabledCurrentVoiceMode = false;
-      state.generation = generation;
-      state.transportReady = false;
-      patchSnapshot((prev) => ({
-        ...prev,
-        isVoiceSwitching: true,
-        phase: "starting",
-        activeServerId: serverId,
-        activeAgentId: agentId,
-      }));
-
-      try {
-        if (
-          state.snapshot.isVoiceMode &&
-          previousServerId &&
-          (previousServerId !== serverId || previousAgentId !== agentId)
-        ) {
-          const previousSession = sessions.get(previousServerId);
-          if (previousSession) {
-            previousSession.adapter.setAssistantAudioPlaying(false);
-            await previousSession.adapter.setVoiceMode(false);
-          }
-        }
-
-        await deps.activateKeepAwake(KEEP_AWAKE_TAG).catch((error) => {
-          console.warn("[VoiceRuntime] Failed to activate keep-awake:", error);
-        });
-
-        await deps.engine.initialize();
-        const result = await session.adapter.setVoiceMode(true, agentId);
-        enabledCurrentVoiceMode = true;
-        const hasVoiceAgent = Boolean(result?.voiceAgentId);
-        patchSnapshot((prev) => ({ ...prev, hasVoiceAgent }));
-        await deps.engine.startCapture();
-        if (state.generation !== generation) {
-          return;
-        }
-
-        state.transportReady = true;
-        state.turnInProgress = false;
-        uploader.reset();
-        resetCaptureTelemetry();
-        patchSnapshot((prev) => ({
-          ...prev,
-          isVoiceMode: true,
-          isVoiceSwitching: false,
-          phase: "listening",
-          isMuted: deps.engine.isMuted(),
-        }));
-      } catch (error) {
-        if (enabledCurrentVoiceMode) {
-          await session.adapter.setVoiceMode(false).catch(() => undefined);
-        }
-        await performLocalStop();
-        throw error;
-      }
+    async moveVoice(serverId, agentId) {
+      console.info(
+        `[VoiceRuntime#${instanceId}] Moving the call from ${state.snapshot.activeAgentId} to ${agentId}`,
+      );
+      await beginVoice(serverId, agentId);
     },
 
     async stopVoice() {

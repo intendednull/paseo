@@ -1,7 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { DaemonServerInfo } from "@/stores/session-store";
 import type { AudioEngine } from "@/audio";
-import { createVoiceRuntime, type VoiceSessionAdapter } from "@/voice/voice-runtime";
+import {
+  createVoiceRuntime,
+  VoiceCallActiveError,
+  type VoiceSessionAdapter,
+} from "@/voice/voice-runtime";
 import { REALTIME_VOICE_VAD_CONFIG } from "@/voice/realtime-voice-config";
 
 const CUE_MIME_TYPE = "audio/pcm;rate=16000;bits=16";
@@ -109,6 +113,38 @@ describe("voice runtime", () => {
       activeServerId: "server-1",
       activeAgentId: "agent-1",
     });
+  });
+
+  // ISS-006: the call jumped to the session that had just finished a turn, with no tap.
+  it("refuses to re-target a running call through startVoice", async () => {
+    const adapter = createSessionAdapter();
+    const { runtime } = createRuntime();
+    runtime.registerSession(adapter);
+    await runtime.startVoice("server-1", "agent-1");
+
+    await expect(runtime.startVoice("server-1", "agent-2")).rejects.toBeInstanceOf(
+      VoiceCallActiveError,
+    );
+
+    expect(adapter.setVoiceMode).toHaveBeenCalledTimes(1);
+    expect(runtime.getSnapshot()).toMatchObject({
+      isVoiceMode: true,
+      activeAgentId: "agent-1",
+      phase: "listening",
+    });
+  });
+
+  it("moves a running call to another session on an explicit move", async () => {
+    const adapter = createSessionAdapter();
+    const { runtime } = createRuntime();
+    runtime.registerSession(adapter);
+    await runtime.startVoice("server-1", "agent-1");
+
+    await runtime.moveVoice("server-1", "agent-2");
+
+    expect(adapter.setVoiceMode).toHaveBeenNthCalledWith(2, false);
+    expect(adapter.setVoiceMode).toHaveBeenNthCalledWith(3, true, "agent-2");
+    expect(runtime.getSnapshot()).toMatchObject({ isVoiceMode: true, activeAgentId: "agent-2" });
   });
 
   it("streams continuous PCM chunks and waits after receiving a transcript", async () => {
