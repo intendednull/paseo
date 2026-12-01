@@ -82,6 +82,8 @@ export interface StreamingToneEvent {
   labels: Array<{ label: string; p: number }>;
   /** The label it settles on; null when unsure or too little speech: no emotion signal. */
   top: string | null;
+  /** The model's probability for `top`, when it sends one. */
+  p?: number;
   speechMs?: number;
   /** Non-speech vocal events heard in the segment (laughter, a sigh). */
   events?: Array<{ event: string; p: number }>;

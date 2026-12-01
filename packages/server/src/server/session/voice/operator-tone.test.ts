@@ -54,6 +54,11 @@ describe("summarizeTone", () => {
     });
   });
 
+  test("top's own p wins over its entry in labels", () => {
+    const summary = summarizeTone([r("a", "upbeat", 0.6, 900, { p: 0.72, labels: [] })]);
+    expect(summary.p).toBe(0.72);
+  });
+
   test("the store summarises only the turn's segments and counts the missing", () => {
     const store = new ToneReadings();
     store.record(r("a", "low", 0.8, 1000));
