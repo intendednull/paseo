@@ -147,7 +147,7 @@ const WORD_CHARACTER = /[\p{L}\p{N}]/u;
 
 /**
  * Whether a known tag may go here, and how it is placed: allowed by the operator, its slot still
- * free at this spot, a sentence tag at a sentence start, an inline one not inside a word, a sound
+ * free at this spot and the spot not yet full, a sentence tag at a sentence start, an inline one not inside a word, a sound
  * effect with its written sound right after it. Null: drop it.
  */
 function tagFits(
@@ -157,7 +157,8 @@ function tagFits(
   at: { spoken: string; after: string; slots: Set<string> },
 ): DirectionPlacement | null {
   const category = caps.categories[tag.category];
-  if (!category || !allowedByPolicy(tag, policy) || at.slots.has(slotOf(tag))) return null;
+  if (!category || !allowedByPolicy(tag, policy)) return null;
+  if (at.slots.has(slotOf(tag)) || at.slots.size >= caps.maxStack) return null;
   const placement = placementOf(category, tag.value);
   const next = at.after.slice(0, 1);
   if (placement === "sentence_start") {

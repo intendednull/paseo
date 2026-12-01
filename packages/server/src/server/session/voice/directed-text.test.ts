@@ -12,7 +12,7 @@ import {
 import { VOICE_DIRECTION_SECTION } from "./voice-agent-home.js";
 
 /** voxswap's `direction` for Higgs Audio v3 (tts-clone d96506b), trimmed to what the tests use. */
-export const HIGGS = parseDirectionCaps({
+const HIGGS_RAW = {
   format: "higgs-v3",
   open: "<|",
   close: "|>",
@@ -44,7 +44,8 @@ export const HIGGS = parseDirectionCaps({
   },
   rules: ["Only the listed tags work."],
   examples: ["<|emotion:elation|>No way, it shipped?"],
-})!;
+};
+export const HIGGS = parseDirectionCaps(HIGGS_RAW)!;
 
 const ALL = { tags: true, soundEffects: true, avoid: new Set<string>() };
 
@@ -88,6 +89,28 @@ describe("parseDirectedText", () => {
       "<|mood:odd|>",
       "<|sfx:laughter|>",
     ]);
+  });
+
+  test("drops an unknown value in a known category (Higgs reads it out and loses the take)", () => {
+    const parsed = parseDirectedText("<|emotion:excited|>Okay, the deploy finished.", HIGGS);
+    expect(parsed.directed).toBe("Okay, the deploy finished.");
+    expect(parsed.dropped).toEqual(["<|emotion:excited|>"]);
+  });
+
+  test("keeps at most the model's stack at one spot, three when undeclared", () => {
+    const text =
+      "<|emotion:elation|><|prosody:expressive_high|><|prosody:speed_fast|><|style:shouting|>Okay. <|emotion:amusement|>Next.";
+    const parsed = parseDirectedText(text, HIGGS);
+    expect(HIGGS.maxStack).toBe(3);
+    expect(parsed.directed).toBe(
+      "<|emotion:elation|><|prosody:expressive_high|><|prosody:speed_fast|>Okay. <|emotion:amusement|>Next.",
+    );
+    expect(parsed.dropped).toEqual(["<|style:shouting|>"]);
+
+    const tight = parseDirectionCaps({ ...HIGGS_RAW, max_stack: 1 })!;
+    expect(parseDirectedText(text, tight).directed).toBe(
+      "<|emotion:elation|>Okay. <|emotion:amusement|>Next.",
+    );
   });
 
   test("tolerates case and stray spaces in a tag", () => {
@@ -188,6 +211,7 @@ describe("directed speech in the voice agent prompt", () => {
     );
     expect(prompt).toContain('laughter "Haha / Hehe"');
     expect(prompt).toContain("- Only the listed tags work.");
+    expect(prompt).toContain("at most 3 tags at one spot");
     expect(prompt).toContain('"Voice direction" section overrides these defaults');
     expect(prompt).toContain("Green on the first try. Mark the calendar.");
     expect(prompt).toContain('bad, inside a word: "bu<|prosody:pause|>ild"');

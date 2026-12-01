@@ -23,10 +23,18 @@ export interface DirectionCaps {
   close: string;
   separator: string;
   categories: Record<string, DirectionCategory>;
+  /**
+   * Most tags at one spot (`max_stack`). Undeclared: 3, from the Higgs v3 probe (TTS clone-compare,
+   * 2026-12-01): six stacked sentence tags dropped the sentence's first word; one emotion plus two
+   * prosody or style tags did not.
+   */
+  maxStack: number;
   /** The model's own prompting rules and examples, as voxswap advertises them. */
   rules: string[];
   examples: string[];
 }
+
+const DEFAULT_MAX_STACK = 3;
 
 export function placementOf(category: DirectionCategory, value: string): DirectionPlacement {
   return category.valuePlacement[value] ?? category.placement;
@@ -89,6 +97,10 @@ export function parseDirectionCaps(value: unknown): DirectionCaps | null {
     close: raw.close,
     separator,
     categories,
+    maxStack:
+      typeof raw.max_stack === "number" && Number.isInteger(raw.max_stack) && raw.max_stack > 0
+        ? raw.max_stack
+        : DEFAULT_MAX_STACK,
     rules: stringList(raw.rules),
     examples: stringList(raw.examples),
   };
