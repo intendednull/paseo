@@ -543,7 +543,7 @@ describe("voice turn controller", () => {
     }
   });
 
-  it("fires the finalization timeout with an empty transcript when a turn only has a partial", async () => {
+  it("fires the finalization timeout with the latest partial when the final never comes", async () => {
     vi.useFakeTimers();
     try {
       const harness = createControllerHarness();
@@ -568,9 +568,18 @@ describe("voice turn controller", () => {
       expect(harness.onFinalTranscript).toHaveBeenCalledWith(
         expect.objectContaining({
           segmentId: "segment-1",
-          transcript: "",
+          transcript: "hello",
         }),
       );
+
+      // A late final for the fired turn is not delivered again.
+      harness.sttSessions[0]?.emitTranscript({
+        segmentId: "segment-1",
+        transcript: "hello there",
+        isFinal: true,
+      });
+      await settleSerialQueue();
+      expect(harness.onFinalTranscript).toHaveBeenCalledTimes(1);
     } finally {
       vi.useRealTimers();
     }
@@ -629,19 +638,24 @@ describe("voice turn controller", () => {
     await vi.waitFor(() => expect(ended).toEqual([true]));
   });
 
-  it("with a streaming STT, waits at most about 1.5 s for a final that never comes", async () => {
-    const harness = createControllerHarness();
-    await harness.controller.start();
-    Object.assign(harness.sttSessions[0]!, { segmentsItself: true });
-    harness.detector.emit("speech_started");
-    await settleSerialQueue();
-    harness.detector.emit("speech_stopped");
-    await settleSerialQueue();
-    harness.sttSessions[0]!.emitCommitted({ segmentId: "s1", previousSegmentId: null });
-    const started = Date.now();
-    await vi.waitFor(() => expect(harness.onFinalTranscript).toHaveBeenCalledTimes(1), {
-      timeout: 3000,
-    });
-    expect(Date.now() - started).toBeLessThan(2500);
+  it("with a streaming STT, waits at most 3 s for a final that never comes", async () => {
+    vi.useFakeTimers();
+    try {
+      const harness = createControllerHarness();
+      await harness.controller.start();
+      Object.assign(harness.sttSessions[0]!, { segmentsItself: true });
+      harness.detector.emit("speech_started");
+      await settleSerialQueue();
+      harness.detector.emit("speech_stopped");
+      await settleSerialQueue();
+      harness.sttSessions[0]!.emitCommitted({ segmentId: "s1", previousSegmentId: null });
+      await vi.advanceTimersByTimeAsync(2900);
+      expect(harness.onFinalTranscript).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(200);
+      await settleSerialQueue();
+      expect(harness.onFinalTranscript).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

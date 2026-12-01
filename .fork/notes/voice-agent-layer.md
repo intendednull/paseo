@@ -65,6 +65,12 @@ escalation, decider retune, agent-home.
   `wouldEndAtQuietMs` and `shadowResumes` (the user spoke again after it would have ended the
   turn) in `voice_turn.decider`. Opt in with `features.voiceMode.turnDecider.enabled: true`.
 
+- **"Didn't catch that" on long turns** (operator, 00:09-00:12Z, 2026-12-01): three turns of
+  21-35 s each timed out at the 1.5 s final wait with the words in their partials. STT decodes
+  ran ~4x slower under machine load (voice-lock lead's speaker benches, load average 55; TTS slow
+  too, RTF 1.25-2.05). Fixed: the streaming final wait is 3 s, and a turn whose final has not come
+  takes its latest partial (`voice_turn.final_transcript_timeout` logs `fromPartials`).
+
 ### Open decisions
 
 - App prebuffer (1.2 s) once the TTS speed lead's audio.cpp Q8_0 talker goes live (staged by
@@ -96,7 +102,7 @@ A Monitor on `~/.paseo/daemon.log` (re-arm every 30 min) for `voice_turn.latency
   preload; Claude-derived providers; spoken plain replies; delegation check (a note, never a
   forward); session status line per input; held session actions; agent-home notes.
 - **STT and turn-taking:** STT pre-roll; updates held while the user speaks; latency records;
-  streaming STT merged (from agent 7a9e84e2), live caption, 1.5 s final wait and "didn't catch
+  streaming STT merged (from agent 7a9e84e2), live caption, 3 s final wait (1.5 s until 2026-12-01) and "didn't catch
   that"; the end-of-turn decider (SAVA + Namo, voxswap `turn-signals` adapter, written by me and
   merged into voxswap); the echo guard.
 
