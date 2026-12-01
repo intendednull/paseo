@@ -11,6 +11,13 @@ import type {
 } from "../../speech/speech-provider.js";
 import type { TurnDetectionProvider } from "../../speech/turn-detection-provider.js";
 import { TurnEndDecider, type TurnDeciderSettings, type TurnSignal } from "./turn-decider.js";
+import {
+  SpeakerVerdicts,
+  type SpeakerVerdict,
+  type SpeakerVerdictSource,
+  type VoiceLockSettings,
+  type VoiceLockSummary,
+} from "./voice-lock.js";
 
 const VOICE_FINAL_TRANSCRIPT_TIMEOUT_MS = 10_000;
 /**
@@ -105,6 +112,8 @@ export interface VoiceTurnControllerCallbacks {
   onSpeechStopped(info?: { early: boolean }): Promise<void>;
   onPartialTranscript(input: { segmentId: string; transcript: string }): Promise<void>;
   onFinalTranscript(input: VoiceFinalTranscript): Promise<void>;
+  /** A mid-turn speaker score of the speech being captured (voice lock). */
+  onSpeakerPartial?(verdict: SpeakerVerdict): void;
   onError(error: Error): void;
 }
 
@@ -127,6 +136,9 @@ interface VoiceFinalTranscript {
   avgLogprob?: number;
   isLowConfidence?: boolean;
   durationMs: number;
+  /** The voice lock's verdicts, when the STT stream sends them; rejected words are already out
+   * of `transcript` when the lock is enabled. */
+  voiceLock?: VoiceLockSummary;
 }
 
 interface FinalizingVoiceTurn {
@@ -137,6 +149,8 @@ interface FinalizingVoiceTurn {
   finalTranscriptSegmentIds: Set<string>;
   transcriptMetaBySegmentId: Map<string, TranscriptSegmentMeta>;
   timeout: ReturnType<typeof setTimeout>;
+  /** Waiting for speaker verdicts after every final came (voice lock). */
+  lockWait?: ReturnType<typeof setTimeout>;
   fired: boolean;
 }
 
@@ -147,6 +161,8 @@ export function createVoiceTurnController(params: {
   sttLanguage?: string;
   /** End turns early on the STT stream's end-of-turn signals, when it provides them. */
   turnDecider?: TurnDeciderSettings;
+  /** Drop turns (and segments) the STT stream's speaker model says are not the operator's. */
+  voiceLock?: VoiceLockSettings;
   callbacks: VoiceTurnControllerCallbacks;
 }): VoiceTurnController {
   const detector = params.turnDetection.createSession({
@@ -162,6 +178,8 @@ export function createVoiceTurnController(params: {
           detector.endSpeech?.();
         })
       : null;
+
+  const verdicts = params.voiceLock ? new SpeakerVerdicts(params.voiceLock) : null;
 
   let state: VoiceInputState = { status: "idle" };
   let resampler: Pcm16MonoResampler | null = null;
@@ -237,7 +255,15 @@ export function createVoiceTurnController(params: {
   }
 
   function assembleFinalTranscript(turn: FinalizingVoiceTurn): VoiceFinalTranscript {
-    const orderedFinalSegmentIds = getOrderedFinalSegmentIds(turn);
+    const finalSegmentIds = getOrderedFinalSegmentIds(turn);
+    const voiceLock = verdicts?.seen
+      ? verdicts.summarize(
+          finalSegmentIds,
+          (id) => (turn.transcriptsBySegmentId.get(id)?.trim() ?? "").length > 0,
+        )
+      : undefined;
+    const dropped = new Set(voiceLock?.dropSegmentIds ?? []);
+    const orderedFinalSegmentIds = finalSegmentIds.filter((id) => !dropped.has(id));
     const transcript = orderedFinalSegmentIds
       .map((segmentId) => turn.transcriptsBySegmentId.get(segmentId)?.trim() ?? "")
       .filter((segment) => segment.length > 0)
@@ -261,6 +287,7 @@ export function createVoiceTurnController(params: {
         : {}),
       ...(allLowConfidence ? { isLowConfidence: true } : {}),
       durationMs: Math.max(0, Date.now() - turn.startedAt),
+      ...(voiceLock ? { voiceLock } : {}),
     };
   }
 
@@ -289,12 +316,28 @@ export function createVoiceTurnController(params: {
 
     turn.fired = true;
     clearTimeout(turn.timeout);
+    if (turn.lockWait) clearTimeout(turn.lockWait);
     currentFinalizingTurn = null;
 
     const receivedFinals = turn.finalTranscriptSegmentIds.size;
     const fromPartials = reason === "timeout" ? fillMissingFinalsFromPartials(turn) : 0;
     for (const segmentId of turn.committedSegmentIds) latestPartialBySegmentId.delete(segmentId);
     const finalTranscript = assembleFinalTranscript(turn);
+    if (finalTranscript.voiceLock) {
+      const lock = finalTranscript.voiceLock;
+      params.logger.info(
+        {
+          turnId: turn.turnId,
+          enforced: lock.enforced,
+          verdict: lock.verdict,
+          segments: lock.segments.map((s) => ({ verdict: s.verdict, score: s.score })),
+          wouldDrop: lock.wouldDropSegmentIds.length,
+          dropped: lock.dropSegmentIds.length,
+        },
+        "voice_turn.voice_lock",
+      );
+      verdicts?.forget(turn.committedSegmentIds);
+    }
     if (reason === "timeout") {
       params.logger.warn(
         {
@@ -327,9 +370,16 @@ export function createVoiceTurnController(params: {
     const allCommittedSegmentsFinal = turn.committedSegmentIds.every((segmentId) =>
       turn.finalTranscriptSegmentIds.has(segmentId),
     );
-    if (allCommittedSegmentsFinal) {
-      fireFinalTranscript(turn, "complete");
+    if (!allCommittedSegmentsFinal) return;
+    // The voice lock acts on verdicts, so an enabled lock waits briefly for one still coming.
+    if (verdicts?.settings.enabled && !verdicts.ready(turn.committedSegmentIds)) {
+      turn.lockWait ??= setTimeout(
+        () => fireFinalTranscript(turn, "complete"),
+        verdicts.settings.waitMs,
+      );
+      return;
     }
+    fireFinalTranscript(turn, "complete");
   }
 
   async function reconnectSttSession(): Promise<void> {
@@ -469,6 +519,18 @@ export function createVoiceTurnController(params: {
       // Optional stream events (see turn-decider.ts); providers without them never end early.
       (session as unknown as TurnSignalSource).on?.("turn_signal", (signal) => {
         if (state.status === "capturing") decider.onSignal(signal);
+      });
+    }
+    if (verdicts) {
+      // Optional stream events (see voice-lock.ts); without them the lock never acts.
+      (session as unknown as SpeakerVerdictSource).on?.("speaker_verdict", (verdict) => {
+        verdicts.record(verdict);
+        if (verdict.partial) {
+          if (state.status === "capturing") params.callbacks.onSpeakerPartial?.(verdict);
+          return;
+        }
+        const turn = currentFinalizingTurn;
+        if (turn?.committedSegmentIds.includes(verdict.segmentId)) maybeFireFinalTranscript(turn);
       });
     }
     session.on("committed", ({ segmentId }) => {

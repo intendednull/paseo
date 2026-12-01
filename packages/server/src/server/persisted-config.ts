@@ -148,10 +148,23 @@ export const SpeechTtsConfigSchema = z.discriminatedUnion("provider", [
     .strict(),
 ]);
 
+/**
+ * Voice lock: act only on the operator's voice, using the speaker verdicts a streaming STT sends
+ * (voxswap's `speaker_model`). Off, it logs what it would have dropped.
+ */
+const VoiceLockSchema = z
+  .object({
+    enabled: z.boolean().optional(),
+    /** How long a finished voice turn waits for a verdict still on its way (default 300). */
+    waitMs: z.number().int().min(0).max(5000).optional(),
+  })
+  .strict();
+
 const FeatureDictationSchema = z
   .object({
     enabled: z.boolean().optional(),
     stt: SpeechSttConfigSchema.optional(),
+    voiceLock: VoiceLockSchema.optional(),
   })
   .strict();
 
@@ -199,6 +212,7 @@ const FeatureVoiceModeSchema = z
       })
       .strict()
       .optional(),
+    voiceLock: VoiceLockSchema.optional(),
     stt: SpeechSttConfigSchema.optional(),
     turnDetection: z
       .object({

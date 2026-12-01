@@ -13,6 +13,11 @@ import type {
 } from "../speech/speech-provider.js";
 import { toResolver, type Resolvable } from "../speech/provider-resolver.js";
 import { parsePcmRateFromFormat, pcm16lePeakAbs } from "../speech/audio.js";
+import {
+  SpeakerVerdicts,
+  type SpeakerVerdictSource,
+  type VoiceLockSettings,
+} from "../session/voice/voice-lock.js";
 
 const PCM_CHANNELS = 1;
 const PCM_BITS_PER_SAMPLE = 16;
@@ -93,6 +98,8 @@ interface DictationStreamState {
   finishSealed: boolean;
   finalSeq: number | null;
   finalTimeout: ReturnType<typeof setTimeout> | null;
+  /** Speaker verdicts by segment (voice lock); null when the lock is not configured. */
+  verdicts: SpeakerVerdicts | null;
 }
 
 export type DictationStreamOutboundMessage =
@@ -135,6 +142,7 @@ export class DictationStreamManager {
   private readonly finalTimeoutMs: number;
   private readonly autoCommitSeconds: number;
   private readonly onIdle: (() => void) | undefined;
+  private readonly voiceLock: (() => VoiceLockSettings) | undefined;
   private readonly streams = new Map<string, DictationStreamState>();
 
   constructor(params: {
@@ -145,9 +153,12 @@ export class DictationStreamManager {
     language?: string;
     finalTimeoutMs?: number;
     autoCommitSeconds?: number;
+    /** Drop segments the STT stream's speaker model says are another voice (voice lock). */
+    voiceLock?: () => VoiceLockSettings;
     onIdle?: () => void;
   }) {
     this.onIdle = params.onIdle;
+    this.voiceLock = params.voiceLock;
     this.logger = params.logger.child({ component: "dictation-stream-manager" });
     this.emit = params.emit;
     this.sessionId = params.sessionId;
@@ -262,6 +273,14 @@ export class DictationStreamManager {
       finishSealed: false,
       finalSeq: null,
       finalTimeout: null,
+      verdicts: this.voiceLock ? new SpeakerVerdicts(this.voiceLock()) : null,
+    });
+
+    // Optional stream events (see session/voice/voice-lock.ts).
+    (stt as unknown as SpeakerVerdictSource).on?.("speaker_verdict", (verdict) => {
+      const state = this.streams.get(dictationId);
+      if (state?.stt !== stt) return;
+      state.verdicts?.record(verdict);
     });
 
     stt.on("committed", ({ segmentId }) => {
@@ -298,7 +317,7 @@ export class DictationStreamManager {
       const orderedIds = state.committedSegmentIds.includes(segmentId)
         ? state.committedSegmentIds
         : [...state.committedSegmentIds, segmentId];
-      const partialText = orderedIds
+      const partialText = this.keptSegmentIds(state, orderedIds)
         .map((id) => state.transcriptsBySegmentId.get(id) ?? "")
         .join(" ")
         .trim();
@@ -723,6 +742,12 @@ export class DictationStreamManager {
     return droppedCount;
   }
 
+  /** The segments whose words stay: all, unless the voice lock is on and rejected some. */
+  private keptSegmentIds(state: DictationStreamState, segmentIds: string[]): string[] {
+    if (!state.verdicts?.settings.enabled) return segmentIds;
+    return segmentIds.filter((id) => state.verdicts?.get(id)?.verdict !== "reject");
+  }
+
   private maybeFinalizeDictationStream(dictationId: string): void {
     const state = this.streams.get(dictationId);
     if (!state) {
@@ -794,7 +819,24 @@ export class DictationStreamManager {
       return;
     }
 
-    const orderedText = orderedSegmentIds
+    if (state.verdicts?.seen) {
+      const lock = state.verdicts.summarize(
+        orderedSegmentIds,
+        (id) => (state.transcriptsBySegmentId.get(id)?.trim() ?? "").length > 0,
+      );
+      this.logger.info(
+        {
+          dictationId,
+          enforced: lock.enforced,
+          verdict: lock.verdict,
+          segments: lock.segments.map((seg) => ({ verdict: seg.verdict, score: seg.score })),
+          wouldDrop: lock.wouldDropSegmentIds.length,
+          dropped: lock.dropSegmentIds.length,
+        },
+        "dictation.voice_lock",
+      );
+    }
+    const orderedText = this.keptSegmentIds(state, orderedSegmentIds)
       .map((segmentId) => state.transcriptsBySegmentId.get(segmentId) ?? "")
       .join(" ")
       .trim();

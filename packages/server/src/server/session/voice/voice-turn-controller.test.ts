@@ -14,6 +14,7 @@ import type {
 } from "../../speech/turn-detection-provider.js";
 import { createVoiceTurnController } from "./voice-turn-controller.js";
 import { DEFAULT_TURN_DECIDER_SETTINGS } from "./turn-decider.js";
+import type { VoiceLockSettings, VoiceLockSummary } from "./voice-lock.js";
 
 class FakeTurnDetectionSession extends EventEmitter implements TurnDetectionSession {
   public readonly requiredSampleRate = 16000;
@@ -103,7 +104,10 @@ async function settleSerialQueue(): Promise<void> {
   await Promise.resolve();
 }
 
-function createControllerHarness(options?: { sttLanguage?: string }) {
+function createControllerHarness(options?: {
+  sttLanguage?: string;
+  voiceLock?: VoiceLockSettings;
+}) {
   const detector = new FakeTurnDetectionSession();
   const sttSessions: FakeSttSession[] = [];
   let lastSttLanguage: string | undefined;
@@ -123,8 +127,10 @@ function createControllerHarness(options?: { sttLanguage?: string }) {
       avgLogprob?: number;
       isLowConfidence?: boolean;
       durationMs: number;
+      voiceLock?: VoiceLockSummary;
     }) => {},
   );
+  const onSpeakerPartial = vi.fn();
   const onError = vi.fn();
 
   const controller = createVoiceTurnController({
@@ -132,7 +138,9 @@ function createControllerHarness(options?: { sttLanguage?: string }) {
     turnDetection: createFakeTurnDetectionProvider(detector),
     stt,
     sttLanguage: options?.sttLanguage,
+    ...(options?.voiceLock ? { voiceLock: options.voiceLock } : {}),
     callbacks: {
+      onSpeakerPartial,
       onSpeechStarted,
       onSpeechStopped,
       onPartialTranscript,
@@ -150,6 +158,7 @@ function createControllerHarness(options?: { sttLanguage?: string }) {
     onSpeechStopped,
     onPartialTranscript,
     onFinalTranscript,
+    onSpeakerPartial,
     onError,
   };
 }
@@ -657,5 +666,154 @@ describe("voice turn controller", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  describe("voice lock", () => {
+    async function endTurn(
+      harness: ReturnType<typeof createControllerHarness>,
+      segments: Array<{ id: string; text: string; verdict?: "accept" | "reject" | "unknown" }>,
+      verdictsFirst = true,
+    ) {
+      await harness.controller.start();
+      harness.detector.emit("speech_started");
+      await settleSerialQueue();
+      harness.detector.emit("speech_stopped");
+      await settleSerialQueue();
+      const stt = harness.sttSessions[0]!;
+      let previousSegmentId: string | null = null;
+      for (const seg of segments) {
+        stt.emitCommitted({ segmentId: seg.id, previousSegmentId });
+        previousSegmentId = seg.id;
+      }
+      const verdicts = () => {
+        for (const seg of segments) {
+          if (!seg.verdict) continue;
+          const score = seg.verdict === "accept" ? 0.7 : 0.1;
+          stt.emit("speaker_verdict", {
+            segmentId: seg.id,
+            verdict: seg.verdict,
+            score,
+            partial: false,
+          });
+        }
+      };
+      if (verdictsFirst) verdicts();
+      for (const seg of segments) {
+        stt.emitTranscript({ segmentId: seg.id, transcript: seg.text, isFinal: true });
+      }
+      await settleSerialQueue();
+      return verdicts;
+    }
+
+    it("drops a turn in another voice when enabled", async () => {
+      const harness = createControllerHarness({ voiceLock: { enabled: true, waitMs: 300 } });
+      await endTurn(harness, [{ id: "s1", text: "on the news tonight", verdict: "reject" }]);
+      expect(harness.onFinalTranscript).toHaveBeenCalledWith(
+        expect.objectContaining({
+          transcript: "",
+          voiceLock: expect.objectContaining({ verdict: "reject", enforced: true }),
+        }),
+      );
+    });
+
+    it("keeps the operator's words and drops the other voice's in a mixed turn", async () => {
+      const harness = createControllerHarness({ voiceLock: { enabled: true, waitMs: 300 } });
+      await endTurn(harness, [
+        { id: "s1", text: "push the branch", verdict: "accept" },
+        { id: "s2", text: "and now the weather", verdict: "reject" },
+      ]);
+      expect(harness.onFinalTranscript).toHaveBeenCalledWith(
+        expect.objectContaining({
+          transcript: "push the branch",
+          voiceLock: expect.objectContaining({ verdict: "accept", dropSegmentIds: ["s2"] }),
+        }),
+      );
+    });
+
+    it("waits for a verdict still coming, then for at most waitMs", async () => {
+      vi.useFakeTimers();
+      try {
+        const harness = createControllerHarness({ voiceLock: { enabled: true, waitMs: 300 } });
+        // A first turn shows a speaker model is attached.
+        await endTurn(harness, [{ id: "s0", text: "hello", verdict: "accept" }]);
+        expect(harness.onFinalTranscript).toHaveBeenCalledTimes(1);
+        const stt = harness.sttSessions[0]!;
+
+        harness.detector.emit("speech_started");
+        await settleSerialQueue();
+        harness.detector.emit("speech_stopped");
+        await settleSerialQueue();
+        stt.emitCommitted({ segmentId: "s1", previousSegmentId: "s0" });
+        stt.emitTranscript({ segmentId: "s1", transcript: "the tv", isFinal: true });
+        await settleSerialQueue();
+        expect(harness.onFinalTranscript).toHaveBeenCalledTimes(1); // waiting for s1's verdict
+        stt.emit("speaker_verdict", {
+          segmentId: "s1",
+          verdict: "reject",
+          score: 0.1,
+          partial: false,
+        });
+        await settleSerialQueue();
+        expect(harness.onFinalTranscript).toHaveBeenCalledTimes(2);
+        expect(harness.onFinalTranscript.mock.calls[1]![0]).toMatchObject({ transcript: "" });
+
+        harness.detector.emit("speech_started");
+        await settleSerialQueue();
+        harness.detector.emit("speech_stopped");
+        await settleSerialQueue();
+        stt.emitCommitted({ segmentId: "s2", previousSegmentId: "s1" });
+        stt.emitTranscript({ segmentId: "s2", transcript: "no verdict", isFinal: true });
+        await settleSerialQueue();
+        expect(harness.onFinalTranscript).toHaveBeenCalledTimes(2);
+        await vi.advanceTimersByTimeAsync(300);
+        expect(harness.onFinalTranscript).toHaveBeenCalledTimes(3);
+        expect(harness.onFinalTranscript.mock.calls[2]![0]).toMatchObject({
+          transcript: "no verdict",
+          voiceLock: expect.objectContaining({ verdict: "unknown" }),
+        });
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("in shadow it keeps the words and reports the verdict", async () => {
+      const harness = createControllerHarness({ voiceLock: { enabled: false, waitMs: 300 } });
+      const late = await endTurn(harness, [{ id: "s1", text: "the tv", verdict: "reject" }], false);
+      // shadow never waits for a verdict
+      expect(harness.onFinalTranscript).toHaveBeenCalledWith(
+        expect.objectContaining({ transcript: "the tv" }),
+      );
+      late();
+      const harness2 = createControllerHarness({ voiceLock: { enabled: false, waitMs: 300 } });
+      await endTurn(harness2, [{ id: "s1", text: "the tv", verdict: "reject" }]);
+      expect(harness2.onFinalTranscript).toHaveBeenCalledWith(
+        expect.objectContaining({
+          transcript: "the tv",
+          voiceLock: expect.objectContaining({
+            verdict: "reject",
+            enforced: false,
+            dropSegmentIds: [],
+            wouldDropSegmentIds: ["s1"],
+          }),
+        }),
+      );
+    });
+
+    it("without a speaker model nothing waits and nothing is attached", async () => {
+      const harness = createControllerHarness({ voiceLock: { enabled: true, waitMs: 300 } });
+      await endTurn(harness, [{ id: "s1", text: "hello" }]);
+      expect(harness.onFinalTranscript).toHaveBeenCalledTimes(1);
+      expect(harness.onFinalTranscript.mock.calls[0]![0].voiceLock).toBeUndefined();
+    });
+
+    it("passes mid-turn scores on while capturing", async () => {
+      const harness = createControllerHarness({ voiceLock: { enabled: true, waitMs: 300 } });
+      await harness.controller.start();
+      harness.detector.emit("speech_started");
+      await settleSerialQueue();
+      const partial = { segmentId: "s1", verdict: "reject", score: 0.1, partial: true };
+      harness.sttSessions[0]!.emit("speaker_verdict", partial);
+      expect(harness.onSpeakerPartial).toHaveBeenCalledWith(partial);
+    });
   });
 });

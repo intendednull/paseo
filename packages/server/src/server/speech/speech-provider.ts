@@ -50,6 +50,24 @@ export interface StreamingTurnSignalEvent {
   atMs: number;
 }
 
+/**
+ * A speaker model's verdict on a segment (the voice lock), emitted as an optional
+ * `speaker_verdict` session event by streams that provide one; like `turn_signal`, consumers
+ * subscribe through a cast (session/voice/voice-lock.ts).
+ */
+export interface StreamingSpeakerVerdictEvent {
+  /** The committed segment it scores; for a partial, the segment still open. */
+  segmentId: string;
+  /** `unknown`: too little speech to tell, or no enrolled voice. */
+  verdict: "accept" | "reject" | "unknown";
+  /** Cosine similarity to the enrolled voice, when scored. */
+  score: number | null;
+  threshold?: number;
+  speechMs?: number;
+  /** A mid-turn score of the open segment, not its final verdict. */
+  partial: boolean;
+}
+
 export interface StreamingTranscriptionSession {
   /**
    * Required PCM16LE sample rate for `appendPcm16()`.

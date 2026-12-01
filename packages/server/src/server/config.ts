@@ -31,6 +31,11 @@ import {
   DEFAULT_TURN_DECIDER_SETTINGS,
   type TurnDeciderSettings,
 } from "./session/voice/turn-decider.js";
+import {
+  DEFAULT_VOICE_LOCK_SETTINGS,
+  type VoiceLockConfig,
+  type VoiceLockSettings,
+} from "./session/voice/voice-lock.js";
 import { mergeHostnames, parseHostnamesEnv, type HostnamesConfig } from "./hostnames.js";
 import { resolveGitProcessPolicy } from "../utils/git-process-scheduler.js";
 import { normalizeDaemonToolGroups, type ResolvedDaemonToolsConfig } from "./tools-config.js";
@@ -490,6 +495,24 @@ function resolveTurnDeciderSettings(
   };
 }
 
+function resolveVoiceLock(
+  lock: { enabled?: boolean; waitMs?: number } | undefined,
+): VoiceLockSettings {
+  return {
+    enabled: lock?.enabled ?? DEFAULT_VOICE_LOCK_SETTINGS.enabled,
+    waitMs: lock?.waitMs ?? DEFAULT_VOICE_LOCK_SETTINGS.waitMs,
+  };
+}
+
+function resolveVoiceLockConfig(
+  persisted: ReturnType<typeof loadPersistedConfig>,
+): VoiceLockConfig {
+  return {
+    voiceMode: resolveVoiceLock(persisted.features?.voiceMode?.voiceLock),
+    dictation: resolveVoiceLock(persisted.features?.dictation?.voiceLock),
+  };
+}
+
 function resolveVoiceLlmConfig(
   env: NodeJS.ProcessEnv,
   persisted: ReturnType<typeof loadPersistedConfig>,
@@ -785,6 +808,7 @@ export function resolveConfigFromPersisted(
     voiceLlmModel: voiceLlm.model,
     voiceAgent: resolveVoiceAgentSettings(persisted),
     turnDecider: resolveTurnDeciderSettings(persisted),
+    voiceLock: resolveVoiceLockConfig(persisted),
     agentProviderSettings: extractAgentProviderSettings(settings.providerOverrides),
     log: resolveLogConfigFromEnv(env, persisted),
     configReload: {
