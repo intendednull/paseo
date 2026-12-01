@@ -209,13 +209,33 @@ interface VoiceTurn {
   looked: Map<string, string>;
   text: string[];
   delegated: boolean;
+  /** Timing, logged as `voice_agent.turn_timing`: the first timeline item stands in for the
+   * first token (providers report whole items), and the first speak for the first sentence. */
+  startedAt: number;
+  firstItemAt: number | null;
+  firstItemType: string | null;
+  firstSpeakAt: number | null;
 }
 
 function newVoiceTurn(): VoiceTurn {
-  return { trigger: null, spoken: new Map(), looked: new Map(), text: [], delegated: false };
+  return {
+    trigger: null,
+    spoken: new Map(),
+    looked: new Map(),
+    text: [],
+    delegated: false,
+    startedAt: Date.now(),
+    firstItemAt: null,
+    firstItemType: null,
+    firstSpeakAt: null,
+  };
 }
 
 function recordVoiceTurnItem(turn: VoiceTurn, item: AgentTimelineItem): void {
+  if (item.type !== "user_message" && turn.firstItemAt === null) {
+    turn.firstItemAt = Date.now();
+    turn.firstItemType = item.type === "tool_call" ? `tool_call:${item.name}` : item.type;
+  }
   if (item.type === "assistant_message") {
     turn.text.push(item.text);
     return;
@@ -227,7 +247,10 @@ function recordVoiceTurnItem(turn: VoiceTurn, item: AgentTimelineItem): void {
   }
   const bare = item.name.trim().replace(/^mcp__paseo__/, "");
   if (DELEGATING_TOOLS.has(bare)) turn.delegated = true;
-  if (bare === "speak") turn.spoken.set(item.callId, speakText(item.detail));
+  if (bare === "speak") {
+    turn.spoken.set(item.callId, speakText(item.detail));
+    turn.firstSpeakAt ??= Date.now();
+  }
   if (item.detail.type === "read") turn.looked.set(item.callId, `[read ${item.detail.filePath}]`);
   if (item.detail.type === "search")
     turn.looked.set(item.callId, `[searched ${item.detail.query}]`);
@@ -1084,6 +1107,7 @@ export class VoiceAgentLink {
       this.warmUpPending = false;
       return;
     }
+    this.logTurnTiming(turn);
     const reply = joinReplyText(turn.text);
     const spoke = turn.spoken.size > 0;
     if (!spoke && reply && this.speakUnspokenReply) {
@@ -1107,6 +1131,22 @@ export class VoiceAgentLink {
     this.exchanges.push({ user: user.text, voice });
     if (this.exchanges.length > 6) this.exchanges.shift();
     if (!turn.delegated) this.scheduleDelegationCheck(exchange, user.seq);
+  }
+
+  private logTurnTiming(turn: VoiceTurn): void {
+    const since = (at: number | null) => (at === null ? null : at - turn.startedAt);
+    this.logger.info(
+      {
+        model: this.settings.model,
+        thinking: this.settings.thinkingOptionId,
+        trigger: turn.trigger?.event ?? "user",
+        firstItemMs: since(turn.firstItemAt),
+        firstItemType: turn.firstItemType,
+        firstSpeakMs: since(turn.firstSpeakAt),
+        turnMs: Date.now() - turn.startedAt,
+      },
+      "voice_agent.turn_timing",
+    );
   }
 
   private scheduleDelegationCheck(exchange: DelegationExchange, seq: number): void {

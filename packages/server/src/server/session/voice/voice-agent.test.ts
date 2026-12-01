@@ -5,6 +5,7 @@ import type {
   AgentPermissionResponse,
   AgentSessionConfig,
   AgentStreamEvent,
+  AgentTimelineItem,
 } from "../../agent/agent-sdk-types.js";
 import {
   DEFAULT_VOICE_AGENT_SETTINGS,
@@ -100,6 +101,7 @@ async function startLink(
   settings: Partial<VoiceAgentSettings> = {},
   now?: () => number,
   userTurnOpen?: () => boolean,
+  logger: pino.Logger = pino({ level: "silent" }),
 ) {
   const fake = createHost();
   const spoken: string[] = [];
@@ -107,7 +109,7 @@ async function startLink(
     ...(userTurnOpen ? { userTurnOpen } : {}),
     speakUnspokenReply: (text) => spoken.push(text),
     host: fake.host,
-    logger: pino({ level: "silent" }),
+    logger,
     settings: { ...DEFAULT_VOICE_AGENT_SETTINGS, ...settings },
     sessionAgentId: SESSION_ID,
     voiceAgentId: VOICE_ID,
@@ -469,6 +471,41 @@ describe("VoiceAgentLink", () => {
       { agentId: SESSION_ID, title: "Voice", markdown: "```\nlog\n```" },
     ]);
     expect(sent).toEqual([]);
+  });
+
+  test("each reply logs when its first item and first speak came, for the latency budget", async () => {
+    const logger = pino({ level: "silent" });
+    const info = vi.spyOn(logger, "info");
+    const { emit } = await startLink({}, undefined, undefined, logger);
+    const items: Record<string, AgentTimelineItem> = {
+      ready: { type: "assistant_message", text: "ready" },
+      thinking: { type: "reasoning", text: "short" },
+      speak: {
+        type: "tool_call",
+        callId: "s1",
+        name: "mcp__paseo__speak",
+        status: "running",
+        error: null,
+        detail: { type: "unknown", input: { text: "Done." }, output: null },
+      },
+    };
+    for (const turn of [["ready"], ["thinking", "speak"]]) {
+      emit(VOICE_ID, { type: "turn_started", provider: "claude" });
+      for (const kind of turn)
+        emit(VOICE_ID, { type: "timeline", provider: "claude", item: items[kind]! });
+      emit(VOICE_ID, { type: "turn_completed", provider: "claude" });
+    }
+    const timings = info.mock.calls.filter((call) => call[1] === "voice_agent.turn_timing");
+    // The warm-up turn is not a reply.
+    expect(timings.map((call) => call[0])).toEqual([
+      expect.objectContaining({
+        trigger: "user",
+        firstItemType: "reasoning",
+        firstItemMs: expect.any(Number),
+        firstSpeakMs: expect.any(Number),
+        turnMs: expect.any(Number),
+      }),
+    ]);
   });
 
   test("a reply written without speak is spoken; the warm-up's ready and spoken turns are not", async () => {

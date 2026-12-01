@@ -20,8 +20,8 @@ describe("TurnLatencyRecorder", () => {
     now = 5400;
     latency.spoke();
     now = 6500;
-    latency.audioSent();
-    latency.audioSent();
+    latency.audioSent("reply-1");
+    latency.audioSent("reply-1");
     expect(reports).toEqual([
       {
         endpointingMs: 1000,
@@ -31,6 +31,7 @@ describe("TurnLatencyRecorder", () => {
         ttsMs: 1100,
         endToEndMs: 4500,
         segments: 1,
+        groupId: "reply-1",
       },
     ]);
   });

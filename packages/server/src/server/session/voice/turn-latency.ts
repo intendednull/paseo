@@ -18,6 +18,8 @@ export interface TurnLatencyFields {
   /** True end of speech to the first audio chunk. */
   endToEndMs: number | null;
   segments: number;
+  /** The reply's audio group, as in `voice_tts.stream` and `voice_playback.report`. */
+  groupId?: string;
 }
 
 interface Turn {
@@ -81,7 +83,7 @@ export class TurnLatencyRecorder {
   }
 
   /** An audio chunk went out; the first after the first speak closes the record. */
-  audioSent(): void {
+  audioSent(groupId?: string): void {
     const turn = this.turn;
     if (!turn || turn.firstSpeakAt === null) return;
     this.turn = null;
@@ -97,6 +99,7 @@ export class TurnLatencyRecorder {
       ttsMs: between(turn.firstSpeakAt, at),
       endToEndMs: between(speechEnd, at),
       segments: turn.segments,
+      ...(groupId ? { groupId } : {}),
     });
   }
 }

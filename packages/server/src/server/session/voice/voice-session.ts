@@ -354,7 +354,7 @@ export class VoiceSession {
           this.ttsManager.generateAndWaitForPlayback(
             ttsText ?? text,
             (msg) => {
-              if (msg.type === "audio_output") this.latency.audioSent();
+              if (msg.type === "audio_output") this.latency.audioSent(msg.payload.groupId);
               this.emit(msg);
             },
             signal,

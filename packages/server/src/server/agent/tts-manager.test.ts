@@ -120,8 +120,10 @@ describe("TTSManager", () => {
       },
     };
 
-    const manager = new TTSManager("s1", pino({ level: "silent" }), tts);
-    const chunks: { index: number; bytes: number; last: boolean }[] = [];
+    const logger = pino({ level: "silent" });
+    const info = vi.spyOn(logger, "info");
+    const manager = new TTSManager("s1", logger, tts);
+    const chunks: { index: number; bytes: number; last: boolean; groupId: string }[] = [];
     await manager.generateAndWaitForPlayback(
       "Hello there.",
       (msg) => {
@@ -130,6 +132,7 @@ describe("TTSManager", () => {
             index: msg.payload.chunkIndex,
             bytes: Buffer.from(msg.payload.audio, "base64").length,
             last: msg.payload.isLastChunk,
+            groupId: msg.payload.groupId,
           });
           manager.confirmAudioPlayed(msg.payload.id);
         }
@@ -147,6 +150,14 @@ describe("TTSManager", () => {
       expect(chunks[i].bytes).toBeLessThanOrEqual(Math.ceil(chunks[i - 1].bytes * 1.1) + 2);
     }
     expect(chunks.reduce((n, c) => n + c.bytes, 0)).toBe(5 * second);
+    // The stream record joins the playback report by group, timed from the request.
+    const stream = info.mock.calls.find((call) => call[1] === "voice_tts.stream")?.[0];
+    expect(stream).toMatchObject({
+      groupId: chunks[0].groupId,
+      headersMs: expect.any(Number),
+      firstByteMs: expect.any(Number),
+      firstChunkMs: expect.any(Number),
+    });
   });
 
   it("prefetches the next segment before current playback completes", async () => {

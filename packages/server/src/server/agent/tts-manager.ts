@@ -73,6 +73,9 @@ interface TtsSegment {
 type PreparedTtsSegment = TtsSegment & {
   format: string;
   stream: Readable;
+  /** When the request went out, and how long its response headers took. */
+  requestedAt: number;
+  headersMs: number;
 };
 
 type PreparedSegmentResult =
@@ -87,10 +90,13 @@ const MAX_TTS_SEGMENT_CHARS = 4000;
 // at most TTS_PCM_CHUNK_GROWTH times the previous one, so a provider generating faster than
 // real time (RTF <= 1 / growth) always has the next chunk ready before the current one ends.
 // Tuned on Qwen3-TTS via voxswap (bursty ~0.5 s arrivals, RTF ~0.8): 0.8 s / 1.1 played
-// 3-21 s replies with no stalls, starting after ~1.2 s; 0.4 s starts sooner but stalls. Higgs
-// Audio v3 under streaming STT (RTF 0.80, 0.71-0.97 per reply) needs up to 0.71 s of start
-// buffer, so the first chunk is 1.0 s. TODO(voice-stack-capabilities): take the start buffer
-// from the TTS model's declaration instead of one constant for every model.
+// 3-21 s replies with no stalls, starting after ~1.2 s; 0.4 s starts sooner but stalls. The
+// client then holds a reply until 1.2 s is buffered (app voice-runtime.ts), so it usually starts
+// on the second chunk. Higgs Audio v3 streams in 1.28 s bursts, and since a chunk goes out only
+// when full, the first-chunk size decides whether later chunks land in time: on recorded Higgs
+// traces under streaming STT, 0.8 s and 1.2 s left mid-reply gaps and 1.0 s none.
+// TODO(voice-stack-capabilities): take it from the TTS model's `prebuffer_ms`, and flush a
+// partial chunk when the client is about to run dry.
 const TTS_PCM_BYTES_PER_SECOND = 24000 * 2;
 const TTS_PCM_FIRST_CHUNK_SECONDS = 1.0;
 const TTS_PCM_CHUNK_GROWTH = 1.1;
@@ -206,22 +212,33 @@ function splitTextForTts(text: string): TtsSegment[] {
 }
 
 /**
- * How fast a provider streams a segment: time to first audio, and the real-time factor after it.
- * An RTF near or above 1 starves playback (logged as `voice_tts.stream`).
+ * How fast a provider streams a segment, logged as `voice_tts.stream`: from the request, the
+ * response headers, the first byte read and the first chunk sent to the client (a prefetched
+ * segment's are late by the time it waited its turn), and the real-time factor after the first
+ * byte. An RTF near or above 1 starves playback.
  */
-function createStreamTiming() {
+function createStreamTiming(request: { requestedAt: number; headersMs: number }) {
   const start = Date.now();
   let firstAudioMs: number | null = null;
+  let firstByteMs: number | null = null;
+  let firstChunkMs: number | null = null;
   let bytes = 0;
   return {
     received(length: number): void {
       firstAudioMs ??= Date.now() - start;
+      firstByteMs ??= Date.now() - request.requestedAt;
       bytes += length;
+    },
+    chunkSent(): void {
+      firstChunkMs ??= Date.now() - request.requestedAt;
     },
     summary() {
       const audioSeconds = bytes / TTS_PCM_BYTES_PER_SECOND;
       const wallSeconds = (Date.now() - start - (firstAudioMs ?? 0)) / 1000;
       return {
+        headersMs: request.headersMs,
+        firstByteMs,
+        firstChunkMs,
         firstAudioMs,
         audioSeconds: Number(audioSeconds.toFixed(2)),
         rtf: audioSeconds > 0 ? Number((wallSeconds / audioSeconds).toFixed(2)) : null,
@@ -406,6 +423,7 @@ export class TTSManager {
       segment.text,
       segment.instructions ? { instructions: segment.instructions } : undefined,
     );
+    const headersMs = Date.now() - synthStart;
     this.logger.info(
       {
         segmentIndex: segment.index,
@@ -427,6 +445,8 @@ export class TTSManager {
       ...segment,
       stream,
       format,
+      requestedAt: synthStart,
+      headersMs,
     };
   }
 
@@ -562,7 +582,7 @@ export class TTSManager {
 
       if (format.startsWith("pcm")) {
         // Stream: emit growing, sample-aligned chunks as the provider produces audio.
-        const timing = createStreamTiming();
+        const timing = createStreamTiming(prepared);
         let pending = Buffer.alloc(0);
         let target = Math.round(TTS_PCM_FIRST_CHUNK_SECONDS * TTS_PCM_BYTES_PER_SECOND);
         const maxChunk = Math.round(TTS_PCM_MAX_CHUNK_SECONDS * TTS_PCM_BYTES_PER_SECOND);
@@ -576,18 +596,25 @@ export class TTSManager {
           pending = Buffer.concat([pending, bytes]);
           while (pending.length - TTS_PCM_TAIL_BYTES >= target) {
             const size = target - (target % 2);
+            timing.chunkSent();
             emitChunk(pending.subarray(0, size), false);
             pending = pending.subarray(size);
             target = Math.min(maxChunk, Math.round(target * TTS_PCM_CHUNK_GROWTH));
           }
         }
         if (!abortSignal.aborted && pending.length > 0) {
+          timing.chunkSent();
           emitChunk(pending.subarray(0, pending.length - (pending.length % 2)), true);
         } else if (!abortSignal.aborted && chunkIndex > 0) {
           emitChunk(Buffer.alloc(2), true);
         }
         this.logger.info(
-          { ...timing.summary(), chunks: chunkIndex, aborted: abortSignal.aborted },
+          {
+            ...timing.summary(),
+            groupId: audioId,
+            chunks: chunkIndex,
+            aborted: abortSignal.aborted,
+          },
           "voice_tts.stream",
         );
       } else {
