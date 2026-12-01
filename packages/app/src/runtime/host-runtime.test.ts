@@ -3231,6 +3231,84 @@ describe("HostRuntimeStore", () => {
     }
   });
 
+  it("forgets routed hosts whose origin is no longer saved, on load and on removal", async () => {
+    useHostRuntimeClock();
+    const direct = (host: string): HostConnection => ({
+      id: `direct:${host}:6767`,
+      type: "directTcp",
+      endpoint: `${host}:6767`,
+      useTls: false,
+    });
+    const via = (origin: string): HostConnection => ({
+      id: `via:${origin}`,
+      type: "routed",
+      originServerId: origin,
+    });
+    const storage = createMemoryHostRuntimeStorage({
+      "@paseo:e2e": "1",
+      [REGISTRY_KEY]: JSON.stringify([
+        makeHost({ serverId: "srv_a", connections: [direct("a")], preferredConnectionId: null }),
+        makeHost({ serverId: "srv_ws1", connections: [via("srv_a")], preferredConnectionId: null }),
+        makeHost({
+          serverId: "srv_mine",
+          connections: [direct("mine"), via("srv_a")],
+          preferredConnectionId: "via:srv_a",
+        }),
+        makeHost({
+          serverId: "srv_stale",
+          connections: [via("srv_gone")],
+          preferredConnectionId: null,
+        }),
+      ]),
+    });
+    const store = new HostRuntimeStore({
+      storage,
+      deps: {
+        getClientId: async () => "cid_orphaned_routes",
+        createClient: () => new FakeDaemonClient() as unknown as DaemonClient,
+        connectToDaemon: async ({ host }) => {
+          throw new Error(`${host.serverId} is unreachable`);
+        },
+      },
+    });
+    const connectionIds = (host: HostProfile) => [
+      host.serverId,
+      host.connections.map((connection) => connection.id),
+    ];
+    const stored = async () =>
+      (JSON.parse((await storage.getItem(REGISTRY_KEY)) ?? "[]") as HostProfile[]).map(
+        connectionIds,
+      );
+    try {
+      await store.boot();
+      expect(store.getHosts().map((host) => host.serverId)).toEqual([
+        "srv_a",
+        "srv_ws1",
+        "srv_mine",
+      ]);
+      await vi.waitFor(async () =>
+        expect(await stored()).toEqual([
+          ["srv_a", ["direct:a:6767"]],
+          ["srv_ws1", ["via:srv_a"]],
+          ["srv_mine", ["direct:mine:6767", "via:srv_a"]],
+        ]),
+      );
+
+      await store.removeHost("srv_a");
+
+      expect(store.getHosts()).toEqual([
+        expect.objectContaining({
+          serverId: "srv_mine",
+          connections: [direct("mine")],
+          preferredConnectionId: "direct:mine:6767",
+        }),
+      ]);
+      expect(await stored()).toEqual([["srv_mine", ["direct:mine:6767"]]]);
+    } finally {
+      store.syncHosts([]);
+    }
+  });
+
   it.each(["active", "inactive", "background"] as const)(
     "keeps reconnect enabled through inactive/background and resumes immediately (mounted %s)",
     async (currentState) => {
