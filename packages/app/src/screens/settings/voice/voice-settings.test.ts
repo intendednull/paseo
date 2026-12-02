@@ -253,6 +253,7 @@ describe("voice settings", () => {
     it("re-reads capabilities only after a voice-mode provider patch", () => {
       expect(patchChangesVoiceProviders({ voiceMode: { tts: { model: "kokoro" } } })).toBe(true);
       expect(patchChangesVoiceProviders({ voiceMode: { stt: { provider: "local" } } })).toBe(true);
+      expect(patchChangesVoiceProviders({ voiceMode: { enabled: true } })).toBe(true);
       expect(patchChangesVoiceProviders({ voiceMode: { bargeIn: "hard" } })).toBe(false);
       expect(patchChangesVoiceProviders({ dictation: { stt: { provider: "local" } } })).toBe(false);
     });

@@ -371,7 +371,12 @@ export function buildReplyStylePatch(replyStyle: VoiceReplyStyle): SpeechSetting
   return { voiceMode: { agent: { replyStyle } } };
 }
 
-/** A voice-mode provider change can change what the host declares, so capabilities re-read. */
+/**
+ * A voice-mode provider change can change what the host declares, so capabilities re-read. So
+ * does turning voice mode on: the host runs its voice providers (and lists their models) only then.
+ */
 export function patchChangesVoiceProviders(patch: SpeechSettingsPatch): boolean {
-  return Boolean(patch.voiceMode?.stt || patch.voiceMode?.tts);
+  return Boolean(
+    patch.voiceMode?.stt || patch.voiceMode?.tts || patch.voiceMode?.enabled !== undefined,
+  );
 }

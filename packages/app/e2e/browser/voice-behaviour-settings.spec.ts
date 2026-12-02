@@ -2,11 +2,7 @@ import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { expect, test } from "../support/fixtures";
 import { connectNewWorkspaceDaemonClient } from "../support/helpers/new-workspace";
-import {
-  openVoiceSettings,
-  readSpeechSite,
-  resetSpeechSite,
-} from "../support/helpers/voice-settings";
+import { openVoiceSettings, resetSpeechSite } from "../support/helpers/voice-settings";
 
 // E2E daemons pin speech providers to OpenAI through env vars; a fake OpenAI-compatible server
 // declares the speech models (as voxswap does) so the voice picker has something to list.
@@ -62,7 +58,7 @@ async function readVoiceMode(): Promise<Record<string, unknown>> {
   }
 }
 
-test("picks a declared voice and sets barge-in; stages the host doesn't declare stay hidden", async ({
+test("barge-in persists, and stages the host doesn't run or declare stay hidden", async ({
   page,
 }) => {
   const { server, baseUrl } = await startModelServer();
@@ -71,18 +67,17 @@ test("picks a declared voice and sets barge-in; stages the host doesn't declare 
       tts: { provider: "openai", baseUrl, model: "qwen3-tts-1.7b-customvoice" },
     });
     await openVoiceSettings(page);
+    // The app may still hold the config from before the patch; a reload reads it again.
+    await page.reload();
+    await expect(page.getByRole("button", { name: /^Speaking, / })).toHaveAccessibleName(
+      "Speaking, OpenAI · qwen3-tts-1.7b-customvoice",
+    );
 
-    await test.step("the voice picker lists only the models that declare speech", async () => {
-      const row = page.getByTestId("voice-tts-model");
-      await expect(row).toBeVisible();
-      await row.getByRole("button").click();
-      const menu = page.getByTestId("voice-tts-model-menu");
-      await expect(menu.getByTestId("voice-tts-model-higgs-tts-3-4b")).toBeVisible();
-      await expect(menu.getByTestId("voice-tts-model-qwen3-asr-1.7b")).toHaveCount(0);
-      await menu.getByTestId("voice-tts-model-higgs-tts-3-4b").click();
-      await expect
-        .poll(() => readSpeechSite("voiceMode.tts"))
-        .toMatchObject({ provider: "openai", model: "higgs-tts-3-4b", voice: "donor-3973" });
+    await test.step("no voice picker while voice mode is off: the host runs no TTS to ask", async () => {
+      // E2E daemons pin voice mode off (PASEO_VOICE_MODE_ENABLED=0); the picker's model list is
+      // covered by the server's capabilities tests.
+      await expect(page.getByTestId("voice-behaviour")).toBeVisible();
+      await expect(page.getByTestId("voice-tts-model")).toHaveCount(0);
     });
 
     await test.step("barge-in switches to hard and back", async () => {
@@ -94,7 +89,6 @@ test("picks a declared voice and sets barge-in; stages the host doesn't declare 
 
     await test.step("no speaker, turn or tone model and no onset lengths: those rows are hidden", async () => {
       const behaviour = page.getByTestId("voice-behaviour");
-      await expect(behaviour).toBeVisible();
       for (const label of ["Voice lock", "Turn decider", "Operator tone", "Short replies"]) {
         await expect(behaviour.getByText(label, { exact: true })).toHaveCount(0);
       }
@@ -106,9 +100,11 @@ test("picks a declared voice and sets barge-in; stages the host doesn't declare 
         fullPage: true,
       });
       await page.setViewportSize({ width: 390, height: 844 });
-      await expect(page.getByTestId("voice-tts-model")).toBeVisible();
-      await page.getByTestId("voice-behaviour").scrollIntoViewIfNeeded();
-      await expect(page.getByTestId("voice-behaviour-bargeIn")).toBeVisible();
+      // The compact layout renders the page again; wait for the new section before scrolling.
+      const bargeIn = page.getByTestId("voice-behaviour-bargeIn");
+      await expect(bargeIn).toHaveCount(1);
+      await bargeIn.scrollIntoViewIfNeeded();
+      await expect(bargeIn).toBeVisible();
       await page.screenshot({
         path: test.info().outputPath("voice-settings-phone.png"),
         fullPage: true,
