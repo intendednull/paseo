@@ -34,16 +34,12 @@ export interface PluginHookHost {
   lastOnlineAt: string | null;
 }
 
-/**
- * Operations that carry work to a host, and `observe_finish`: a finish subscription waiting on a
- * host that has been absent. Status reads, listings and the observation itself never wake one.
- */
+/** Operations that carry work to a host; status reads and listings never wake one. */
 export type PluginHostRouteOperation =
   | "create_agent"
   | "create_workspace"
   | "send_agent_prompt"
-  | "session_route"
-  | "observe_finish";
+  | "session_route";
 
 export interface PluginHostRouteOfflineEvent {
   host: PluginHookHost;
@@ -53,15 +49,36 @@ export interface PluginHostRouteOfflineEvent {
    * routes to one host share one call, which carries the first route's operation and caller.
    */
   caller: { agentId: string } | null;
-  /**
-   * `observe_finish` only: the child agent whose finish is awaited and when its host was first seen
-   * unreachable (ISO 8601). The daemon offers this at most once per 30 minutes per host and stops
-   * after one wake that isn't declined in an absence; your own policy may decline more.
-   */
-  subscription?: { childAgentId: string; absentSince: string };
   /** When the daemon stops waiting for the host (ISO 8601). */
   deadline: string;
 }
+
+/**
+ * A finish subscription waits on a host that has been unreachable for three observations. The
+ * daemon offers it at most once per 30 minutes per host, and after an offer answered
+ * `{ woken: true }`, not again in that absence.
+ */
+export interface PluginHostObserveOfflineEvent {
+  host: PluginHookHost;
+  operation: "observe_finish";
+  /** The agent waiting for the finish. */
+  caller: { agentId: string };
+  /** The child whose finish is awaited, and when its host was first seen unreachable (ISO 8601). */
+  subscription: { childAgentId: string; absentSince: string };
+  /** When the daemon stops waiting for the host (ISO 8601). */
+  deadline: string;
+}
+
+/**
+ * Opt-in: only `{ woken: true }` says the plugin woke the host; the daemon then reconnects and the
+ * subscription delivers the finish. Nothing, or `{ skipped: true }`, declines (the daemon may offer
+ * again after 30 minutes). `{ missing: true }`: the host no longer exists; its subscriptions end.
+ */
+export type PluginHostObserveOfflineResult =
+  | { woken: true }
+  | { skipped: true }
+  | { missing: true }
+  | void;
 
 /**
  * `{ skipped: true }` says this plugin does not manage the host: when every handler skips, the route
@@ -212,6 +229,10 @@ export type PluginHooks = {
     payload: PluginHostRouteOfflineEvent;
     result: PluginHostRouteOfflineResult;
   };
+  "host.observe.offline": {
+    payload: PluginHostObserveOfflineEvent;
+    result: PluginHostObserveOfflineResult;
+  };
 };
 
 export type PluginHookPayload<Name extends keyof PluginHooks> = {
@@ -271,6 +292,7 @@ export const pluginHookRegistry = {
   "agent.permission.before": { waits: false },
   "agent.permission.after": { waits: false },
   "host.route.offline": { waits: true },
+  "host.observe.offline": { waits: true },
 } as const satisfies Record<keyof PluginHooks, { waits: boolean }>;
 
 // COMPAT(pluginHookNames): added in v0.14, remove after 2027-04-30

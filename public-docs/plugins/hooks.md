@@ -644,14 +644,26 @@ server.addHook("agent.permission.after", async ({ agent, requestId, resolution }
 
 A route that carries work (`create_agent`, `create_workspace`, `send_agent_prompt` from the daemon MCP, or an app session route opened with `wake`) targets a connected host that is offline. The hook runs on the daemon that owns the registration. Wake the host, then resolve: the daemon resets the host's link, so it reconnects without backoff, and waits until the host is online or `deadline` passes (`daemon.connectedHosts.wakeTimeoutSeconds`, default 90, at most 240). Status reads and listings never fire it.
 
-`operation` is `observe_finish` when a finish subscription is waiting on a host that has been unreachable for three observations; then `caller` is the waiting agent and the payload also has `subscription: { childAgentId, absentSince }`. The daemon offers that at most once per 30 minutes per host, and stops for the rest of the absence after an offer you didn't skip. Skip it unless waking the host just to collect a finish is worth it to you (your own budget, whether the host is parked); waking lets the subscription deliver the child's finish.
-
 Return `{ skipped: true }` when you don't manage the host; when every handler skips, the route fails at once as it does without the hook. Return `{ missing: true }` when the host was destroyed while still registered: the route fails at once with "Host `<label>` no longer exists (destroyed); the message was not sent." Never create a host from this hook. Throw to fail the route: the error says the host is asleep, includes your message, and keeps the code `host_offline`. Nothing you return changes where the route goes, and the payload is a copy without the connection string. Disabled hosts and hosts in `error` are not offered. Concurrent routes to one host share one call.
 
 ```ts
 server.addHook("host.route.offline", async ({ host, operation }, { signal }) => {
   if (host.metadata["managed-by"] !== "my-tool") return { skipped: true };
   await wakeMyHost(host.metadata["host-name"], { signal });
+});
+```
+
+## host.observe.offline
+
+A finish subscription (a parent waiting for a child agent's finish) is waiting on a connected host that has been unreachable for three observations. Register this hook to be offered such a host; a plugin that registers only `host.route.offline` is never offered one. The payload is `{ host, operation: "observe_finish", caller, subscription, deadline }`: `caller` is the waiting agent and `subscription` is `{ childAgentId, absentSince }`. The daemon offers a host at most once per 30 minutes, and stops for the rest of its absence after an offer you answered `{ woken: true }`.
+
+Return `{ woken: true }` only when you woke the host: the daemon then resets its link and the subscription delivers the child's finish once the host is online. Returning nothing, or `{ skipped: true }`, declines (the daemon may offer it again after 30 minutes). `{ missing: true }` says the host no longer exists: its finish subscriptions end as "host removed". Waking a host only to collect a finish is your policy's call (a budget, whether the host is parked).
+
+```ts
+server.addHook("host.observe.offline", async ({ host }, { signal }) => {
+  if (host.metadata["managed-by"] !== "my-tool" || !withinMyBudget()) return { skipped: true };
+  await wakeMyHost(host.metadata["host-name"], { signal });
+  return { woken: true };
 });
 ```
 

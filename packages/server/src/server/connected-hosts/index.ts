@@ -53,26 +53,33 @@ interface Route {
   close(code?: string, message?: string): void;
 }
 
-/**
- * Operations that carry work to a host, and "observe_finish": a finish subscription waiting on an
- * absent host (rate-limited by its owner). Status reads, listings and observation never wake one.
- */
-export type HostWakeOperation =
+/** Operations that carry work to a host. Status reads, listings and observation never wake one. */
+export type HostWorkOperation =
   | "create_agent"
   | "create_workspace"
   | "send_agent_prompt"
-  | "session_route"
-  | "observe_finish";
-export interface HostWakeIntent {
-  operation: HostWakeOperation;
-  /** The calling daemon agent, if any; nothing else about it reaches the plugin. */
-  caller: { agentId: string } | null;
-  /** observe_finish only: the child being waited for and since when its host has been absent. */
-  subscription?: { childAgentId: string; absentSince: string };
-}
+  | "session_route";
+/**
+ * A work operation, offered to `host.route.offline`; or "observe_finish", a finish subscription
+ * waiting on an absent host (rate-limited by its owner), offered to `host.observe.offline` only.
+ */
+export type HostWakeIntent =
+  | {
+      operation: HostWorkOperation;
+      /** The calling daemon agent, if any; nothing else about it reaches the plugin. */
+      caller: { agentId: string } | null;
+    }
+  | {
+      operation: "observe_finish";
+      /** The agent waiting for the finish. */
+      caller: { agentId: string };
+      /** The child being waited for and since when its host has been absent. */
+      subscription: { childAgentId: string; absentSince: string };
+    };
+export type HostWakeOperation = HostWakeIntent["operation"];
 /** "woken": the handler woke the host and it came online; "not_woken": nothing was woken. */
 export type HostWakeOutcome = "woken" | "not_woken";
-export interface HostWakeEvent extends HostWakeIntent {
+export type HostWakeEvent = HostWakeIntent & {
   host: {
     registrationId: string;
     serverId: string;
@@ -83,7 +90,7 @@ export interface HostWakeEvent extends HostWakeIntent {
     lastOnlineAt: string | null;
   };
   deadline: string;
-}
+};
 /**
  * Wakes a sleeping host. "skipped": not managed by the handler; "missing": the host was destroyed
  * while still registered.
@@ -592,9 +599,7 @@ export class ConnectedHosts {
               error: row.error ? { ...row.error } : null,
               lastOnlineAt: row.lastOnlineAt,
             },
-            operation: intent.operation,
-            caller: intent.caller ? { agentId: intent.caller.agentId } : null,
-            ...(intent.subscription ? { subscription: { ...intent.subscription } } : {}),
+            ...copyIntent(intent),
             deadline: new Date(deadlineAt).toISOString(),
           },
           { signal, timeoutMs: Math.max(1, deadlineAt - Date.now()) },
@@ -896,6 +901,20 @@ export class ConnectedHosts {
     for (const route of this.routes) route.close();
     this.listeners.clear();
   }
+}
+
+/** The intent as the plugin sees it: copies, and nothing else about the caller. */
+function copyIntent(intent: HostWakeIntent): HostWakeIntent {
+  if (intent.operation === "observe_finish")
+    return {
+      operation: intent.operation,
+      caller: { agentId: intent.caller.agentId },
+      subscription: { ...intent.subscription },
+    };
+  return {
+    operation: intent.operation,
+    caller: intent.caller ? { agentId: intent.caller.agentId } : null,
+  };
 }
 
 function callerStopped(serverId: string): HostError {

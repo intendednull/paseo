@@ -1,7 +1,7 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { createServer as createTcpServer, connect as tcpConnect, type Socket } from "node:net";
 import { once } from "node:events";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
@@ -139,6 +139,7 @@ async function installWakePlugin(
   client: Awaited<ReturnType<typeof api>>["client"],
   directory: string,
   url: string,
+  hooks: readonly string[] = ["host.route.offline"],
 ) {
   await mkdir(directory, { recursive: true });
   await writeFile(
@@ -152,7 +153,7 @@ async function installWakePlugin(
     join(directory, "index.server.ts"),
     `
 export default function contribute(server) {
-  server.addHook("host.route.offline", async (event, { signal }) => {
+  for (const name of ${JSON.stringify(hooks)}) server.addHook(name, async (event, { signal }) => {
     // The payload is a copy: changing it changes nothing in the daemon.
     const sent = JSON.stringify(event);
     signal.addEventListener("abort", () => {
@@ -259,6 +260,8 @@ async function fixture(
     hostAgents?: Parameters<typeof createTestAgentClients>[0];
     parentPrompts?: string[];
     suspend?: boolean;
+    /** The plugin also opts in to finish offers (host.observe.offline). */
+    observe?: boolean;
   } = {},
 ) {
   const b = await sleepyHost(
@@ -278,7 +281,12 @@ async function fixture(
   const { paseo, client } = await api(a);
   const endpoint = await wakeEndpoint();
   if (options.plugin !== false)
-    await installWakePlugin(client, join(a.staticDir, "wake-plugin"), endpoint.url);
+    await installWakePlugin(
+      client,
+      join(a.staticDir, "wake-plugin"),
+      endpoint.url,
+      options.observe ? ["host.route.offline", "host.observe.offline"] : undefined,
+    );
   const link = options.suspend ? await cuttableLink(b.port) : null;
   await paseo.hosts.add({
     connection: `127.0.0.1:${link?.port ?? b.port}`,
@@ -597,32 +605,65 @@ test("a hanging or throwing hook delays or fails only its own host's route", asy
   expect((await workspace("awake")).isError).toBe(false);
 }, 90_000);
 
-test("a finish observation of a child on a sleeping host never wakes it; the hook may decline the finish offer", async () => {
+/** The finish subscription records on A (wake offers are kept with them). */
+async function finishRecords(a: TestPaseoDaemon) {
+  const text = await readFile(join(a.paseoHome, "finish-subscriptions.json"), "utf8").catch(
+    () => "[]",
+  );
+  return JSON.parse(text) as Array<{ wakeRequestedAt?: string; wokenAt?: string }>;
+}
+
+test("a plugin on host.route.offline alone is never offered a finish, even one that would wake for anything", async () => {
   let release!: () => void;
   const held = new Promise<void>((resolve) => (release = resolve));
   cleanup.push(async () => release());
   const parentPrompts: string[] = [];
-  const { endpoint, agentId, paseo, parent } = await fixture({
+  const { endpoint, agentId, paseo, link } = await fixture({
     notifyOnFinish: true,
     hostAgents: { beforeTurnComplete: () => held },
     parentPrompts,
+    suspend: true,
   });
-  endpoint.handle(async () => ({ skipped: true }));
-  // The parent's finish subscription keeps observing the running child while its host sleeps:
-  // after three failures it sends one soft notice and stays pending, retrying while the host is
-  // absent. None of its observations reach the hook; the absence is offered once, as
-  // observe_finish, and the plugin declines it here.
+  // An older plugin: it wakes the host for any operation and returns nothing.
+  endpoint.handle(async () => {
+    link!.restore();
+    return { result: null };
+  });
+  // After three failures the subscription sends one soft notice and stays pending, retrying while
+  // the host is absent. None of its observations reach the hook, and the plugin never opted in to
+  // finish offers.
   await expect
     .poll(() => parentPrompts.join("\n"), { timeout: 60_000, interval: 500 })
     .toContain("is unreachable; will report on child agent");
   expect(parentPrompts.join("\n")).toContain(agentId);
-  await expect.poll(() => endpoint.events.length, { timeout: 10_000 }).toBe(1);
+  await new Promise((resolve) => setTimeout(resolve, 5_000));
+  expect(endpoint.events).toEqual([]);
+  expect((await paseo.hosts.list()).hosts[0]?.status).not.toBe("online");
+}, 120_000);
+
+test("an opted-in plugin that answers nothing declines the finish offer", async () => {
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => (release = resolve));
+  cleanup.push(async () => release());
+  const { a, endpoint, agentId, parent, paseo } = await fixture({
+    notifyOnFinish: true,
+    hostAgents: { beforeTurnComplete: () => held },
+    suspend: true,
+    observe: true,
+  });
+  endpoint.handle(async () => ({ result: null }));
+  await expect.poll(() => endpoint.events.length, { timeout: 60_000, interval: 500 }).toBe(1);
   expect(endpoint.events[0]).toMatchObject({
     operation: "observe_finish",
     caller: { agentId: parent.id },
     subscription: { childAgentId: agentId, absentSince: expect.any(String) },
   });
-  await new Promise((resolve) => setTimeout(resolve, 5_000));
+  await expect
+    .poll(async () => (await finishRecords(a))[0]?.wakeRequestedAt, { timeout: 10_000 })
+    .toEqual(expect.any(String));
+  await new Promise((resolve) => setTimeout(resolve, 3_000));
+  // Declined: not this absence's wake, and not offered again within the window.
+  expect((await finishRecords(a))[0]?.wokenAt).toBeUndefined();
   expect(endpoint.events).toHaveLength(1);
   expect((await paseo.hosts.list()).hosts[0]?.status).not.toBe("online");
 }, 120_000);
@@ -638,13 +679,14 @@ test("a finish on a sleeping host arrives because the hook woke the host for it"
     hostAgents: { beforeTurnComplete: () => held },
     parentPrompts,
     suspend: true,
+    observe: true,
   });
   // The child finishes on the unreachable host; only the wake makes it reachable again.
   endpoint.handle(async (event) => {
     if (event.operation !== "observe_finish") return { skipped: true };
     release();
     link!.restore();
-    return { result: null };
+    return { result: { woken: true } };
   });
   await expect
     .poll(() => parentPrompts.join("\n"), { timeout: 60_000, interval: 500 })

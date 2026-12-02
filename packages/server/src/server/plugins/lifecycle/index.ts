@@ -341,6 +341,27 @@ export class PluginHookHandlers implements PluginLifecycleRegistration {
     return [...this.handlers.keys()];
   }
 
+  /**
+   * Handlers run in order until one does not decline; the daemon reads only these flags. A work
+   * route's handler declines with `{ skipped: true }`, a finish offer's by not answering
+   * `{ woken: true }` (opt-in: an old-style "nothing" is no wake).
+   */
+  private async offerHost(
+    name: "host.route.offline" | "host.observe.offline",
+    input: unknown,
+    context: PluginHookContext,
+  ): Promise<{ skipped: boolean; missing?: true; woken?: true }> {
+    const observe = name === "host.observe.offline";
+    for (const handler of this.handlers.get(name) ?? []) {
+      context.signal.throwIfAborted();
+      const result = await handler(structuredClone(input), context);
+      if (isMissing(result)) return { skipped: false, missing: true };
+      if (observe ? isWoken(result) : !isSkipped(result))
+        return observe ? { skipped: false, woken: true } : { skipped: false };
+    }
+    return { skipped: true };
+  }
+
   async invoke(
     id: string,
     name: string,
@@ -366,19 +387,8 @@ export class PluginHookHandlers implements PluginLifecycleRegistration {
         }
         return request;
       }
-      if (name === "host.route.offline") {
-        // Handlers run in order until one does not skip; the daemon reads only this flag.
-        for (const handler of this.handlers.get(name) ?? []) {
-          controller.signal.throwIfAborted();
-          const result = await handler(structuredClone(input), {
-            paseo,
-            signal: controller.signal,
-          });
-          if (isMissing(result)) return { skipped: false, missing: true };
-          if (!isSkipped(result)) return { skipped: false };
-        }
-        return { skipped: true };
-      }
+      if (name === "host.route.offline" || name === "host.observe.offline")
+        return await this.offerHost(name, input, { paseo, signal: controller.signal });
       for (const handler of this.handlers.get(name) ?? []) {
         controller.signal.throwIfAborted();
         try {
@@ -465,6 +475,12 @@ function isMissing(result: unknown): boolean {
     typeof result === "object" &&
     result !== null &&
     (result as { missing?: unknown }).missing === true
+  );
+}
+
+function isWoken(result: unknown): boolean {
+  return (
+    typeof result === "object" && result !== null && (result as { woken?: unknown }).woken === true
   );
 }
 

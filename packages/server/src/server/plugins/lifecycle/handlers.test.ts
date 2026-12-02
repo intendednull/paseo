@@ -398,3 +398,56 @@ test("session-open instructions compose, survive old hooks, and are ignored for 
   );
   expect(history).not.toHaveProperty("appendSystemPrompt");
 });
+
+const finishOffer = {
+  host: {
+    registrationId: "hst_1",
+    serverId: "srv_1",
+    label: "host",
+    metadata: {},
+    status: "offline",
+    error: null,
+    lastOnlineAt: null,
+  },
+  operation: "observe_finish",
+  caller: { agentId: "parent" },
+  subscription: { childAgentId: "child", absentSince: "2026-12-02T00:00:00.000Z" },
+  deadline: "2026-12-02T00:01:30.000Z",
+};
+
+test("a finish offer is a wake only when a handler answers { woken: true }; nothing declines it", async () => {
+  const offer = async (...results: unknown[]) => {
+    const hooks = new PluginHookHandlers(() => {});
+    const seen: unknown[] = [];
+    for (const result of results)
+      hooks.addHook("host.observe.offline", async (event) => {
+        seen.push(event);
+        return result as never;
+      });
+    return {
+      output: await hooks.invoke("offer", "host.observe.offline", finishOffer, paseo),
+      seen,
+    };
+  };
+  // An old-style answer (nothing, as a work route's "woken") declines.
+  expect((await offer(undefined)).output).toEqual({ skipped: true });
+  expect((await offer({ skipped: true }, null, {})).output).toEqual({ skipped: true });
+  expect((await offer({ woken: "yes" })).output).toEqual({ skipped: true });
+  // Declines pass the offer on; the first { woken: true } or { missing: true } ends it.
+  const woken = await offer(undefined, { woken: true }, { missing: true });
+  expect(woken.output).toEqual({ skipped: false, woken: true });
+  expect(woken.seen).toHaveLength(2);
+  expect(woken.seen[0]).toEqual(finishOffer);
+  expect((await offer({ missing: true })).output).toEqual({ skipped: false, missing: true });
+  // A work route keeps its meaning: anything but { skipped: true } is a wake.
+  const route = new PluginHookHandlers(() => {});
+  route.addHook("host.route.offline", async () => undefined);
+  expect(
+    await route.invoke(
+      "route",
+      "host.route.offline",
+      { ...finishOffer, operation: "send_agent_prompt", subscription: undefined },
+      paseo,
+    ),
+  ).toEqual({ skipped: false });
+});

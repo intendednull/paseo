@@ -26,6 +26,8 @@ export type {
   PluginHostRouteOperation,
   PluginHostRouteOfflineEvent,
   PluginHostRouteOfflineResult,
+  PluginHostObserveOfflineEvent,
+  PluginHostObserveOfflineResult,
   PluginWorktreeCreateRequest,
   PluginHookAgent,
   PluginSessionOpenRequest,
