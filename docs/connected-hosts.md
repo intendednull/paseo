@@ -87,6 +87,15 @@ with capped backoff, so it comes online once updated. Self, duplicate, changed-i
 authentication failures stay in `error` until an update changes the connection, `enabled`, or
 `replaceIdentity`, or A restarts.
 
+Link retries are jittered (each wait up to 20 % shorter than its backoff step, never longer, so the
+first retry stays within 1.5 s) so that links dropped together don't redial together; the advertised
+`nextRetryAt` is the real retry. A link offline for more than 10 minutes backs off up to 10 minutes
+instead of 30 s, so a stopped host isn't dialled every 30 s for days. `resetOffline` (SDK
+`hosts.resetLinks()`, also run by A itself when its wall clock jumps more than 30 s past its monotonic
+clock, i.e. after a suspend) redials every enabled offline or connecting link at once, at most four
+at a time, each until it connects or fails, and has online links verify themselves. A link a wake is
+bringing up is left to the wake. It never wakes a host.
+
 A route to an offline host fails at once with `host_offline`, unless a plugin registered
 `host.route.offline` and the route carries work: daemon-MCP `create_agent`, `create_workspace` and
 `send_agent_prompt`, or a session route opened with `wake: true` (the app sets it only when it sends a
