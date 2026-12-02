@@ -101,25 +101,25 @@ A route to an offline host fails at once with `host_offline`, unless it carries 
 that registered `host.route.offline` is offered the host, and when none wakes it, A redials it and
 waits up to 3 s before failing (a host back while its link sits out a long backoff is reached at
 once). Routes that carry work are daemon-MCP `create_agent`, `create_workspace` and
-`send_agent_prompt`, or a session route opened with `wake: true` (the app sets it only when it sends a
-message to a routed host that is offline). The registry then offers the host to the plugin, resets
+`send_agent_prompt`, or a session route opened with `wake: true` (the app sets it only when it sends
+a message to a routed host that is offline). The registry then offers the host to the plugin, resets
 its link so the backoff doesn't delay the reconnect, and waits up to
-`daemon.connectedHosts.wakeTimeoutSeconds` (default 90) for it to come online. One wake runs per host
-at a time. Status reads and finish observations never wake a host, so polling doesn't keep one
+`daemon.connectedHosts.wakeTimeoutSeconds` (default 90) for it to come online. One wake runs per
+host at a time. Status reads and finish observations never wake a host, so polling doesn't keep one
 awake. A finish subscription waiting on a host that has become absent (three failed observations)
 instead offers the host as `observe_finish`, with the child and `absentSince`, off its retry loop,
 to plugins that opted in by registering `host.observe.offline` (a plugin on `host.route.offline`
-alone never hears of it): at most once per 30 minutes per host, and after an offer that woke the host
-(answered `{ woken: true }` and came online), not again in that absence; a decline, a failure or a
-timeout is offered again after 30 minutes. Nothing, or `{ skipped: true }`, declines. Both times
-are per host and kept with every subscription on it, ones made later included, so a restart
-honours them. The host's
-online edge then re-opens the observation. `{ missing: true }` ends the host's subscriptions as "host
-removed". A work route that joined an `observe_finish` wake the plugin declined is offered again with
-its own operation. The bound stays at most 240 s because an agent's MCP client gives up on a tool
-call after 300 s (Claude Code's HTTP default; Codex gets `tool_timeout_sec = 300` for the daemon's own server).
-Clients that send a progress token receive progress every 10 s while they wait, which keeps clients
-that reset their timeout on progress (the MCP SDK's 60 s default, OpenCode) waiting. See the
+alone never hears of it): at most once per 30 minutes per host, and after an offer that woke the
+host (answered `{ woken: true }` and came online), not again in that absence; a decline, a failure
+or a timeout is offered again after 30 minutes. Nothing, or `{ skipped: true }`, declines. Both
+times are per host and kept with every subscription on it, ones made later included, so a restart
+honours them. The host's online edge then re-opens the observation. `{ missing: true }` ends the
+host's subscriptions as "host removed". A work route that joined an `observe_finish` wake the plugin
+declined is offered again with its own operation. The bound stays at most 240 s because an agent's
+MCP client gives up on a tool call after 300 s (Claude Code's HTTP default; Codex gets
+`tool_timeout_sec = 300` for the daemon's own server). Clients that send a progress token receive
+progress every 10 s while they wait, which keeps clients that reset their timeout on progress (the
+MCP SDK's 60 s default, OpenCode) waiting. See the
 [hook](../public-docs/plugins/hooks.md#hostrouteoffline).
 
 Disposing a routed API releases its observations and session. It does not remove the saved host or

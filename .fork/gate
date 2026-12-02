@@ -44,7 +44,7 @@ npm run typecheck --workspace=@getpaseo/server --workspace=@getpaseo/client --wo
 (cd packages/cli && npx vitest run src/commands/permit)
 (cd plugins && npx vitest run voice-transcript)
 (cd packages/client && npx vitest run \
-  src/daemon-client.test.ts -t "streamFile|readFile|reconnect backoff|backs off normally|resetHostLinks")
+  src/daemon-client.test.ts -t "streamFile|readFile|reconnect backoff|backs off normally|advertises no wait|resetHostLinks")
 (cd packages/app && npx vitest run --project unit \
   src/utils/workspace-agent-activity.test.ts src/plugins/client-state/snapshots.test.ts \
   src/components/sidebar src/components/sidebar-workspace-list.test.tsx \

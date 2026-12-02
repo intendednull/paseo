@@ -1596,6 +1596,18 @@ describe("reconnect backoff", () => {
     expect(waits).toEqual([700, 1_800, 3_200, 8_000, 5_120, 7_680]);
   });
 
+  test.each([Number.NaN, -0.5, 5])("a jitter of %s falls back to the default", async (jitter) => {
+    vi.spyOn(Math, "random").mockReturnValue(0.5);
+    useHeartbeatClock();
+    const { nextWait } = await failingReconnects({
+      enabled: true,
+      baseDelayMs: 1_000,
+      maxDelayMs: 1_000,
+      jitter,
+    });
+    expect([await nextWait(), await nextWait()]).toEqual([900, 900]);
+  });
+
   test("jitter 0 keeps the plain doubling backoff", async () => {
     useHeartbeatClock();
     const { nextWait } = await failingReconnects({
@@ -3454,6 +3466,27 @@ test("the immediate reconnect after a foreground teardown backs off normally if 
   expect(attempts()).toBe(3);
   third.openConnection();
   expect(client.getConnectionState()).toEqual({ status: "connected" });
+});
+
+test("the immediate reconnect after a foreground teardown advertises no wait", async () => {
+  useHeartbeatClock();
+  const first = new FakeDaemon();
+  const second = new FakeDaemon();
+  first.daemonGoesSilent();
+  const { client, attempts } = connectThroughReplacements("honest-immediate", [first, second]);
+  const disconnects: Array<{ at: number; nextRetryAt?: string }> = [];
+  client.subscribeConnectionStatus((state) => {
+    if (state.status === "disconnected")
+      disconnects.push({ at: Date.now(), nextRetryAt: state.nextRetryAt });
+  });
+  const connection = client.connect();
+  first.openConnection();
+  await connection;
+  client.ensureConnected({ verify: true });
+  await vi.advanceTimersByTimeAsync(10_000);
+  expect(attempts()).toBe(2);
+  expect(disconnects).toHaveLength(1);
+  expect(Date.parse(disconnects[0]!.nextRetryAt!)).toBe(disconnects[0]!.at);
 });
 
 test("an obsolete heartbeat cannot close a replacement connection", async () => {

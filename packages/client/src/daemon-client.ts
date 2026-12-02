@@ -471,7 +471,8 @@ export interface DaemonClientConfig {
     /**
      * Each retry waits a random amount up to this fraction less than its backoff step (default
      * 0.2), so links dropped together don't redial together. It only shortens a step: the first
-     * retry stays within baseDelayMs, which callers that park state on a drop rely on.
+     * retry stays within baseDelayMs, which callers that park state on a drop rely on. A value
+     * outside 0..1, or NaN, means the default.
      */
     jitter?: number;
   };
@@ -8476,8 +8477,9 @@ export class DaemonClient {
       this.rejectConnect(new Error(reason ?? "Daemon client is disposed"));
       return;
     }
-    // One draw per attempt: the advertised nextRetryAt is the delay the timer really waits.
-    const delayMs = this.reconnectDelayMs();
+    // One draw per attempt: the advertised nextRetryAt is the delay the timer really waits (none
+    // for an immediate attempt).
+    const delayMs = this.reconnectDelayMs(input);
     this.emitDisconnectedStateForReconnect(reason, input, delayMs);
     if (!this.shouldReconnect || this.config.reconnect?.enabled === false) {
       this.rejectConnect(
@@ -8495,13 +8497,18 @@ export class DaemonClient {
     this.armReconnectTimer(delayMs);
   }
 
-  private reconnectDelayMs(): number {
+  private reconnectDelayMs(input: { immediate?: boolean } | undefined): number {
+    if (input?.immediate) return 0;
     const reconnect = this.config.reconnect;
     const step = Math.min(
       (reconnect?.baseDelayMs ?? DEFAULT_RECONNECT_BASE_DELAY_MS) * 2 ** this.reconnectAttempt,
       this.reconnectMaxDelayOverride ?? reconnect?.maxDelayMs ?? DEFAULT_RECONNECT_MAX_DELAY_MS,
     );
-    const jitter = Math.min(Math.max(reconnect?.jitter ?? DEFAULT_RECONNECT_JITTER, 0), 1);
+    const configured = reconnect?.jitter;
+    const jitter =
+      typeof configured === "number" && configured >= 0 && configured <= 1
+        ? configured
+        : DEFAULT_RECONNECT_JITTER;
     return Math.round(step * (1 - jitter * Math.random()));
   }
 
