@@ -134,7 +134,7 @@ function resolverFor(client: DaemonClient, caller: Caller | null) {
     local: {} as HostOperations,
     hosts: () => ({
       directory: async () => ({ self: { serverId: "origin", label: "Origin" }, hosts: [] }),
-      wake: async () => {},
+      wake: async () => "not_woken",
       use: (_serverId, action) => action(client),
     }),
   });
@@ -259,8 +259,9 @@ test("a cancel after the wake but before the route opens is honoured: nothing is
       directory: realHosts.directory,
       // The wake succeeds, and the caller cancels just after it.
       wake: async (serverId, wake) => {
-        await realHosts.wake(serverId, wake);
+        const outcome = await realHosts.wake(serverId, wake);
         controller.abort();
+        return outcome;
       },
       use: (serverId, action, signal) => {
         usedSignal = signal;

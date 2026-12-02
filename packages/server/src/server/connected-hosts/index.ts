@@ -35,6 +35,8 @@ export class HostError extends Error {
     super(message);
   }
 }
+/** The wake handler said the host no longer exists (destroyed while still registered). */
+export class HostDestroyedError extends HostError {}
 const SavedSchema = HostSummarySchema.extend({ connection: z.string() });
 type Saved = z.infer<typeof SavedSchema>;
 export interface HostActor {
@@ -51,17 +53,25 @@ interface Route {
   close(code?: string, message?: string): void;
 }
 
-/** Operations that carry work to a host. Status reads and listings never wake one. */
+/**
+ * Operations that carry work to a host, and "observe_finish": a finish subscription waiting on an
+ * absent host (rate-limited by its owner). Status reads, listings and observation never wake one.
+ */
 export type HostWakeOperation =
   | "create_agent"
   | "create_workspace"
   | "send_agent_prompt"
-  | "session_route";
+  | "session_route"
+  | "observe_finish";
 export interface HostWakeIntent {
   operation: HostWakeOperation;
   /** The calling daemon agent, if any; nothing else about it reaches the plugin. */
   caller: { agentId: string } | null;
+  /** observe_finish only: the child being waited for and since when its host has been absent. */
+  subscription?: { childAgentId: string; absentSince: string };
 }
+/** "woken": the handler woke the host and it came online; "not_woken": nothing was woken. */
+export type HostWakeOutcome = "woken" | "not_woken";
 export interface HostWakeEvent extends HostWakeIntent {
   host: {
     registrationId: string;
@@ -110,7 +120,10 @@ export class ConnectedHosts {
   private closed = false;
   private wakeHandler: HostWakeHandler | null = null;
   private wakeTimeoutMs = DEFAULT_HOST_WAKE_TIMEOUT_MS;
-  private readonly wakes = new Map<string, { done: Promise<void>; abort(): void }>();
+  private readonly wakes = new Map<
+    string,
+    { done: Promise<HostWakeOutcome>; intent: HostWakeIntent; abort(): void }
+  >();
   /** Since when each enabled, not-yet-accepted link has been down; survives its client's restarts. */
   private readonly offlineSince = new Map<string, number>();
   private resetting: Promise<void> | null = null;
@@ -459,42 +472,64 @@ export class ConnectedHosts {
    * until its link is online again. It never chooses the route: the caller opens the route to its own
    * serverId afterwards and the usual checks apply. Concurrent callers share one wake per host: the
    * plugin sees the first caller's intent (operation, caller), and each caller keeps its own abort
-   * signal; one caller giving up doesn't stop the wake for the others.
+   * signal; one caller giving up doesn't stop the wake for the others. A work operation that joined
+   * an observe_finish wake the plugin declined is offered again with its own intent.
    */
   async awaitOnline(
     serverId: string,
     intent: HostWakeIntent,
     signal?: AbortSignal,
     waiting?: (elapsedMs: number) => void,
-  ): Promise<void> {
-    await this.ready;
-    const handler = this.wakeHandler;
-    if (!handler || this.closed) return;
-    const row = this.rows.find((entry) => entry.serverId === serverId);
-    // A disabled host, or one with a terminal error, is not waited on.
-    if (!row?.serverId || !row.enabled || (row.status !== "offline" && row.status !== "connecting"))
-      return;
-    if (signal?.aborted) throw callerStopped(serverId);
-    let wake = this.wakes.get(row.registrationId);
-    if (!wake) {
-      const controller = new AbortController();
-      const done = this.wake(row, row.serverId, intent, handler, controller.signal).finally(() =>
-        this.wakes.delete(row.registrationId),
-      );
-      wake = { done, abort: () => controller.abort() };
-      this.wakes.set(row.registrationId, wake);
-    }
+  ): Promise<HostWakeOutcome> {
     const started = Date.now();
+    while (true) {
+      await this.ready;
+      const handler = this.wakeHandler;
+      if (!handler || this.closed) return "not_woken";
+      const row = this.rows.find((entry) => entry.serverId === serverId);
+      // A disabled host, or one with a terminal error, is not waited on.
+      if (
+        !row?.serverId ||
+        !row.enabled ||
+        (row.status !== "offline" && row.status !== "connecting")
+      )
+        return "not_woken";
+      if (signal?.aborted) throw callerStopped(serverId);
+      let wake = this.wakes.get(row.registrationId);
+      if (!wake) {
+        const controller = new AbortController();
+        const done = this.wake(row, row.serverId, intent, handler, controller.signal).finally(() =>
+          this.wakes.delete(row.registrationId),
+        );
+        wake = { done, intent, abort: () => controller.abort() };
+        this.wakes.set(row.registrationId, wake);
+      }
+      const outcome = await this.joinWake(wake.done, serverId, signal, waiting, started);
+      if (
+        outcome === "not_woken" &&
+        wake.intent.operation === "observe_finish" &&
+        intent.operation !== "observe_finish"
+      )
+        continue;
+      return outcome;
+    }
+  }
+  private async joinWake(
+    wake: Promise<HostWakeOutcome>,
+    serverId: string,
+    signal: AbortSignal | undefined,
+    waiting: ((elapsedMs: number) => void) | undefined,
+    started: number,
+  ): Promise<HostWakeOutcome> {
     const ticker = waiting
       ? setInterval(() => waiting(Date.now() - started), HOST_WAKE_PROGRESS_MS)
       : undefined;
     ticker?.unref();
-    const done = wake.done;
     try {
-      await new Promise<void>((resolve, reject) => {
+      return await new Promise<HostWakeOutcome>((resolve, reject) => {
         const abort = () => reject(callerStopped(serverId));
         signal?.addEventListener("abort", abort, { once: true });
-        done.then(resolve, reject).finally(() => signal?.removeEventListener("abort", abort));
+        wake.then(resolve, reject).finally(() => signal?.removeEventListener("abort", abort));
       });
     } finally {
       clearInterval(ticker);
@@ -506,7 +541,7 @@ export class ConnectedHosts {
     intent: HostWakeIntent,
     handler: HostWakeHandler,
     stopped: AbortSignal,
-  ): Promise<void> {
+  ): Promise<HostWakeOutcome> {
     const timeoutMs = this.wakeTimeoutMs;
     const label = row.label ?? serverId;
     const asleep = (reason: string) =>
@@ -538,11 +573,11 @@ export class ConnectedHosts {
           () => true,
           () => false,
         );
-        if (online) return;
+        if (online) return "not_woken";
         if (deadline.signal.aborted || stopped.aborted) throw failed(null);
         const current = this.row(row.registrationId);
         if (!current?.enabled || (current.status !== "offline" && current.status !== "connecting"))
-          return; // The route's own checks report it.
+          return "not_woken"; // The route's own checks report it.
       }
       let outcome: "woken" | "skipped" | "missing";
       try {
@@ -559,6 +594,7 @@ export class ConnectedHosts {
             },
             operation: intent.operation,
             caller: intent.caller ? { agentId: intent.caller.agentId } : null,
+            ...(intent.subscription ? { subscription: { ...intent.subscription } } : {}),
             deadline: new Date(deadlineAt).toISOString(),
           },
           { signal, timeoutMs: Math.max(1, deadlineAt - Date.now()) },
@@ -566,9 +602,9 @@ export class ConnectedHosts {
       } catch (error) {
         throw failed(error);
       }
-      if (outcome === "skipped") return;
+      if (outcome === "skipped") return "not_woken";
       if (outcome === "missing")
-        throw new HostError(
+        throw new HostDestroyedError(
           "host_offline",
           `Host ${label} no longer exists (destroyed); the message was not sent.`,
           serverId,
@@ -579,6 +615,7 @@ export class ConnectedHosts {
       await this.untilOnline(row.registrationId, signal).catch((error: unknown) => {
         throw failed(error);
       });
+      return "woken";
     } finally {
       clearTimeout(timer);
     }

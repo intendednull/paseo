@@ -14,7 +14,11 @@ import type { DaemonTransportFactory } from "@getpaseo/client/internal/daemon-cl
 import type { HostDirectory } from "@getpaseo/protocol/hosts";
 import { OWNER_PERMISSIONS } from "../../authorization/index.js";
 import { HostError } from "../../connected-hosts/index.js";
-import type { ConnectedHosts, HostWakeIntent } from "../../connected-hosts/index.js";
+import type {
+  ConnectedHosts,
+  HostWakeIntent,
+  HostWakeOutcome,
+} from "../../connected-hosts/index.js";
 import { resolveRequiredProviderModel, sanitizePermissionRequest } from "../mcp-shared.js";
 import { selectAgentListItems } from "../agent-projections.js";
 import { summarizeAgentActivity } from "../activity-curator.js";
@@ -83,7 +87,7 @@ export interface HostObservation {
 export interface ToolHosts {
   directory(): Promise<HostDirectory>;
   /** Before an operation that carries work: wakes a sleeping host, or rejects as not sent. */
-  wake(serverId: string, wake: HostWake): Promise<void>;
+  wake(serverId: string, wake: HostWake): Promise<HostWakeOutcome>;
   /** Calls `changed` on any change to the directory, including a row's status. */
   observe?(changed: () => void): () => void;
   use<T>(
@@ -122,10 +126,13 @@ export function createToolHosts(hosts: ConnectedHosts): ToolHosts {
     directory: () => hosts.list(),
     async wake(serverId, { intent, signal, waiting }) {
       // Before the route client exists, so its connect timeout doesn't run during the wake.
-      await hosts.awaitOnline(serverId, intent, signal, waiting).catch((error: unknown) => {
-        throw new HostOperationRejectedError(error);
-      });
+      const outcome = await hosts
+        .awaitOnline(serverId, intent, signal, waiting)
+        .catch((error: unknown) => {
+          throw new HostOperationRejectedError(error);
+        });
       if (signal?.aborted) throw cancelled(serverId, "while the host was waking");
+      return outcome;
     },
     observe: (changed) => hosts.observe(changed),
     async use(serverId, action, signal) {

@@ -4,7 +4,12 @@ import type { AgentStorage } from "../../agent-storage.js";
 import type { AgentMessageDelivery } from "../../agent-messages/index.js";
 import { buildStoredAgentPayload, toAgentPayload } from "../../agent-projections.js";
 import { serializeSnapshotWithMetadata } from "../../mcp-shared.js";
-import { createHostObservationResolver, type ToolHosts } from "../../host-operations/index.js";
+import {
+  createHostObservationResolver,
+  HostOperationRejectedError,
+  type ToolHosts,
+} from "../../host-operations/index.js";
+import { HostDestroyedError } from "../../../connected-hosts/index.js";
 import { openFinishObservation } from "./observation-stream.js";
 import type { AgentStreamEvent } from "../../agent-sdk-types.js";
 import type { AgentSnapshotPayload } from "@getpaseo/protocol/messages";
@@ -117,6 +122,32 @@ export function createFinishObservation(input: {
   return {
     open: (record, signal) => openFinishObservation(resolver, record, signal),
     hostOnline: (serverId, signal) => hostOnline(input.hosts, serverId, signal),
+    async wakeHost(serverId, request, signal) {
+      let hosts: ToolHosts;
+      try {
+        hosts = input.hosts();
+      } catch {
+        return "declined"; // Hosts are not up yet: nothing was woken.
+      }
+      try {
+        const outcome = await hosts.wake(serverId, {
+          intent: {
+            operation: "observe_finish",
+            caller: { agentId: request.callerAgentId },
+            subscription: { childAgentId: request.childAgentId, absentSince: request.absentSince },
+          },
+          signal,
+        });
+        return outcome === "woken" ? "woken" : "declined";
+      } catch (error) {
+        if (
+          error instanceof HostOperationRejectedError &&
+          error.cause instanceof HostDestroyedError
+        )
+          return "destroyed";
+        throw error;
+      }
+    },
   };
 }
 

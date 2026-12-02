@@ -34,12 +34,16 @@ export interface PluginHookHost {
   lastOnlineAt: string | null;
 }
 
-/** Operations that carry work to a host; status reads and listings never wake one. */
+/**
+ * Operations that carry work to a host, and `observe_finish`: a finish subscription waiting on a
+ * host that has been absent. Status reads, listings and the observation itself never wake one.
+ */
 export type PluginHostRouteOperation =
   | "create_agent"
   | "create_workspace"
   | "send_agent_prompt"
-  | "session_route";
+  | "session_route"
+  | "observe_finish";
 
 export interface PluginHostRouteOfflineEvent {
   host: PluginHookHost;
@@ -49,6 +53,12 @@ export interface PluginHostRouteOfflineEvent {
    * routes to one host share one call, which carries the first route's operation and caller.
    */
   caller: { agentId: string } | null;
+  /**
+   * `observe_finish` only: the child agent whose finish is awaited and when its host was first seen
+   * unreachable (ISO 8601). The daemon offers this at most once per 30 minutes per host and stops
+   * after one wake that isn't declined in an absence; your own policy may decline more.
+   */
+  subscription?: { childAgentId: string; absentSince: string };
   /** When the daemon stops waiting for the host (ISO 8601). */
   deadline: string;
 }

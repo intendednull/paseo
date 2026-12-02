@@ -203,7 +203,54 @@ async function slowProxy(target: number) {
   return state;
 }
 
-/** A on the laptop side with the wake plugin, B registered, an agent on B, and B asleep. */
+/**
+ * A TCP path to `target` that can be cut: while cut, every link to it is dropped and new ones are
+ * refused, as for a host whose machine is suspended (its daemon and agents keep their state).
+ */
+async function cuttableLink(target: number) {
+  const sockets = new Set<Socket>();
+  let cut = false;
+  const server = createTcpServer((socket) => {
+    sockets.add(socket);
+    socket.on("close", () => sockets.delete(socket));
+    socket.on("error", () => socket.destroy());
+    if (cut) {
+      socket.destroy();
+      return;
+    }
+    const upstream = tcpConnect(target, "127.0.0.1");
+    sockets.add(upstream);
+    upstream.on("close", () => sockets.delete(upstream));
+    upstream.on("error", () => socket.destroy());
+    socket.pipe(upstream).pipe(socket);
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  cleanup.push(
+    () =>
+      new Promise<void>((resolve) => {
+        for (const socket of sockets) socket.destroy();
+        server.close(() => resolve());
+      }),
+  );
+  const address = server.address();
+  if (!address || typeof address === "string") throw new Error("Missing link port");
+  return {
+    port: address.port,
+    cut() {
+      cut = true;
+      for (const socket of sockets) socket.destroy();
+    },
+    restore() {
+      cut = false;
+    },
+  };
+}
+
+/**
+ * A on the laptop side with the wake plugin, B registered, an agent on B, and B asleep. With
+ * `suspend`, B is reached through a cuttable link and "sleeps" by cutting it, so its agents run on.
+ */
 async function fixture(
   options: {
     plugin?: boolean;
@@ -211,6 +258,7 @@ async function fixture(
     notifyOnFinish?: boolean;
     hostAgents?: Parameters<typeof createTestAgentClients>[0];
     parentPrompts?: string[];
+    suspend?: boolean;
   } = {},
 ) {
   const b = await sleepyHost(
@@ -231,8 +279,9 @@ async function fixture(
   const endpoint = await wakeEndpoint();
   if (options.plugin !== false)
     await installWakePlugin(client, join(a.staticDir, "wake-plugin"), endpoint.url);
+  const link = options.suspend ? await cuttableLink(b.port) : null;
   await paseo.hosts.add({
-    connection: `127.0.0.1:${b.port}`,
+    connection: `127.0.0.1:${link?.port ?? b.port}`,
     label: "Sleepy B",
     metadata: { "managed-by": "test" },
   });
@@ -277,7 +326,8 @@ async function fixture(
   expect(child.isError, JSON.stringify(child.body)).toBe(false);
   const agentId = String(child.body.agentId);
   if (!options.hostAgents) await (await api(b.daemon)).client.waitForFinish(agentId, 10000);
-  await b.sleep();
+  if (link) link.cut();
+  else await b.sleep();
   await status(paseo, "offline");
   const send = (prompt: string) => call("send_agent_prompt", { serverId, agentId, prompt });
   const activity = async () => {
@@ -289,6 +339,7 @@ async function fixture(
   return {
     a,
     b,
+    link,
     paseo,
     client,
     endpoint,
@@ -546,28 +597,61 @@ test("a hanging or throwing hook delays or fails only its own host's route", asy
   expect((await workspace("awake")).isError).toBe(false);
 }, 90_000);
 
-test("a finish observation of a child on a sleeping host retries without waking it", async () => {
+test("a finish observation of a child on a sleeping host never wakes it; the hook may decline the finish offer", async () => {
   let release!: () => void;
   const held = new Promise<void>((resolve) => (release = resolve));
   cleanup.push(async () => release());
   const parentPrompts: string[] = [];
-  const { endpoint, agentId, paseo } = await fixture({
+  const { endpoint, agentId, paseo, parent } = await fixture({
     notifyOnFinish: true,
     hostAgents: { beforeTurnComplete: () => held },
     parentPrompts,
   });
-  endpoint.handle(async () => {
-    throw new Error("an observation must not wake the host");
-  });
+  endpoint.handle(async () => ({ skipped: true }));
   // The parent's finish subscription keeps observing the running child while its host sleeps:
   // after three failures it sends one soft notice and stays pending, retrying while the host is
-  // absent. None of its attempts reach the hook.
+  // absent. None of its observations reach the hook; the absence is offered once, as
+  // observe_finish, and the plugin declines it here.
   await expect
     .poll(() => parentPrompts.join("\n"), { timeout: 60_000, interval: 500 })
     .toContain("is unreachable; will report on child agent");
   expect(parentPrompts.join("\n")).toContain(agentId);
-  expect(endpoint.events).toEqual([]);
+  await expect.poll(() => endpoint.events.length, { timeout: 10_000 }).toBe(1);
+  expect(endpoint.events[0]).toMatchObject({
+    operation: "observe_finish",
+    caller: { agentId: parent.id },
+    subscription: { childAgentId: agentId, absentSince: expect.any(String) },
+  });
+  await new Promise((resolve) => setTimeout(resolve, 5_000));
+  expect(endpoint.events).toHaveLength(1);
   expect((await paseo.hosts.list()).hosts[0]?.status).not.toBe("online");
+}, 120_000);
+
+test("a finish on a sleeping host arrives because the hook woke the host for it", async () => {
+  // The child is mid-turn when its host goes to sleep, so nothing is reported before the wake.
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => (release = resolve));
+  cleanup.push(async () => release());
+  const parentPrompts: string[] = [];
+  const { link, endpoint, agentId, paseo } = await fixture({
+    notifyOnFinish: true,
+    hostAgents: { beforeTurnComplete: () => held },
+    parentPrompts,
+    suspend: true,
+  });
+  // The child finishes on the unreachable host; only the wake makes it reachable again.
+  endpoint.handle(async (event) => {
+    if (event.operation !== "observe_finish") return { skipped: true };
+    release();
+    link!.restore();
+    return { result: null };
+  });
+  await expect
+    .poll(() => parentPrompts.join("\n"), { timeout: 60_000, interval: 500 })
+    .toContain(`Agent ${agentId} (Sleepy child) finished.`);
+  expect(parentPrompts[0]).toContain("is unreachable; will report on child agent");
+  expect(endpoint.events.map((event) => event.operation)).toEqual(["observe_finish"]);
+  expect((await paseo.hosts.list()).hosts[0]?.status).toBe("online");
 }, 120_000);
 
 test("a host destroyed while still registered fails at once and says so", async () => {

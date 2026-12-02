@@ -12,6 +12,8 @@ const recordsSchema = z.array(
     serverId: z.string().min(1).optional(),
     requireParentOwnership: z.boolean().optional(),
     absentSince: z.string().min(1).optional(),
+    wakeRequestedAt: z.string().min(1).optional(),
+    wokenAt: z.string().min(1).optional(),
   }),
 );
 

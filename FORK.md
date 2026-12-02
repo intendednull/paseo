@@ -117,6 +117,7 @@ The commit trailers are authoritative; this is the summary.
 | fix(server): idle compaction follows the prompt cache alone                | upstream ships per-provider idle auto-compaction                      |
 | feat(client): jitter reconnect waits; a settable backoff cap               | upstream jitters daemon-client reconnects                             |
 | feat(server): reset host links on resume; back off stopped hosts further   | upstream redials connected hosts on resume and backs off idle links   |
+| feat(server): offer an absent host to the wake hook for a pending finish   | upstream wakes offline connected hosts before routing work            |
 
 ## Branches
 
