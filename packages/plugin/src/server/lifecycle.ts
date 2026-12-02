@@ -55,8 +55,8 @@ export interface PluginHostRouteOfflineEvent {
 
 /**
  * A finish subscription waits on a host that has been unreachable for three observations. The
- * daemon offers it at most once per 30 minutes per host, and after an offer answered
- * `{ woken: true }`, not again in that absence.
+ * daemon offers it at most once per 30 minutes per host, and once an offer answered
+ * `{ woken: true }` brought it online, not again in that absence.
  */
 export interface PluginHostObserveOfflineEvent {
   host: PluginHookHost;

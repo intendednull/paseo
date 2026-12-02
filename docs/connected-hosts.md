@@ -109,9 +109,11 @@ at a time. Status reads and finish observations never wake a host, so polling do
 awake. A finish subscription waiting on a host that has become absent (three failed observations)
 instead offers the host as `observe_finish`, with the child and `absentSince`, off its retry loop,
 to plugins that opted in by registering `host.observe.offline` (a plugin on `host.route.offline`
-alone never hears of it): at most once per 30 minutes per host, and after an offer the plugin didn't
-decline (it woke the host, or tried), not again in that absence. Only `{ woken: true }` is a wake;
-nothing declines. Both times are kept with the subscription, so a restart honours them. The host's
+alone never hears of it): at most once per 30 minutes per host, and after an offer that woke the host
+(answered `{ woken: true }` and came online), not again in that absence; a decline, a failure or a
+timeout is offered again after 30 minutes. Nothing, or `{ skipped: true }`, declines. Both times
+are per host and kept with every subscription on it, ones made later included, so a restart
+honours them. The host's
 online edge then re-opens the observation. `{ missing: true }` ends the host's subscriptions as "host
 removed". A work route that joined an `observe_finish` wake the plugin declined is offered again with
 its own operation. The bound stays at most 240 s because an agent's MCP client gives up on a tool

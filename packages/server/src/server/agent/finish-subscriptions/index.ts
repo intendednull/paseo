@@ -20,8 +20,8 @@ export const FINISH_SUBSCRIPTION_ABSENCE_FAILURES = 3;
 /** Retry cadence while absent; a host coming back online re-opens observation at once. */
 export const FINISH_SUBSCRIPTION_ABSENT_RETRY_MS = 60 * 1000;
 /**
- * An absent host is offered to the wake hook at most this often, and after one wake the hook
- * didn't decline, not again in the same absence: a plugin can't make the daemon wake a host in a loop.
+ * An absent host is offered to the wake hook at most this often, and after an offer that woke it, not
+ * again in the same absence: a plugin can't make the daemon wake a host in a loop.
  */
 export const FINISH_SUBSCRIPTION_WAKE_INTERVAL_MS = 30 * 60 * 1000;
 
@@ -36,7 +36,7 @@ export interface FinishSubscription {
   absentSince?: string;
   /** When this host was last offered to the wake hook for a finish (any subscription's). */
   wakeRequestedAt?: string;
-  /** The last of those offers the hook did not decline (it woke the host, or tried). */
+  /** The last of those offers that woke the host. */
   wokenAt?: string;
 }
 export interface FinishSubscriptionStore {
@@ -117,7 +117,7 @@ interface Watch {
   interrupt: AbortController;
   task?: Promise<void>;
 }
-/** Per host: the last finish wake offered to the hook, the last one not declined. */
+/** Per host: the last finish wake offered to the hook, the last one that woke the host. */
 interface HostWakes {
   requestedAt?: number;
   wokenAt?: number;
@@ -200,6 +200,18 @@ export function createFinishSubscriptions(deps: Dependencies): FinishSubscriptio
     state.requestedAt = latest(state.requestedAt, record.wakeRequestedAt);
     state.wokenAt = latest(state.wokenAt, record.wokenAt);
   }
+  /** The host's offer times, for a record that joins it (so a restart keeps them even without the others). */
+  function wakeFields(
+    serverId: string | undefined,
+  ): Pick<FinishSubscription, "wakeRequestedAt" | "wokenAt"> {
+    const state = serverId ? hostWakes.get(serverId) : undefined;
+    return {
+      ...(state?.requestedAt !== undefined
+        ? { wakeRequestedAt: new Date(state.requestedAt).toISOString() }
+        : {}),
+      ...(state?.wokenAt !== undefined ? { wokenAt: new Date(state.wokenAt).toISOString() } : {}),
+    };
+  }
   function watchesOn(serverId: string): Watch[] {
     return [...watches.values()].flatMap((group) =>
       [...group].filter((watch) => watch.records[0]!.serverId === serverId),
@@ -249,8 +261,8 @@ export function createFinishSubscriptions(deps: Dependencies): FinishSubscriptio
         return "failed" as const;
       })
       .then(async (outcome) => {
-        if (outcome === "declined" || outcome === "stopped") return;
-        // Woken, failed or gone: this absence has had its wake.
+        // Declined, failed or timed out: offered again after the window.
+        if (outcome !== "woken" && outcome !== "destroyed") return;
         state.wokenAt = requestedAt;
         await recorded;
         await recordWakes(serverId, { wokenAt: new Date(requestedAt).toISOString() });
@@ -599,9 +611,11 @@ export function createFinishSubscriptions(deps: Dependencies): FinishSubscriptio
       registering.set(input.callerAgentId, (registering.get(input.callerAgentId) ?? 0) + 1);
       return serialize(async () => {
         if (closed) throw new Error("Finish subscriptions are closed");
+        const serverId = input.serverId === deps.serverId ? undefined : input.serverId;
         const record: FinishSubscription = {
           ...input,
-          serverId: input.serverId === deps.serverId ? undefined : input.serverId,
+          ...wakeFields(serverId),
+          serverId,
           id: randomUUID(),
         };
         await deps.store.put(record);

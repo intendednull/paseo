@@ -673,30 +673,68 @@ test("an absent host is offered for a wake once; a declined offer comes again on
   await until(() => hook.calls.length === 2);
 });
 
-test.each(["woken", "failed"] as const)(
-  "after a %s wake the same absence is not offered again, even past the window",
-  async (result) => {
-    let clock = Date.parse("2026-12-02T00:00:00Z");
-    const hook = wakeHook(async () => {
-      if (result === "failed") throw new Error("wake: sprite is gone");
-      return "woken";
-    });
-    const state = await scenario(
-      undefined,
-      0,
-      1,
-      { now: () => clock, wakeIntervalMs: WAKE_WINDOW_MS, wakeHost: hook.wakeHost },
-      unreachable(5_000),
-    );
-    await state.service.register({ ...intent, serverId: "remote" });
-    await until(() => hook.calls.length === 1);
-    await expect.poll(async () => (await state.store.list())[0]?.wokenAt).toBeDefined();
-    clock += 10 * WAKE_WINDOW_MS;
-    const opened = state.observation.openedSignals.length;
-    await until(() => state.observation.openedSignals.length > opened + 20);
-    expect(hook.calls).toHaveLength(1);
-  },
-);
+test("after a wake that woke the host the same absence is not offered again, even past the window", async () => {
+  let clock = Date.parse("2026-12-02T00:00:00Z");
+  const hook = wakeHook(async () => "woken");
+  const state = await scenario(
+    undefined,
+    0,
+    1,
+    { now: () => clock, wakeIntervalMs: WAKE_WINDOW_MS, wakeHost: hook.wakeHost },
+    unreachable(5_000),
+  );
+  await state.service.register({ ...intent, serverId: "remote" });
+  await until(() => hook.calls.length === 1);
+  await expect.poll(async () => (await state.store.list())[0]?.wokenAt).toBeDefined();
+  clock += 10 * WAKE_WINDOW_MS;
+  const opened = state.observation.openedSignals.length;
+  await until(() => state.observation.openedSignals.length > opened + 20);
+  expect(hook.calls).toHaveLength(1);
+});
+
+test("a wake that failed or timed out is offered again after the window, like a decline", async () => {
+  let clock = Date.parse("2026-12-02T00:00:00Z");
+  const hook = wakeHook(async () => {
+    throw new Error("Host remote is asleep; waking it timed out: not online within 90 s");
+  });
+  const state = await scenario(
+    undefined,
+    0,
+    1,
+    { now: () => clock, wakeIntervalMs: WAKE_WINDOW_MS, wakeHost: hook.wakeHost },
+    unreachable(5_000),
+  );
+  await state.service.register({ ...intent, serverId: "remote" });
+  await until(() => hook.calls.length === 1);
+  const opened = state.observation.openedSignals.length;
+  await until(() => state.observation.openedSignals.length > opened + 20);
+  expect(hook.calls).toHaveLength(1);
+  expect((await state.store.list())[0]?.wokenAt).toBeUndefined();
+  clock += WAKE_WINDOW_MS;
+  await until(() => hook.calls.length === 2);
+});
+
+test("a subscription that joins a host later carries the host's last offer, so a restart keeps it", async () => {
+  let clock = Date.parse("2026-12-02T00:00:00Z");
+  const hook = wakeHook(async () => "declined");
+  const options = { now: () => clock, wakeIntervalMs: WAKE_WINDOW_MS, wakeHost: hook.wakeHost };
+  const first = await scenario(undefined, 0, 1, options, unreachable(5_000));
+  await first.service.register({ ...intent, serverId: "remote" });
+  await until(() => hook.calls.length === 1);
+  await first.service.register({ ...intent, childAgentId: "sibling", serverId: "remote" });
+  const records = await first.store.list();
+  const offered = records.find((record) => record.childAgentId === "child")!.wakeRequestedAt;
+  expect(offered).toEqual(expect.any(String));
+  expect(records.find((record) => record.childAgentId === "sibling")).toMatchObject({
+    wakeRequestedAt: offered,
+  });
+  await first.service.close();
+  // Only the later subscription is left: the host's offer still holds the window.
+  await first.store.remove(records.find((record) => record.childAgentId === "child")!.id);
+  const second = await scenario(first.home, 0, 1, options, unreachable(5_000));
+  await until(() => second.observation.openedSignals.length > 20);
+  expect(hook.calls).toHaveLength(1);
+});
 
 test("an accepted wake lets the online edge re-open observation and the real finish arrives", async () => {
   const online = deferred<void>();

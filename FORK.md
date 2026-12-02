@@ -121,6 +121,7 @@ The commit trailers are authoritative; this is the summary.
 | fix(server): finish offers go to an opt-in host.observe.offline hook       | upstream wakes offline connected hosts before routing work            |
 | fix(server): host link reset review fixes                                  | upstream redials connected hosts on resume and backs off idle links   |
 | fix(server): redial a host nobody wakes; cap a long-offline link at 5 min  | upstream redials connected hosts on resume and backs off idle links   |
+| fix(server): only a finish wake that woke the host uses up the absence     | upstream wakes offline connected hosts before routing work            |
 
 ## Branches
 
