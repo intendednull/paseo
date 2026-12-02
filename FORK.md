@@ -115,6 +115,7 @@ The commit trailers are authoritative; this is the summary.
 | fix(server): cap relay data sockets and their message size                 | upstream caps relay data sockets and their message size               |
 | fix(server): close a busy password check as retryable                      | upstream closes a busy password check as retryable                    |
 | fix(server): idle compaction follows the prompt cache alone                | upstream ships per-provider idle auto-compaction                      |
+| feat(client): jitter reconnect waits; a settable backoff cap               | upstream jitters daemon-client reconnects                             |
 
 ## Branches
 

@@ -468,6 +468,12 @@ export interface DaemonClientConfig {
     enabled?: boolean;
     baseDelayMs?: number;
     maxDelayMs?: number;
+    /**
+     * Each retry waits a random amount up to this fraction less than its backoff step (default
+     * 0.2), so links dropped together don't redial together. It only shortens a step: the first
+     * retry stays within baseDelayMs, which callers that park state on a drop rely on.
+     */
+    jitter?: number;
   };
   runtimeMetricsIntervalMs?: number;
   runtimeMetricsWindowMs?: number;
@@ -1353,6 +1359,7 @@ function toTimeoutError(error: unknown, label: string, timeoutMs: number): Error
 const HOST_WAKE_ROUTE_TIMEOUT_MS = 270_000;
 const DEFAULT_RECONNECT_BASE_DELAY_MS = 1500;
 const DEFAULT_RECONNECT_MAX_DELAY_MS = 30000;
+const DEFAULT_RECONNECT_JITTER = 0.2;
 const DEFAULT_SESSION_RPC_TIMEOUT_MS = 60_000;
 const PUSH_TOKEN_REVOCATION_TIMEOUT_MS = 2_000;
 const DEFAULT_CONNECT_TIMEOUT_MS = 15_000;
@@ -1650,6 +1657,7 @@ export class DaemonClient {
   private connectTimeout: ReturnType<typeof setTimeout> | null = null;
   private pendingGenericTransportErrorTimeout: ReturnType<typeof setTimeout> | null = null;
   private reconnectAttempt = 0;
+  private reconnectMaxDelayOverride: number | undefined;
   private traceConnectionAttempt = 0;
   private shouldReconnect = true;
   private connectPromise: Promise<void> | null = null;
@@ -8398,6 +8406,11 @@ export class DaemonClient {
     }
   }
 
+  /** Overrides the cap on later backoff steps; `undefined` restores the configured cap. An armed retry keeps its delay. */
+  setReconnectMaxDelay(maxDelayMs: number | undefined): void {
+    this.reconnectMaxDelayOverride = maxDelayMs;
+  }
+
   private scheduleReconnect(input?: {
     failure?: Error;
     reason?: string;
@@ -8445,7 +8458,9 @@ export class DaemonClient {
       this.rejectConnect(new Error(reason ?? "Daemon client is disposed"));
       return;
     }
-    this.emitDisconnectedStateForReconnect(reason, input);
+    // One draw per attempt: the advertised nextRetryAt is the delay the timer really waits.
+    const delayMs = this.reconnectDelayMs();
+    this.emitDisconnectedStateForReconnect(reason, input, delayMs);
     if (!this.shouldReconnect || this.config.reconnect?.enabled === false) {
       this.rejectConnect(
         this.authFailureReasonValue
@@ -8459,12 +8474,23 @@ export class DaemonClient {
       void this.attemptConnect();
       return;
     }
-    this.armReconnectTimer();
+    this.armReconnectTimer(delayMs);
+  }
+
+  private reconnectDelayMs(): number {
+    const reconnect = this.config.reconnect;
+    const step = Math.min(
+      (reconnect?.baseDelayMs ?? DEFAULT_RECONNECT_BASE_DELAY_MS) * 2 ** this.reconnectAttempt,
+      this.reconnectMaxDelayOverride ?? reconnect?.maxDelayMs ?? DEFAULT_RECONNECT_MAX_DELAY_MS,
+    );
+    const jitter = Math.min(Math.max(reconnect?.jitter ?? DEFAULT_RECONNECT_JITTER, 0), 1);
+    return Math.round(step * (1 - jitter * Math.random()));
   }
 
   private emitDisconnectedStateForReconnect(
     reason: string | undefined,
     input: { reason?: string; event?: string; reasonCode?: string; failure?: Error } | undefined,
+    delayMs: number,
   ): void {
     this.updateConnectionState(
       {
@@ -8473,16 +8499,7 @@ export class DaemonClient {
           ? { failureCode: input.failure.code }
           : {}),
         ...(this.shouldReconnect && this.config.reconnect?.enabled !== false
-          ? {
-              nextRetryAt: new Date(
-                Date.now() +
-                  Math.min(
-                    (this.config.reconnect?.baseDelayMs ?? DEFAULT_RECONNECT_BASE_DELAY_MS) *
-                      2 ** this.reconnectAttempt,
-                    this.config.reconnect?.maxDelayMs ?? DEFAULT_RECONNECT_MAX_DELAY_MS,
-                  ),
-              ).toISOString(),
-            }
+          ? { nextRetryAt: new Date(Date.now() + delayMs).toISOString() }
           : {}),
         ...(reason ? { reason } : {}),
       },
@@ -8494,11 +8511,8 @@ export class DaemonClient {
     );
   }
 
-  private armReconnectTimer(): void {
+  private armReconnectTimer(delay: number): void {
     const attempt = this.reconnectAttempt;
-    const baseDelay = this.config.reconnect?.baseDelayMs ?? DEFAULT_RECONNECT_BASE_DELAY_MS;
-    const maxDelay = this.config.reconnect?.maxDelayMs ?? DEFAULT_RECONNECT_MAX_DELAY_MS;
-    const delay = Math.min(baseDelay * 2 ** attempt, maxDelay);
     this.traceInstant("paseo.connection.reconnect", {
       attempt: String(attempt),
       delayMs: String(delay),

@@ -1475,6 +1475,114 @@ test("disabling reconnect cancels a pending retry until explicitly resumed", asy
   }
 });
 
+describe("reconnect backoff", () => {
+  /**
+   * A client whose every reconnect attempt fails at once; reports each wait as the timer ran it.
+   * Call under useHeartbeatClock.
+   */
+  async function failingReconnects(
+    config: ConstructorParameters<typeof DaemonClient>[0]["reconnect"],
+  ) {
+    const transports: ReturnType<typeof createMockTransport>[] = [];
+    const client = new DaemonClient({
+      url: "ws://test",
+      clientId: "clsk_backoff",
+      reconnect: config,
+      transportFactory: () => {
+        const mock = createMockTransport();
+        transports.push(mock);
+        return mock.transport;
+      },
+    });
+    clients.push(client);
+    const initialConnect = client.connect();
+    transports[0]!.triggerOpen();
+    await initialConnect;
+    transports[0]!.triggerClose({ code: 1006, reason: "network lost" });
+    /** The advertised wait, checked against when the next transport is really created. */
+    async function nextWait(): Promise<number> {
+      const state = client.getConnectionState();
+      if (state.status !== "disconnected" || !state.nextRetryAt) throw new Error("no retry armed");
+      const waitMs = Date.parse(state.nextRetryAt) - Date.now();
+      const before = transports.length;
+      await vi.advanceTimersByTimeAsync(Math.max(waitMs - 1, 0));
+      expect(transports.length).toBe(before);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(transports.length).toBe(before + 1);
+      transports.at(-1)!.triggerClose({ code: 1006, reason: "still down" });
+      return waitMs;
+    }
+    return { client, nextWait };
+  }
+
+  test("the default first retry stays within the base delay, well inside a 30 s voice park", async () => {
+    for (const draw of [0, 0.5, 0.999]) {
+      vi.spyOn(Math, "random").mockReturnValue(draw);
+      useHeartbeatClock();
+      const { nextWait } = await failingReconnects(undefined);
+      const first = await nextWait();
+      expect(first).toBeLessThanOrEqual(1_500);
+      expect(first).toBeGreaterThanOrEqual(1_200);
+      // The early steps keep today's ceilings: jitter only ever shortens a wait.
+      const early = [first, await nextWait(), await nextWait(), await nextWait()];
+      expect(early.map((wait, step) => wait <= 1_500 * 2 ** step)).toEqual([
+        true,
+        true,
+        true,
+        true,
+      ]);
+      expect(Math.max(...early)).toBeLessThan(15_000);
+      vi.restoreAllMocks();
+      vi.useRealTimers();
+    }
+  });
+
+  test("each wait is drawn within jitter below its step and the advertised retry is the real one", async () => {
+    const draws = [0.75, 0.25, 0.5, 0, 0.9, 0.1];
+    let drawn = 0;
+    vi.spyOn(Math, "random").mockImplementation(() => draws[drawn++ % draws.length]!);
+    useHeartbeatClock();
+    const { nextWait } = await failingReconnects({
+      enabled: true,
+      baseDelayMs: 1_000,
+      maxDelayMs: 8_000,
+      jitter: 0.4,
+    });
+    const waits = [];
+    for (let attempt = 0; attempt < 6; attempt++) waits.push(await nextWait());
+    expect(waits).toEqual([700, 1_800, 3_200, 8_000, 5_120, 7_680]);
+  });
+
+  test("jitter 0 keeps the plain doubling backoff", async () => {
+    useHeartbeatClock();
+    const { nextWait } = await failingReconnects({
+      enabled: true,
+      baseDelayMs: 100,
+      maxDelayMs: 400,
+      jitter: 0,
+    });
+    const waits = [];
+    for (let attempt = 0; attempt < 4; attempt++) waits.push(await nextWait());
+    expect(waits).toEqual([100, 200, 400, 400]);
+  });
+
+  test("a raised cap applies from the next step; clearing it restores the configured one", async () => {
+    useHeartbeatClock();
+    const { client, nextWait } = await failingReconnects({
+      enabled: true,
+      baseDelayMs: 100,
+      maxDelayMs: 200,
+      jitter: 0,
+    });
+    expect([await nextWait(), await nextWait(), await nextWait()]).toEqual([100, 200, 200]);
+    client.setReconnectMaxDelay(10_000);
+    // The retry already armed keeps its wait; the raised cap shows from the step after it.
+    expect([await nextWait(), await nextWait(), await nextWait()]).toEqual([200, 1_600, 3_200]);
+    client.setReconnectMaxDelay(undefined);
+    expect([await nextWait(), await nextWait()]).toEqual([6_400, 200]);
+  });
+});
+
 test("keeps the transport connected when a session RPC ping times out", async () => {
   const logger = createMockLogger();
   const mock = createMockTransport();
@@ -2918,7 +3026,7 @@ test("chunk progress beyond the daemon lease keeps sending heartbeat pings", asy
 function connectThroughReplacements(
   clientId: string,
   daemons: FakeDaemon[],
-  options?: { reconnect?: { enabled: boolean } },
+  options?: { reconnect?: ConstructorParameters<typeof DaemonClient>[0]["reconnect"] },
 ): { client: DaemonClient; attempts: () => number } {
   let attempts = 0;
   const client = new DaemonClient({
@@ -3286,7 +3394,10 @@ test("the immediate reconnect after a foreground teardown backs off normally if 
   const second = new FakeDaemon();
   const third = new FakeDaemon();
   first.daemonGoesSilent();
-  const { client, attempts } = connectThroughReplacements("no-storm", [first, second, third]);
+  // Without jitter the base step is exact.
+  const { client, attempts } = connectThroughReplacements("no-storm", [first, second, third], {
+    reconnect: { jitter: 0 },
+  });
   const connection = client.connect();
   first.openConnection();
   await connection;
