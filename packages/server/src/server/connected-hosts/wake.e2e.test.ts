@@ -394,7 +394,7 @@ test("hosts.resetLinks redials a backed-off link at once and leaves online links
   expect((await row("Awake")).status).toBe("online");
 }, 90_000);
 
-test("without a plugin on the hook, a send to an offline host fails at once as before", async () => {
+test("without a plugin on the hook, a send to an offline host fails after a short redial", async () => {
   const { send, serverId, endpoint, call, agentId } = await fixture({ plugin: false });
   const started = Date.now();
   const failure = await send("NO_PLUGIN");
@@ -410,7 +410,30 @@ test("without a plugin on the hook, a send to an offline host fails at once as b
   expect(endpoint.events).toEqual([]);
 }, 60_000);
 
-test("a plugin that skips the host leaves today's fast failure unchanged", async () => {
+test("without a plugin, a send to a host back while its link sits out a long backoff goes through", async () => {
+  const { b, send, serverId, paseo, activity } = await fixture({ plugin: false });
+  // Let the link back off until its next retry is well away, then the host comes back.
+  await expect
+    .poll(
+      async () => {
+        const row = (await paseo.hosts.list()).hosts[0]!;
+        return row.nextRetryAt !== null && Date.parse(row.nextRetryAt) - Date.now() > 8_000;
+      },
+      { timeout: 40_000, interval: 100 },
+    )
+    .toBe(true);
+  await b.wake();
+  const started = Date.now();
+  const sent = await send("BACK_IN_BACKOFF");
+  expect(sent, JSON.stringify(sent.body)).toMatchObject({
+    isError: false,
+    body: { success: true, serverId },
+  });
+  expect(Date.now() - started).toBeLessThan(5_000);
+  expect(await activity()).toContain("BACK_IN_BACKOFF");
+}, 90_000);
+
+test("a plugin that skips the host gets the same short redial, then host_offline", async () => {
   const { send, serverId, endpoint } = await fixture();
   endpoint.handle(async () => ({ skipped: true }));
   expect(await send("SKIPPED")).toEqual({

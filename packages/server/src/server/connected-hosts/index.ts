@@ -114,7 +114,12 @@ const HOST_RESET_SETTLE_MS = HOST_CONNECT_TIMEOUT_MS + 5_000;
  * a stopped host isn't dialled every 30 s for days. A reset, a wake or a resume redials it at once.
  */
 const LONG_OFFLINE_AFTER_MS = 10 * 60_000;
-const LONG_OFFLINE_MAX_DELAY_MS = 10 * 60_000;
+const LONG_OFFLINE_MAX_DELAY_MS = 5 * 60_000;
+/**
+ * A route that carries work to an offline host nobody wakes redials it and waits this long before
+ * failing: a host back while its link sits out a long backoff is reached at once.
+ */
+const HOST_REDIAL_GRACE_MS = 3_000;
 
 /** Daemon-owned configuration, identity pinning, retry and routed session lifetime. */
 export class ConnectedHosts {
@@ -481,7 +486,7 @@ export class ConnectedHosts {
     retry.unref();
     return retry;
   }
-  /** Without a handler a route to an offline host fails at once, as it always did. */
+  /** Without a handler a route that carries work to an offline host only redials it (see awaitOnline). */
   setWakeHandler(handler: HostWakeHandler | null, timeoutMs = DEFAULT_HOST_WAKE_TIMEOUT_MS): void {
     this.wakeHandler = handler;
     this.wakeTimeoutMs = timeoutMs;
@@ -492,7 +497,8 @@ export class ConnectedHosts {
    * serverId afterwards and the usual checks apply. Concurrent callers share one wake per host: the
    * plugin sees the first caller's intent (operation, caller), and each caller keeps its own abort
    * signal; one caller giving up doesn't stop the wake for the others. A work operation that joined
-   * an observe_finish wake the plugin declined is offered again with its own intent.
+   * an observe_finish wake the plugin declined is offered again with its own intent. With no handler,
+   * or when every handler skips, it redials the host and waits HOST_REDIAL_GRACE_MS.
    */
   async awaitOnline(
     serverId: string,
@@ -504,7 +510,7 @@ export class ConnectedHosts {
     while (true) {
       await this.ready;
       const handler = this.wakeHandler;
-      if (!handler || this.closed) return "not_woken";
+      if (this.closed) return "not_woken";
       const row = this.rows.find((entry) => entry.serverId === serverId);
       // A disabled host, or one with a terminal error, is not waited on.
       if (
@@ -517,9 +523,11 @@ export class ConnectedHosts {
       let wake = this.wakes.get(row.registrationId);
       if (!wake) {
         const controller = new AbortController();
-        const done = this.wake(row, row.serverId, intent, handler, controller.signal).finally(() =>
-          this.wakes.delete(row.registrationId),
-        );
+        const done = (
+          handler
+            ? this.wake(row, row.serverId, intent, handler, controller.signal)
+            : this.redial(row.registrationId, controller.signal)
+        ).finally(() => this.wakes.delete(row.registrationId));
         wake = { done, intent, abort: () => controller.abort() };
         this.wakes.set(row.registrationId, wake);
       }
@@ -553,6 +561,15 @@ export class ConnectedHosts {
     } finally {
       clearInterval(ticker);
     }
+  }
+  /** Nothing woke it: a fresh link and a short wait, so a host that is already back is reached now. */
+  private async redial(registrationId: string, stopped: AbortSignal): Promise<HostWakeOutcome> {
+    await this.resetLink(registrationId).catch(() => false);
+    await this.untilOnline(
+      registrationId,
+      AbortSignal.any([AbortSignal.timeout(HOST_REDIAL_GRACE_MS), stopped]),
+    ).catch(() => {});
+    return "not_woken";
   }
   private async wake(
     row: Saved,
@@ -619,7 +636,8 @@ export class ConnectedHosts {
       } catch (error) {
         throw failed(error);
       }
-      if (outcome === "skipped") return "not_woken";
+      // Nobody woke it; a host that is back by itself is still reached at once.
+      if (outcome === "skipped") return await this.redial(row.registrationId, signal);
       if (outcome === "missing")
         throw new HostDestroyedError(
           "host_offline",
@@ -702,7 +720,10 @@ export class ConnectedHosts {
   }
   /** A fresh link with no backoff, so a woken host is reached at once. Not persisted. */
   /** True when it started a new link. */
-  private resetLink(registrationId: string, options?: { unlessWaking?: boolean }): Promise<boolean> {
+  private resetLink(
+    registrationId: string,
+    options?: { unlessWaking?: boolean },
+  ): Promise<boolean> {
     return this.mutate(async () => {
       const row = this.row(registrationId);
       if (!row?.enabled || row.status === "online" || row.status === "error") return false;
