@@ -34,3 +34,13 @@ Rebuilt 2026-12-01 after the reboot wiped `/tmp/voice-work` (the old scratch bac
 - HTML-preview APK verification.
 - Bad-example list for the direction prompt. Paseo now drops unknown values and caps a stack at 3
   (2026-12-01 Higgs probe); the remaining examples belong in voxswap's `direction.rules`.
+
+## State (2026-12-02 ~03:50Z)
+
+- Live: pin db58318a + voxswap a92e829 (tone), applied 02:33Z. The voice settings, voice call and stale-routed-hosts
+  commits (2d4e68103..133c609b4) are the next pin; it needs a paseo-daemon restart only.
+- The voice picker lists TTS models only while voice mode is on (the host runs no TTS otherwise).
+- Fly: the full suites for bc342e4e7 matched the 1ebf8aee baseline except environmental failures (the
+  paseo-config-file stale-write test fails on the Fly volume on both trees; protocol and plugins fail on both).
+  Browser e2e runs locally with nixpkgs Chromium (`PLAYWRIGHT_BROWSERS_PATH` with `chromium-1208` and
+  `chromium_headless_shell-1208` linked to `nixpkgs#playwright-driver.browsers`); the Fly image has no Chromium libs.
