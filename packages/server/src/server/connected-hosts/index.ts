@@ -23,6 +23,7 @@ import {
   type HostUpdate,
 } from "@getpaseo/protocol/hosts";
 import type { DaemonPermission, WSHelloMessage } from "@getpaseo/protocol/messages";
+import type { Logger } from "pino";
 import { webSocketProxyAgent } from "../network/index.js";
 import { watchForResume, type ResumeClock } from "./resume.js";
 
@@ -134,18 +135,29 @@ export class ConnectedHosts {
   /** Since when each enabled, not-yet-accepted link has been down; survives its client's restarts. */
   private readonly offlineSince = new Map<string, number>();
   private resetting: Promise<void> | null = null;
+  private resetAgain = false;
   private readonly stopWatchingForResume: () => void;
+  private readonly logger: Pick<Logger, "warn"> | undefined;
+  private readonly resetSettleMs: number;
   constructor(
     private readonly home: string,
     private readonly self: HostDirectory["self"],
-    options: { resumeClock?: ResumeClock } = {},
+    options: {
+      resumeClock?: ResumeClock;
+      logger?: Pick<Logger, "warn">;
+      /** How long resetOffline gives one redial before it takes the next (default 15 s). */
+      resetSettleMs?: number;
+    } = {},
   ) {
+    this.logger = options.logger;
+    this.resetSettleMs = options.resetSettleMs ?? HOST_RESET_SETTLE_MS;
     this.ready = this.load();
     void this.ready.catch(() => {});
-    this.stopWatchingForResume = watchForResume(
-      () => void this.resetOffline(),
-      options.resumeClock,
-    );
+    this.stopWatchingForResume = watchForResume(() => {
+      this.resetOffline().catch((error: unknown) =>
+        this.logger?.warn({ err: error }, "Could not redial host links after a resume"),
+      );
+    }, options.resumeClock);
   }
   private async load(): Promise<void> {
     try {
@@ -632,13 +644,22 @@ export class ConnectedHosts {
    * After a resume or a network change: redials every enabled offline or connecting link now, with
    * no backoff, at most HOST_RESET_CONCURRENCY at once so stopped hosts aren't all dialled in the
    * same instant, and has every online link verify itself. A link a wake is bringing up is left to
-   * the wake. Calls during a pass share it.
+   * the wake. A call during a pass gets one more pass after it (the network may have changed
+   * since the pass began); any number of such calls share that one.
    */
   resetOffline(): Promise<void> {
-    this.resetting ??= this.resetPass().finally(() => {
-      this.resetting = null;
-    });
+    if (this.resetting) this.resetAgain = true;
+    else
+      this.resetting = this.resetPasses().finally(() => {
+        this.resetting = null;
+      });
     return this.resetting;
+  }
+  private async resetPasses(): Promise<void> {
+    do {
+      this.resetAgain = false;
+      await this.resetPass();
+    } while (this.resetAgain && !this.closed);
   }
   private async resetPass(): Promise<void> {
     await this.ready;
@@ -656,10 +677,8 @@ export class ConnectedHosts {
     }
     const redial = async () => {
       for (let id = down.shift(); id && !this.closed; id = down.shift()) {
-        // A wake may have started on it since the pass began.
-        if (this.wakes.has(id)) continue;
-        await this.resetLink(id).catch(() => {});
-        await this.untilSettled(id, AbortSignal.timeout(HOST_RESET_SETTLE_MS));
+        const redialled = await this.resetLink(id, { unlessWaking: true }).catch(() => false);
+        if (redialled) await this.untilSettled(id, AbortSignal.timeout(this.resetSettleMs));
       }
     };
     await Promise.all(Array.from({ length: HOST_RESET_CONCURRENCY }, redial));
@@ -682,16 +701,20 @@ export class ConnectedHosts {
     });
   }
   /** A fresh link with no backoff, so a woken host is reached at once. Not persisted. */
-  private resetLink(registrationId: string): Promise<void> {
+  /** True when it started a new link. */
+  private resetLink(registrationId: string, options?: { unlessWaking?: boolean }): Promise<boolean> {
     return this.mutate(async () => {
       const row = this.row(registrationId);
-      if (!row?.enabled || row.status === "online" || row.status === "error") return;
+      if (!row?.enabled || row.status === "online" || row.status === "error") return false;
+      // A wake that started since the reset pass began owns the link.
+      if (options?.unlessWaking && this.wakes.has(registrationId)) return false;
       this.stop(row.registrationId);
       row.status = "connecting";
       row.error = null;
       row.nextRetryAt = null;
       this.start(row);
       this.changed();
+      return true;
     });
   }
   /** Looks the row up by id on every change, so an update during the wait isn't a removal. */

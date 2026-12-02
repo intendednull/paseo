@@ -62,7 +62,12 @@ async function registry(
       })),
     ),
   );
-  const hosts = new ConnectedHosts(home, { serverId: "origin", label: "origin" }, options);
+  // A clock that never drifts, unless the test brings its own: the real detector never races a test.
+  const hosts = new ConnectedHosts(
+    home,
+    { serverId: "origin", label: "origin" },
+    { resumeClock: { wall: () => 0, monotonic: () => 0 }, ...options },
+  );
   cleanup.push(() => hosts.close());
   return hosts;
 }
@@ -79,7 +84,6 @@ test("resetOffline redials every down link at once, at most four at a time, and 
   const before = sockets.length;
   const started = Date.now();
   const pass = hosts.resetOffline();
-  expect(hosts.resetOffline()).toBe(pass);
   const redials = () => sockets.slice(before);
   await expect.poll(() => redials().length, { interval: 5 }).toBe(4);
   // No backoff: the first batch dials right away.
@@ -103,6 +107,73 @@ test("resetOffline redials every down link at once, at most four at a time, and 
       .toSorted(),
   ).toEqual(ports.slice(0, 5).toSorted());
 }, 30_000);
+
+test("a call during a pass gets one more pass after it, shared by every such call", async () => {
+  const { ports, sockets } = await silentHosts(2);
+  const hosts = await registry(ports);
+  await expect.poll(() => new Set(sockets.map((entry) => entry.port)).size).toBe(2);
+  const before = sockets.length;
+  const redials = () => sockets.slice(before);
+  const first = hosts.resetOffline();
+  await expect.poll(() => redials().length, { interval: 5 }).toBe(2);
+  // The network changed while the pass was dialling: both calls get the pass after it.
+  const second = hosts.resetOffline();
+  const third = hosts.resetOffline();
+  expect([second, third]).toEqual([first, first]);
+  for (const { socket } of redials()) socket.destroy();
+  await expect.poll(() => redials().length, { interval: 5 }).toBe(4);
+  for (const { socket } of redials()) socket.destroy();
+  await first;
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  expect(redials()).toHaveLength(4);
+}, 30_000);
+
+test("a redial that stays connecting holds its slot only for the settle bound", async () => {
+  const { ports, sockets } = await silentHosts(5);
+  const hosts = await registry(ports, { resetSettleMs: 500 });
+  await expect.poll(() => new Set(sockets.map((entry) => entry.port)).size).toBe(5);
+  const before = sockets.length;
+  const redials = () => sockets.slice(before);
+  const started = Date.now();
+  const pass = hosts.resetOffline();
+  await expect.poll(() => redials().length, { interval: 5 }).toBe(4);
+  // Nobody answers and the client's own connect timeout is 10 s: the bound frees a slot first.
+  await expect.poll(() => redials().length, { interval: 5, timeout: 5_000 }).toBe(5);
+  expect(redials()[4]!.at - started).toBeGreaterThanOrEqual(450);
+  expect(redials()[4]!.at - started).toBeLessThan(5_000);
+  await pass;
+  expect(Date.now() - started).toBeLessThan(5_000);
+}, 30_000);
+
+test("a resume while the saved hosts can't be read is logged, never an unhandled rejection", async () => {
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+  const home = await mkdtemp(join(tmpdir(), "connected-hosts-reset-"));
+  cleanup.push(() => rm(home, { recursive: true, force: true }));
+  await writeFile(join(home, "hosts.json"), "{ not json");
+  const unhandled: unknown[] = [];
+  const record = (reason: unknown) => unhandled.push(reason);
+  process.on("unhandledRejection", record);
+  cleanup.push(async () => process.off("unhandledRejection", record));
+  const warnings: string[] = [];
+  let wall = 0;
+  const hosts = new ConnectedHosts(
+    home,
+    { serverId: "origin", label: "origin" },
+    {
+      resumeClock: { wall: () => wall, monotonic: () => 0 },
+      logger: {
+        warn: (_obj: unknown, message?: string) => warnings.push(String(message)),
+      } as never,
+    },
+  );
+  cleanup.push(() => hosts.close().catch(() => {}));
+  wall += RESUME_CHECK_INTERVAL_MS + 300_000;
+  vi.advanceTimersByTime(RESUME_CHECK_INTERVAL_MS);
+  vi.useRealTimers();
+  await expect.poll(() => warnings).toEqual(["Could not redial host links after a resume"]);
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  expect(unhandled).toEqual([]);
+});
 
 test("a link down for ten minutes backs off up to ten minutes; a fresh absence keeps the 30 s cap", async () => {
   vi.useFakeTimers({ toFake: ["Date"] });

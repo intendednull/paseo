@@ -239,7 +239,8 @@ server ID unless `replaceIdentity: true` explicitly accepts a new destination.
 updates, then call `release()`. Observations restore a current snapshot after reconnect.
 
 `resetLinks()` makes the daemon redial its offline host links now instead of waiting out their
-backoff (a few at a time) and verify its online ones; it resolves when that pass is done. Call it
+backoff (a few at a time) and verify its online ones; it resolves when that pass is done (it
+waits up to 10 minutes: a pass over every host takes 8 at worst). Call it
 after a resume or a network change. It never wakes a sleeping host. A daemon without the
 `hostLinkReset` feature rejects it with `unsupported_capability`.
 

@@ -1491,6 +1491,33 @@ test("resetHostLinks refuses a daemon without hostLinkReset instead of waiting f
   expect(mock.sent).toEqual([]);
 });
 
+test("resetHostLinks waits for a whole reset pass, not the 60 s RPC default, and is bounded", async () => {
+  useHeartbeatClock();
+  const mock = createMockTransport();
+  const client = new DaemonClient({
+    url: "ws://test",
+    clientId: "clsk_reset_links_timeout",
+    transportFactory: () => mock.transport,
+    reconnect: { enabled: false },
+  });
+  clients.push(client);
+  const connecting = client.connect();
+  mock.triggerOpen({
+    features: { connectedHosts: true, hostMultiplexing: true, hostLinkReset: true },
+  });
+  await connecting;
+  let settled: string | null = null;
+  void client.resetHostLinks().then(
+    () => (settled = "resolved"),
+    () => (settled = "rejected"),
+  );
+  expect(parseSentFrame(mock.sent.at(-1))).toMatchObject({ type: "hosts.reset.request" });
+  await vi.advanceTimersByTimeAsync(8 * 60_000);
+  expect(settled).toBeNull();
+  await vi.advanceTimersByTimeAsync(2 * 60_000);
+  expect(settled).toBe("rejected");
+});
+
 describe("reconnect backoff", () => {
   /**
    * A client whose every reconnect attempt fails at once; reports each wait as the timer ran it.

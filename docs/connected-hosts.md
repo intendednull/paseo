@@ -93,8 +93,9 @@ first retry stays within 1.5 s) so that links dropped together don't redial toge
 instead of 30 s, so a stopped host isn't dialled every 30 s for days. `resetOffline` (SDK
 `hosts.resetLinks()`, also run by A itself when its wall clock jumps more than 30 s past its monotonic
 clock, i.e. after a suspend) redials every enabled offline or connecting link at once, at most four
-at a time, each until it connects or fails, and has online links verify themselves. A link a wake is
-bringing up is left to the wake. It never wakes a host.
+at a time, each until it connects or fails (15 s at most), and has online links verify themselves.
+A link a wake is bringing up is left to the wake. A call during a pass gets one more pass after it,
+shared by every such call. It never wakes a host.
 
 A route to an offline host fails at once with `host_offline`, unless a plugin registered
 `host.route.offline` and the route carries work: daemon-MCP `create_agent`, `create_workspace` and

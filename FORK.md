@@ -119,6 +119,7 @@ The commit trailers are authoritative; this is the summary.
 | feat(server): reset host links on resume; back off stopped hosts further   | upstream redials connected hosts on resume and backs off idle links   |
 | feat(server): offer an absent host to the wake hook for a pending finish   | upstream wakes offline connected hosts before routing work            |
 | fix(server): finish offers go to an opt-in host.observe.offline hook       | upstream wakes offline connected hosts before routing work            |
+| fix(server): host link reset review fixes                                  | upstream redials connected hosts on resume and backs off idle links   |
 
 ## Branches
 
