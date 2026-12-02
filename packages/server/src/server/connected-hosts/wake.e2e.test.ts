@@ -303,6 +303,38 @@ async function fixture(
   };
 }
 
+test("hosts.resetLinks redials a backed-off link at once and leaves online links up", async () => {
+  const sleepy = await sleepyHost();
+  const awake = await sleepyHost();
+  const a = await createTestPaseoDaemon();
+  cleanup.push(() => a.close());
+  const { paseo } = await api(a);
+  await paseo.hosts.add({ connection: `127.0.0.1:${sleepy.port}`, label: "Sleepy" });
+  await paseo.hosts.add({ connection: `127.0.0.1:${awake.port}`, label: "Awake" });
+  const row = async (label: string) =>
+    (await paseo.hosts.list()).hosts.find((host) => host.label === label)!;
+  await expect.poll(async () => (await row("Sleepy")).status, { timeout: 15_000 }).toBe("online");
+  await expect.poll(async () => (await row("Awake")).status, { timeout: 15_000 }).toBe("online");
+  await sleepy.sleep();
+  // Let the link back off until its next retry is well away.
+  let retryAt = 0;
+  await expect
+    .poll(
+      async () => {
+        const current = await row("Sleepy");
+        retryAt = current.nextRetryAt ? Date.parse(current.nextRetryAt) : 0;
+        return current.status === "offline" && retryAt - Date.now() > 8_000;
+      },
+      { timeout: 40_000, interval: 100 },
+    )
+    .toBe(true);
+  await sleepy.wake();
+  await paseo.hosts.resetLinks();
+  expect(await row("Sleepy")).toMatchObject({ status: "online", nextRetryAt: null });
+  expect(Date.now()).toBeLessThan(retryAt);
+  expect((await row("Awake")).status).toBe("online");
+}, 90_000);
+
 test("without a plugin on the hook, a send to an offline host fails at once as before", async () => {
   const { send, serverId, endpoint, call, agentId } = await fixture({ plugin: false });
   const started = Date.now();

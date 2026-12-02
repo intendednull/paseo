@@ -2137,6 +2137,18 @@ export class DaemonClient {
       responseType: "hosts.remove.response",
     });
   }
+  /** Has the daemon redial its offline host links now and verify the online ones. */
+  async resetHostLinks(): Promise<void> {
+    this.requireConnectedHosts();
+    if (this.lastServerInfoMessage?.features?.hostLinkReset !== true)
+      throw Object.assign(new Error("Update the managing daemon to reset host links"), {
+        code: "unsupported_capability",
+      });
+    await this.sendCorrelatedSessionRequest({
+      message: { type: "hosts.reset.request" },
+      responseType: "hosts.reset.response",
+    });
+  }
   /**
    * `wake` asks the daemon to wake a sleeping host first (a plugin does the waking); set it only for
    * a route that carries work, never for a status poll. The daemon bounds the wait (240 s at most).

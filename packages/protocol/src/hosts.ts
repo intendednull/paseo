@@ -57,6 +57,11 @@ export const HostsRemoveRequestSchema = z.object({
   requestId: z.string(),
   registrationId: z.string(),
 });
+/** Redial offline links now and verify online ones (after a resume or a network change). */
+export const HostsResetRequestSchema = z.object({
+  type: z.literal("hosts.reset.request"),
+  requestId: z.string(),
+});
 export const HostsRouteOpenRequestSchema = z.object({
   type: z.literal("hosts.route.open.request"),
   requestId: z.string(),
@@ -98,6 +103,10 @@ export const HostsUpdateResponseSchema = z.object({
 });
 export const HostsRemoveResponseSchema = z.object({
   type: z.literal("hosts.remove.response"),
+  payload: z.object({ requestId: z.string() }),
+});
+export const HostsResetResponseSchema = z.object({
+  type: z.literal("hosts.reset.response"),
   payload: z.object({ requestId: z.string() }),
 });
 export const HostsRouteOpenResponseSchema = z.object({

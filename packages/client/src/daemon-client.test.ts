@@ -1475,6 +1475,22 @@ test("disabling reconnect cancels a pending retry until explicitly resumed", asy
   }
 });
 
+test("resetHostLinks refuses a daemon without hostLinkReset instead of waiting for a reply", async () => {
+  const mock = createMockTransport();
+  const client = new DaemonClient({
+    url: "ws://test",
+    clientId: "clsk_reset_links",
+    transportFactory: () => mock.transport,
+    reconnect: { enabled: false },
+  });
+  clients.push(client);
+  const connecting = client.connect();
+  mock.triggerOpen({ features: { connectedHosts: true, hostMultiplexing: true } });
+  await connecting;
+  await expect(client.resetHostLinks()).rejects.toMatchObject({ code: "unsupported_capability" });
+  expect(mock.sent).toEqual([]);
+});
+
 describe("reconnect backoff", () => {
   /**
    * A client whose every reconnect attempt fails at once; reports each wait as the timer ran it.

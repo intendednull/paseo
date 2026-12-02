@@ -238,6 +238,11 @@ server ID unless `replaceIdentity: true` explicitly accepts a new destination.
 `observe()` returns an owned subscription. Await `ready`, subscribe for snapshots and `hosts.changed`
 updates, then call `release()`. Observations restore a current snapshot after reconnect.
 
+`resetLinks()` makes the daemon redial its offline host links now instead of waiting out their
+backoff (a few at a time) and verify its online ones; it resolves when that pass is done. Call it
+after a resume or a network change. It never wakes a sleeping host. A daemon without the
+`hostLinkReset` feature rejects it with `unsupported_capability`.
+
 ```ts
 const remote = await client.hosts.client("srv_build_box");
 try {

@@ -24,6 +24,7 @@ import {
 } from "@getpaseo/protocol/hosts";
 import type { DaemonPermission, WSHelloMessage } from "@getpaseo/protocol/messages";
 import { webSocketProxyAgent } from "../network/index.js";
+import { watchForResume, type ResumeClock } from "./resume.js";
 
 export class HostError extends Error {
   constructor(
@@ -86,6 +87,16 @@ export const DEFAULT_HOST_WAKE_TIMEOUT_MS = 90_000;
 const HOST_WAKE_PROGRESS_MS = 10_000;
 /** A host already connecting (e.g. at daemon start) gets this long to come online by itself first. */
 const HOST_WAKE_CONNECTING_GRACE_MS = 10_000;
+const HOST_CONNECT_TIMEOUT_MS = 10_000;
+/** resetOffline redials this many links at once, each until it connects or fails (or this long). */
+const HOST_RESET_CONCURRENCY = 4;
+const HOST_RESET_SETTLE_MS = HOST_CONNECT_TIMEOUT_MS + 5_000;
+/**
+ * A link offline this long backs off up to LONG_OFFLINE_MAX_DELAY_MS instead of the client's 30 s:
+ * a stopped host isn't dialled every 30 s for days. A reset, a wake or a resume redials it at once.
+ */
+const LONG_OFFLINE_AFTER_MS = 10 * 60_000;
+const LONG_OFFLINE_MAX_DELAY_MS = 10 * 60_000;
 
 /** Daemon-owned configuration, identity pinning, retry and routed session lifetime. */
 export class ConnectedHosts {
@@ -100,12 +111,21 @@ export class ConnectedHosts {
   private wakeHandler: HostWakeHandler | null = null;
   private wakeTimeoutMs = DEFAULT_HOST_WAKE_TIMEOUT_MS;
   private readonly wakes = new Map<string, { done: Promise<void>; abort(): void }>();
+  /** Since when each enabled, not-yet-accepted link has been down; survives its client's restarts. */
+  private readonly offlineSince = new Map<string, number>();
+  private resetting: Promise<void> | null = null;
+  private readonly stopWatchingForResume: () => void;
   constructor(
     private readonly home: string,
     private readonly self: HostDirectory["self"],
+    options: { resumeClock?: ResumeClock } = {},
   ) {
     this.ready = this.load();
     void this.ready.catch(() => {});
+    this.stopWatchingForResume = watchForResume(
+      () => void this.resetOffline(),
+      options.resumeClock,
+    );
   }
   private async load(): Promise<void> {
     try {
@@ -242,7 +262,10 @@ export class ConnectedHosts {
       }
       const rows = this.rows.map((entry) => (entry === previous ? row : entry));
       await this.persist(rows);
-      if (restart) this.stop(id, row.enabled ? "host_offline" : "host_disabled");
+      if (restart) {
+        this.stop(id, row.enabled ? "host_offline" : "host_disabled");
+        this.offlineSince.delete(id);
+      }
       Object.assign(previous, row);
       this.rows = rows.map((entry) => (entry === row ? previous : entry));
       if (restart) this.start(previous);
@@ -261,6 +284,7 @@ export class ConnectedHosts {
       const rows = this.rows.filter((entry) => entry !== row);
       await this.persist(rows);
       this.stop(id, "host_unknown");
+      this.offlineSince.delete(id);
       this.rows = rows;
       this.changed();
     });
@@ -292,7 +316,7 @@ export class ConnectedHosts {
     let retry: ReturnType<typeof setTimeout> | undefined;
     const client = createHostClient(row.connection, {
       clientId: `host-link-${this.self.serverId}-${row.registrationId}`,
-      connectTimeoutMs: 10000,
+      connectTimeoutMs: HOST_CONNECT_TIMEOUT_MS,
       transportFactory: transports,
     });
     const live: Live = {
@@ -354,6 +378,7 @@ export class ConnectedHosts {
           Object.assign(row, next);
           live.accepted = true;
           attempts = 0;
+          this.offlineSince.delete(row.registrationId);
           this.changed();
         });
       } catch (error) {
@@ -382,6 +407,13 @@ export class ConnectedHosts {
       }
       for (const route of this.routes)
         if (route.registrationId === row.registrationId) route.close();
+      const since = this.offlineSince.get(row.registrationId) ?? Date.now();
+      this.offlineSince.set(row.registrationId, since);
+      // Takes effect from the retry after the one this state announces, which stays as advertised.
+      if (state.status === "disconnected")
+        client.setReconnectMaxDelay(
+          Date.now() - since >= LONG_OFFLINE_AFTER_MS ? LONG_OFFLINE_MAX_DELAY_MS : undefined,
+        );
       row.status = state.status === "connecting" ? "connecting" : "offline";
       row.nextRetryAt = state.status === "disconnected" ? (state.nextRetryAt ?? null) : null;
       if (state.status === "disconnected")
@@ -410,7 +442,7 @@ export class ConnectedHosts {
     failures: number,
     transports: DaemonTransportFactory,
   ): ReturnType<typeof setTimeout> {
-    const delay = acceptanceRetryDelayMs(failures);
+    const delay = jittered(acceptanceRetryDelayMs(failures));
     row.status = "offline";
     row.nextRetryAt = new Date(Date.now() + delay).toISOString();
     const retry = setTimeout(() => this.start(row, { failures: failures + 1, transports }), delay);
@@ -551,10 +583,63 @@ export class ConnectedHosts {
       clearTimeout(timer);
     }
   }
-  /** A fresh link with no backoff, so a woken host is reached at once. Not persisted. */
   private row(registrationId: string): Saved | undefined {
     return this.rows.find((entry) => entry.registrationId === registrationId);
   }
+  /**
+   * After a resume or a network change: redials every enabled offline or connecting link now, with
+   * no backoff, at most HOST_RESET_CONCURRENCY at once so stopped hosts aren't all dialled in the
+   * same instant, and has every online link verify itself. A link a wake is bringing up is left to
+   * the wake. Calls during a pass share it.
+   */
+  resetOffline(): Promise<void> {
+    this.resetting ??= this.resetPass().finally(() => {
+      this.resetting = null;
+    });
+    return this.resetting;
+  }
+  private async resetPass(): Promise<void> {
+    await this.ready;
+    const down: string[] = [];
+    for (const row of this.rows) {
+      if (this.closed) return;
+      if (!row.enabled) continue;
+      const live = this.live.get(row.registrationId);
+      if (row.status === "online" && live?.accepted) live.client.ensureConnected({ verify: true });
+      else if (
+        (row.status === "offline" || row.status === "connecting") &&
+        !this.wakes.has(row.registrationId)
+      )
+        down.push(row.registrationId);
+    }
+    const redial = async () => {
+      for (let id = down.shift(); id && !this.closed; id = down.shift()) {
+        // A wake may have started on it since the pass began.
+        if (this.wakes.has(id)) continue;
+        await this.resetLink(id).catch(() => {});
+        await this.untilSettled(id, AbortSignal.timeout(HOST_RESET_SETTLE_MS));
+      }
+    };
+    await Promise.all(Array.from({ length: HOST_RESET_CONCURRENCY }, redial));
+  }
+  /** Resolves once the link is no longer connecting (online, offline, failed or gone) or `signal` ends. */
+  private untilSettled(registrationId: string, signal: AbortSignal): Promise<void> {
+    return new Promise<void>((resolve) => {
+      const finish = () => {
+        stop();
+        signal.removeEventListener("abort", finish);
+        resolve();
+      };
+      const check = () => {
+        if (this.closed || this.row(registrationId)?.status !== "connecting") finish();
+      };
+      const stop = this.observe(check);
+      signal.addEventListener("abort", finish, { once: true });
+      if (signal.aborted) finish();
+      else check();
+    });
+  }
+  /** A fresh link with no backoff, so a woken host is reached at once. Not persisted. */
   private resetLink(registrationId: string): Promise<void> {
     return this.mutate(async () => {
       const row = this.row(registrationId);
@@ -766,6 +851,7 @@ export class ConnectedHosts {
   }
   async close(): Promise<void> {
     this.closed = true;
+    this.stopWatchingForResume();
     for (const wake of this.wakes.values()) wake.abort();
     await this.ready;
     await this.queue;
@@ -788,6 +874,11 @@ const ACCEPTANCE_RETRY_MAX_MS = 30_000;
 
 function acceptanceRetryDelayMs(failures: number): number {
   return Math.min(ACCEPTANCE_RETRY_BASE_MS * 2 ** failures, ACCEPTANCE_RETRY_MAX_MS);
+}
+
+/** As the client's reconnect jitter: up to 20 % shorter, never longer. */
+function jittered(delayMs: number): number {
+  return Math.round(delayMs * (1 - 0.2 * Math.random()));
 }
 
 const terminalFailures = new Set([

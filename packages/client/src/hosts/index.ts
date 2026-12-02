@@ -12,6 +12,11 @@ export interface PaseoHostActions {
   add(input: HostAdd): Promise<HostSummary>;
   update(registrationId: string, patch: HostUpdate): Promise<HostSummary>;
   remove(registrationId: string): Promise<void>;
+  /**
+   * After a resume or a network change: the daemon redials its offline host links now (a few at a
+   * time) and verifies the online ones. Resolves when the pass is done. Never wakes a host.
+   */
+  resetLinks(): Promise<void>;
   /** `wake: true` wakes a sleeping host first; use it only to carry work, never to poll. */
   client(serverId: string, options?: { wake?: boolean }): Promise<PaseoApi>;
 }
@@ -179,6 +184,10 @@ export function createHostActions(
     remove: (id) => {
       assertActive();
       return origin.removeHost(id);
+    },
+    resetLinks: () => {
+      assertActive();
+      return origin.resetHostLinks();
     },
     async client(serverId, options) {
       assertActive();
