@@ -179,6 +179,29 @@ describe("hello admission", () => {
     }
   });
 
+  test("bounds concurrent password guesses and still admits a password that already verified", async () => {
+    const input = { passwordHash: CORRECT_PASSWORD_HASH, localCredential: null };
+    const correct = { kind: "password" as const, password: "correct-password" };
+    expect(await resolveSessionAdmission({ ...input, credential: correct })).toMatchObject({
+      admission: { principalId: "owner" },
+    });
+
+    const guesses = Array.from({ length: 12 }, (_, index) =>
+      resolveSessionAdmission({
+        ...input,
+        credential: { kind: "password", password: `guess-${index}` },
+      }),
+    );
+    // Guesses beyond the queue bound are refused without hashing, and the
+    // remembered password is admitted without waiting behind the queue.
+    expect(await resolveSessionAdmission({ ...input, credential: correct })).toMatchObject({
+      admission: { principalId: "owner" },
+    });
+    expect(await Promise.all(guesses)).toEqual(
+      Array.from({ length: 12 }, () => ({ rejection: "incorrect_password" })),
+    );
+  });
+
   test("writes a private rotating credential and reads it only for the matching target", async () => {
     const home = await mkdtemp(join(tmpdir(), "paseo-local-file-"));
     try {
