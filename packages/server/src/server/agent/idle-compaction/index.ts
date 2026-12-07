@@ -71,28 +71,30 @@ export interface IdleCompactionOutcome {
   contextTokensBefore: number | null;
   contextTokensAfter: number | null;
   contextWindowMaxTokens: number | null;
-  updatedAtAfter: number;
+  /** The candidate's `lastActivityAt` after compaction; marks the idle window as handled. */
+  lastActivityAtAfter: number;
 }
 
-/** A captured live runtime capability. Its lifecycle owner revalidates before compacting. */
+/**
+ * A captured live runtime capability. Its lifecycle owner revalidates before compacting.
+ *
+ * Only the session's own prompt cache matters: children run their own sessions, and background
+ * tasks make no requests, so neither keeps this cache warm, and compaction keeps the runtime and
+ * its background work alive. Neither vetoes idle compaction.
+ */
 export interface IdleCompactionCandidate {
   readonly identity: object;
   readonly agentId: string;
-  readonly parentAgentId: string | undefined;
   readonly provider: string;
   readonly sessionId: string | null;
+  /** When the provider last answered a request for this session, i.e. last warmed its cache. */
   readonly lastActivityAt: number;
   readonly contextWindowUsedTokens: number | undefined;
   isEligible(): boolean;
-  /**
-   * Authoritative synchronous live-descendant check (including descendants reached
-   * through closed intermediate parents via durable records). When omitted,
-   * idle-compaction walks `runtimes` and conservatively blocks on unresolved parents.
-   */
-  hasLiveDescendant?(): boolean;
   supportsCompaction?(): Promise<boolean> | boolean;
   readonly supportsCompactionInstructions?: boolean;
-  canStopRuntime?(): Promise<boolean>;
+  /** Provider veto: true only when a compaction turn can start now. Missing means no. */
+  canCompactRuntime?(): Promise<boolean>;
   compactIfEligible(
     revalidate: () => boolean,
     options?: { instructions?: string },
@@ -102,6 +104,7 @@ export interface IdleCompactionCandidate {
 interface Options {
   settings: IdleCompactionSettings;
   runtimes(): readonly IdleCompactionCandidate[];
+  /** True while messages wait for this agent: the turn they start warms the cache anyway. */
   isProtected?(agentId: string): boolean;
   logger: Pick<Logger, "debug" | "info" | "warn">;
   now?: () => number;
@@ -249,10 +252,20 @@ export function formatIdleCompactionTimelineMessage(outcome: {
   return "Auto-compacted idle session before prompt cache expiry.";
 }
 
+/** Why a candidate past its idle threshold was not compacted, as logged. */
+type IdleCompactionSkipReason =
+  | "cache_window_expired"
+  | "compaction_unsupported"
+  | "not_eligible"
+  | "queued_messages"
+  | "provider_busy"
+  | "admission_refused";
+
 /** Owns idle compaction clocks, safety checks, per-provider policies, and sweep lifetime. */
 export function createIdleCompaction(options: Options) {
-  const protectedAt = new WeakMap<object, { at: number; protected: boolean }>();
   const handledActivityAt = new WeakMap<object, number>();
+  // One info log per candidate, idle window and reason: the sweep re-checks every minute.
+  const loggedSkips = new WeakMap<object, string>();
   let activeSweep: Promise<IdleCompactionSweepResult> | null = null;
   let stopped = false;
   let settings = normalizeIdleCompactionSettings(options.settings);
@@ -260,36 +273,26 @@ export function createIdleCompaction(options: Options) {
   const isProtected = options.isProtected ?? (() => false);
   const now = options.now ?? Date.now;
 
-  function hasLiveDescendant(
-    root: IdleCompactionCandidate,
-    runtimes: readonly IdleCompactionCandidate[],
-  ): boolean {
-    if (typeof root.hasLiveDescendant === "function") {
-      return root.hasLiveDescendant();
-    }
-    const byId = new Map(runtimes.map((candidate) => [candidate.agentId, candidate]));
-    for (const candidate of runtimes) {
-      if (candidate.agentId === root.agentId) continue;
-      let parentId = candidate.parentAgentId;
-      const visited = new Set<string>([candidate.agentId]);
-      while (parentId !== undefined) {
-        if (parentId === root.agentId) return true;
-        if (visited.has(parentId)) break;
-        visited.add(parentId);
-        const parent = byId.get(parentId);
-        if (!parent) return true;
-        parentId = parent.parentAgentId;
-      }
-    }
-    return false;
-  }
-
-  function baselineAllows(
+  function logSkip(
     runtime: IdleCompactionCandidate,
-    runtimes: readonly IdleCompactionCandidate[],
-  ): boolean {
-    return (
-      !hasLiveDescendant(runtime, runtimes) && runtime.isEligible() && !isProtected(runtime.agentId)
+    policy: ResolvedProviderIdleCompactionPolicy,
+    reason: IdleCompactionSkipReason,
+  ): void {
+    const key = `${runtime.lastActivityAt}:${reason}`;
+    if (loggedSkips.get(runtime.identity) === key) return;
+    loggedSkips.set(runtime.identity, key);
+    options.logger.info(
+      {
+        agentId: runtime.agentId,
+        provider: runtime.provider,
+        sessionId: runtime.sessionId,
+        reason,
+        cacheAgeMs: now() - runtime.lastActivityAt,
+        contextTokens: runtime.contextWindowUsedTokens,
+        idleThresholdMinutes: policy.idleMinutes,
+        maxIdleMinutes: policy.maxIdleMinutes,
+      },
+      "Idle compaction skipped",
     );
   }
 
@@ -298,11 +301,11 @@ export function createIdleCompaction(options: Options) {
     isCurrent: () => boolean,
   ): Promise<boolean> {
     // Fail closed: the target runtime must expose a safety probe.
-    if (typeof runtime.canStopRuntime !== "function") {
+    if (typeof runtime.canCompactRuntime !== "function") {
       return false;
     }
     const allowed = await withTimeout(
-      runtime.canStopRuntime(),
+      runtime.canCompactRuntime(),
       PROBE_TIMEOUT_MS,
       `Runtime safety probe timed out for ${runtime.agentId}`,
     ).then(
@@ -331,80 +334,41 @@ export function createIdleCompaction(options: Options) {
     return isCurrent() && supported === true;
   }
 
-  function recordExpiredWindow(
+  /** The cheap synchronous vetoes, in the order they are reported. */
+  function baselineVeto(runtime: IdleCompactionCandidate): IdleCompactionSkipReason | null {
+    if (!runtime.isEligible()) return "not_eligible";
+    if (isProtected(runtime.agentId)) return "queued_messages";
+    return null;
+  }
+
+  function recordCompaction(
     runtime: IdleCompactionCandidate,
     policy: ResolvedProviderIdleCompactionPolicy,
+    usedInstructions: boolean,
+    outcome: IdleCompactionOutcome,
+    result: IdleCompactionSweepResult,
   ): void {
-    handledActivityAt.set(runtime.identity, runtime.lastActivityAt);
-    options.logger.debug(
+    handledActivityAt.set(runtime.identity, outcome.lastActivityAtAfter);
+    result.compacted.push(outcome);
+    options.logger.info(
       {
-        agentId: runtime.agentId,
-        provider: runtime.provider,
+        agentId: outcome.agentId,
+        provider: outcome.provider,
+        sessionId: outcome.sessionId,
         cacheAgeMs: now() - runtime.lastActivityAt,
         idleThresholdMinutes: policy.idleMinutes,
         maxIdleMinutes: policy.maxIdleMinutes,
+        usedInstructions,
+        contextTokensBefore: outcome.contextTokensBefore,
+        contextTokensAfter: outcome.contextTokensAfter,
+        contextWindowMaxTokens: outcome.contextWindowMaxTokens,
       },
-      "Idle compaction skipped because session exceeded prompt cache window",
+      "Auto-compacted idle agent before prompt cache expiry",
     );
-  }
-
-  function evaluateIdleTrigger(
-    runtime: IdleCompactionCandidate,
-    policy: ResolvedProviderIdleCompactionPolicy,
-  ): { ready: boolean; idleSince: number } {
-    const currentNow = now();
-    if (protectedAt.get(runtime.identity)?.protected) {
-      protectedAt.set(runtime.identity, { at: currentNow, protected: false });
-    }
-    const idleSince = Math.max(runtime.lastActivityAt, protectedAt.get(runtime.identity)?.at ?? 0);
-    return {
-      ready: currentNow - idleSince >= policy.idleMinutes * 60_000,
-      idleSince,
-    };
-  }
-
-  function settleCompactionResult(
-    runtime: IdleCompactionCandidate,
-    policy: ResolvedProviderIdleCompactionPolicy,
-    idleSince: number,
-    usedInstructions: boolean,
-    isWithinCacheWindow: () => boolean,
-    isCurrent: () => boolean,
-    outcome: IdleCompactionOutcome | null,
-    result: IdleCompactionSweepResult,
-  ): void {
-    if (outcome) {
-      handledActivityAt.set(runtime.identity, outcome.updatedAtAfter);
-      result.compacted.push(outcome);
-      options.logger.info(
-        {
-          agentId: outcome.agentId,
-          provider: outcome.provider,
-          sessionId: outcome.sessionId,
-          idleMs: now() - idleSince,
-          cacheAgeMs: now() - runtime.lastActivityAt,
-          idleThresholdMinutes: policy.idleMinutes,
-          maxIdleMinutes: policy.maxIdleMinutes,
-          usedInstructions,
-          contextTokensBefore: outcome.contextTokensBefore,
-          contextTokensAfter: outcome.contextTokensAfter,
-          contextWindowMaxTokens: outcome.contextWindowMaxTokens,
-        },
-        "Auto-compacted idle agent before prompt cache expiry",
-      );
-      return;
-    }
-    if (!isCurrent()) return;
-    if (!isWithinCacheWindow()) {
-      recordExpiredWindow(runtime, policy);
-    } else {
-      protectedAt.set(runtime.identity, { at: now(), protected: true });
-    }
   }
 
   async function evaluateCandidate(
     runtime: IdleCompactionCandidate,
-    runtimes: readonly IdleCompactionCandidate[],
     currentSettings: IdleCompactionSettings,
     isCurrent: () => boolean,
     result: IdleCompactionSweepResult,
@@ -418,40 +382,36 @@ export function createIdleCompaction(options: Options) {
       return;
     }
 
-    // Cache expiry is always derived from root's last cache-refresh activity against
-    // the live clock (never from protectedAt).
-    const isWithinCacheWindow = () =>
-      now() - runtime.lastActivityAt < policy.maxIdleMinutes * 60_000;
+    // Only the age of the session's own prompt cache decides: compact once it has been idle
+    // for idleMinutes, and never once the cache has expired.
+    const cacheAge = () => now() - runtime.lastActivityAt;
+    const isWithinCacheWindow = () => cacheAge() < policy.maxIdleMinutes * 60_000;
+    if (cacheAge() < policy.idleMinutes * 60_000) return;
     if (!isWithinCacheWindow()) {
-      recordExpiredWindow(runtime, policy);
+      handledActivityAt.set(runtime.identity, runtime.lastActivityAt);
+      logSkip(runtime, policy, "cache_window_expired");
       return;
     }
 
     try {
-      if (!(await isSupported(runtime, isCurrent))) return;
+      if (!(await isSupported(runtime, isCurrent))) {
+        if (isCurrent()) logSkip(runtime, policy, "compaction_unsupported");
+        return;
+      }
 
-      const allowed =
-        baselineAllows(runtime, runtimes) && (await providerAllows(runtime, isCurrent));
+      const veto =
+        baselineVeto(runtime) ??
+        ((await providerAllows(runtime, isCurrent)) ? null : ("provider_busy" as const));
       if (!isCurrent()) return;
-      if (!allowed) {
-        protectedAt.set(runtime.identity, { at: now(), protected: true });
-        options.logger.debug(
-          { agentId: runtime.agentId, provider: runtime.provider },
-          "Idle compaction deferred by a baseline, live-descendant, or provider veto",
-        );
+      if (veto) {
+        // Retried on the next sweep while the cache window lasts.
+        logSkip(runtime, policy, veto);
         return;
       }
-
-      if (!isWithinCacheWindow()) {
-        recordExpiredWindow(runtime, policy);
-        return;
-      }
-
-      const { ready, idleSince } = evaluateIdleTrigger(runtime, policy);
-      if (!ready) return;
 
       const revalidate = () =>
-        isCurrent() && isWithinCacheWindow() && baselineAllows(runtime, options.runtimes());
+        isCurrent() && isWithinCacheWindow() && baselineVeto(runtime) === null;
+      if (!revalidate()) return;
 
       const instructions =
         runtime.supportsCompactionInstructions === true ? policy.instructions : undefined;
@@ -459,16 +419,11 @@ export function createIdleCompaction(options: Options) {
         revalidate,
         instructions !== undefined ? { instructions } : undefined,
       );
-      settleCompactionResult(
-        runtime,
-        policy,
-        idleSince,
-        instructions !== undefined,
-        isWithinCacheWindow,
-        isCurrent,
-        outcome,
-        result,
-      );
+      if (outcome) {
+        recordCompaction(runtime, policy, instructions !== undefined, outcome, result);
+      } else if (isCurrent()) {
+        logSkip(runtime, policy, "admission_refused");
+      }
     } catch (error) {
       if (!isCurrent()) return;
       handledActivityAt.set(runtime.identity, runtime.lastActivityAt);
@@ -487,10 +442,9 @@ export function createIdleCompaction(options: Options) {
     const isCurrent = () => currentSettings.enabled && !stopped && generation === sweepGeneration;
     if (!isCurrent()) return result;
 
-    const runtimes = options.runtimes();
-    for (const runtime of runtimes) {
+    for (const runtime of options.runtimes()) {
       if (!isCurrent()) break;
-      await evaluateCandidate(runtime, runtimes, currentSettings, isCurrent, result);
+      await evaluateCandidate(runtime, currentSettings, isCurrent, result);
     }
     return result;
   }

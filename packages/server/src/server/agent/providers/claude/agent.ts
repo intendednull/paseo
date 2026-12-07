@@ -3327,7 +3327,8 @@ class ClaudeAgentSession implements AgentSession {
     return true;
   }
 
-  private isRuntimeSafeSync(): boolean {
+  /** No turn, permission or SDK message is in flight in this process. */
+  private isTurnQuietSync(): boolean {
     return (
       !this.closed &&
       !this.compacting &&
@@ -3337,13 +3338,22 @@ class ClaudeAgentSession implements AgentSession {
       !this.mainTurnInFlight &&
       this.unstartedMessageUuids.size === 0 &&
       this.pendingPermissions.size === 0 &&
-      this.processingSdkMessages === 0 &&
-      this.runtimeSafety.canStopRuntime()
+      this.processingSdkMessages === 0
     );
+  }
+
+  private isRuntimeSafeSync(): boolean {
+    return this.isTurnQuietSync() && this.runtimeSafety.canStopRuntime();
   }
 
   async canStopRuntime(): Promise<boolean> {
     return this.isRuntimeSafeSync();
+  }
+
+  // Compaction keeps the process, so running background tasks, crons and wakeups don't veto it.
+  // A finished task whose notification is still on its way is about to start a turn.
+  async canCompactRuntime(): Promise<boolean> {
+    return this.isTurnQuietSync() && !this.runtimeSafety.hasUndeliveredNotifications();
   }
 
   async close(): Promise<void> {

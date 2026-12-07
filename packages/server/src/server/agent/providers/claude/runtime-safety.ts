@@ -154,6 +154,14 @@ export class ClaudeRuntimeSafety {
     );
   }
 
+  /** A task has finished but Claude Code has not yet delivered its notification. */
+  hasUndeliveredNotifications(): boolean {
+    for (const taskId of this.awaitingNotifications) {
+      if (!this.liveTasks.some((task) => task.task_id === taskId)) return true;
+    }
+    return false;
+  }
+
   canStop(id: string): boolean {
     return this.buildInventory().some((item) => item.id === id && item.canStop);
   }

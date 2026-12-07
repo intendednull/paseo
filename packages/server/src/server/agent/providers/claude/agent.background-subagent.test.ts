@@ -951,8 +951,12 @@ test("Claude session runtime safety observes pumped background work and autonomo
       tasks: [{ task_id: "monitor", task_type: "local_bash", description: "quiet monitor" }],
     });
     expect(await session.canStopRuntime!()).toBe(false);
+    // Compaction keeps the process: a running task doesn't veto it.
+    expect(await session.canCompactRuntime!()).toBe(true);
     await push({ type: "system", subtype: "background_tasks_changed", tasks: [] });
     expect(await session.canStopRuntime!()).toBe(false);
+    // A finished task's notification is about to start a turn.
+    expect(await session.canCompactRuntime!()).toBe(false);
     await push({
       type: "system",
       subtype: "task_notification",
@@ -964,6 +968,7 @@ test("Claude session runtime safety observes pumped background work and autonomo
     // Completion can wake Claude autonomously after the foreground turn has ended.
     await push(init);
     expect(await session.canStopRuntime!()).toBe(false);
+    expect(await session.canCompactRuntime!()).toBe(false);
     await push(result);
     expect(await session.canStopRuntime!()).toBe(true);
     // A session-only cron lives in this process, and Claude reports it only to the Stop hook.
@@ -980,6 +985,7 @@ test("Claude session runtime safety observes pumped background work and autonomo
     };
     await stop([{ id: "99eb0b69", schedule: "0 */6 * * *", recurring: true, prompt: "say hi" }]);
     expect(await session.canStopRuntime!()).toBe(false);
+    expect(await session.canCompactRuntime!()).toBe(true);
     await stop([]);
     expect(await session.canStopRuntime!()).toBe(true);
   } finally {

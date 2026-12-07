@@ -13,7 +13,6 @@ import {
   AgentCompactionUnsupportedError,
   AgentManager,
 } from "./agent-manager.js";
-import { ensureAgentLoaded } from "./agent-loading.js";
 import { AgentStorage } from "./agent-storage.js";
 import { createAgentMcpServer } from "./mcp-server.js";
 import { createProviderSnapshotManagerStub } from "../test-utils/session-stubs.js";
@@ -642,7 +641,7 @@ describe("AgentManager.compactAgent", () => {
     await storage.flush();
   });
 
-  test("enforces shared work protections: queued messages, background work, throwing/missing probe, and rolls back run lock", async () => {
+  test("enforces shared work protections: queued messages, throwing/missing probe, and rolls back run lock; background work does not veto", async () => {
     const root = await createTempDir("paseo-compact-safe-");
     const logger = createTestLogger();
     const sessions: CompactTestSession[] = [];
@@ -667,7 +666,7 @@ describe("AgentManager.compactAgent", () => {
     });
     const parentSession = sessions[0]!;
 
-    // 1. Protected agent (queued messages for manual; queued messages or finish subscriptions for auto) is refused.
+    // 1. An agent with queued messages is refused, for either trigger.
     let protectedIds = new Set<string>([parent.id]);
     manager.setCompactionProtectionCheck((id) => protectedIds.has(id));
     await expect(manager.compactAgent(parent.id)).rejects.toSatisfy(
@@ -676,12 +675,11 @@ describe("AgentManager.compactAgent", () => {
     );
     await expect(manager.compactAgent(parent.id, { trigger: "auto" })).rejects.toSatisfy(
       (error: unknown) =>
-        error instanceof AgentCompactionRefusedError &&
-        error.message.includes("queued messages or pending child notifications"),
+        error instanceof AgentCompactionRefusedError && error.message.includes("queued messages"),
     );
     protectedIds = new Set();
 
-    // 2. Running daemon background work is refused.
+    // 2. Running daemon background work does not veto: compaction keeps it running.
     manager.setDaemonBackgroundWork({
       agentId: parent.id,
       namespace: "change-request-watch",
@@ -692,11 +690,10 @@ describe("AgentManager.compactAgent", () => {
       countsAsRunning: true,
       stop: async () => {},
     });
-    await expect(manager.compactAgent(parent.id)).rejects.toSatisfy(
-      (error: unknown) =>
-        error instanceof AgentCompactionRefusedError &&
-        error.message.includes("active background work"),
-    );
+    const withBackgroundWork = await manager.compactAgent(parent.id, { trigger: "auto" });
+    expect(withBackgroundWork.contextTokensAfter).toBe(18_400);
+    expect(parentSession.prompts).toEqual(["/compact"]);
+    expect(manager.getAgentBackgroundWorkSummary(parent.id)?.count).toBe(1);
     manager.removeDaemonBackgroundWork({
       agentId: parent.id,
       namespace: "change-request-watch",
@@ -726,22 +723,19 @@ describe("AgentManager.compactAgent", () => {
         error.message.includes("cannot verify runtime safety"),
     );
     expect(manager.hasInFlightRun(noProbe.id)).toBe(false);
-    expect(parentSession.prompts).toEqual([]);
+    expect(parentSession.prompts).toEqual(["/compact"]);
   });
 
-  test("auto compaction refuses whenever the root has any live descendant (even idle) or one spawns before dispatch, and allows compaction once closed or archived", async () => {
+  test("auto compaction proceeds while the root has live children and grandchildren and leaves them running", async () => {
     const root = await createTempDir("paseo-compact-descendant-");
     const logger = createTestLogger();
     const storage = new AgentStorage(path.join(root, "agents"), logger);
-    let onRootStartTurn: (() => Promise<void> | void) | undefined;
     const claudeSessions: CompactTestSession[] = [];
     const manager = new AgentManager({
       clients: {
         claude: makeClient("claude", () => {
-          const isRoot = claudeSessions.length === 0;
           const s = new CompactTestSession("claude", {
             supportsCompaction: true,
-            onStartTurn: isRoot ? () => onRootStartTurn?.() : undefined,
           }).configureSupport();
           claudeSessions.push(s);
           return s;
@@ -759,202 +753,44 @@ describe("AgentManager.compactAgent", () => {
         workspaceId: "ws-1",
       });
       const parentSession = claudeSessions[0]!;
-
-      // 1. Live idle Claude descendant refuses auto compaction.
-      const idleClaudeChild = await manager.createAgent(
+      const claudeChild = await manager.createAgent(
         { provider: "claude", cwd: root },
         randomUUID(),
         { workspaceId: "ws-1", labels: { [PARENT_AGENT_ID_LABEL]: parent.id } },
       );
-      await expect(manager.compactAgent(parent.id, { trigger: "auto" })).rejects.toSatisfy(
-        (error: unknown) =>
-          error instanceof AgentCompactionRefusedError &&
-          error.reason === "not_eligible" &&
-          error.message.includes("live descendant agent"),
-      );
-      expect(parentSession.prompts).toEqual([]);
-      expect(manager.hasInFlightRun(parent.id)).toBe(false);
-
-      // 2. Closing the descendant unblocks auto compaction.
-      await manager.closeAgent(idleClaudeChild.id);
-      const afterClose = await manager.compactAgent(parent.id, { trigger: "auto" });
-      expect(afterClose.contextTokensAfter).toBe(18_400);
-      expect(parentSession.prompts).toEqual(["/compact"]);
-
-      // 3. Live idle ACP descendant refuses auto compaction; archiving unblocks it.
-      const idleAcpChild = await manager.createAgent(
+      const acpChild = await manager.createAgent(
         { provider: "claude-acp", cwd: root },
         randomUUID(),
         { workspaceId: "ws-1", labels: { [PARENT_AGENT_ID_LABEL]: parent.id } },
       );
-      await expect(manager.compactAgent(parent.id, { trigger: "auto" })).rejects.toSatisfy(
-        (error: unknown) =>
-          error instanceof AgentCompactionRefusedError &&
-          error.reason === "not_eligible" &&
-          error.message.includes("live descendant agent"),
+      const grandchild = await manager.createAgent(
+        { provider: "claude", cwd: root },
+        randomUUID(),
+        { workspaceId: "ws-1", labels: { [PARENT_AGENT_ID_LABEL]: claudeChild.id } },
       );
-      expect(parentSession.prompts).toHaveLength(1);
-      await manager.archiveAgent(idleAcpChild.id);
+      // A child's own turn neither warms the parent's cache nor blocks its compaction.
+      const childStream = manager.streamAgent(claudeChild.id, "HOLD_TURN");
+      const childDraining = (async () => {
+        for await (const _ of childStream) {
+          // drain
+        }
+      })();
+      await vi.waitFor(() => {
+        expect(manager.getAgent(claudeChild.id)?.lifecycle).toBe("running");
+      });
 
-      // 4. Descendant spawned while root awaits startTurn (simulating ensureQuery) is caught
-      //    synchronously by admitBeforeDispatch, refusing auto compaction and rolling back the run slot.
-      let lateChildId: string | null = null;
-      onRootStartTurn = async () => {
-        const lateChild = await manager.createAgent(
-          { provider: "claude-acp", cwd: root },
-          randomUUID(),
-          { workspaceId: "ws-1", labels: { [PARENT_AGENT_ID_LABEL]: parent.id } },
-        );
-        lateChildId = lateChild.id;
-      };
-      await expect(manager.compactAgent(parent.id, { trigger: "auto" })).rejects.toSatisfy(
-        (error: unknown) =>
-          error instanceof AgentCompactionRefusedError && error.reason === "not_eligible",
-      );
-      onRootStartTurn = undefined;
-      expect(lateChildId).not.toBeNull();
-      expect(parentSession.prompts).toHaveLength(1);
-      expect(manager.hasInFlightRun(parent.id)).toBe(false);
+      const result = await manager.compactAgent(parent.id, { trigger: "auto" });
+      expect(result.contextTokensAfter).toBe(18_400);
+      expect(parentSession.prompts).toEqual(["/compact"]);
+      expect(manager.getAgent(claudeChild.id)?.lifecycle).toBe("running");
+      expect(manager.getAgent(acpChild.id)?.lifecycle).toBe("idle");
+      expect(manager.getAgent(grandchild.id)?.lifecycle).toBe("idle");
 
-      // Closing the late child allows auto compaction again.
-      await manager.closeAgent(lateChildId!);
-      const finalCompact = await manager.compactAgent(parent.id, { trigger: "auto" });
-      expect(finalCompact.contextTokensAfter).toBe(18_400);
-      expect(parentSession.prompts).toHaveLength(2);
+      claudeSessions[1]!.finishHeldTurn();
+      await childDraining;
     } finally {
       await manager.flush();
       await storage.flush();
-    }
-  });
-
-  test("auto compaction refuses when a direct child is closed but a grandchild is still live (including after reopening independently), and recovers once the grandchild closes", async () => {
-    const rootDir = await createTempDir("paseo-compact-grandchild-");
-    const agentsDir = path.join(rootDir, "agents");
-    const logger = createTestLogger();
-    const storage1 = new AgentStorage(agentsDir, logger);
-    const sessions1: CompactTestSession[] = [];
-    const manager1 = new AgentManager({
-      clients: {
-        claude: makeClient("claude", () => {
-          const s = new CompactTestSession("claude", {
-            supportsCompaction: true,
-          }).configureSupport();
-          sessions1.push(s);
-          return s;
-        }),
-      },
-      registry: storage1,
-      logger,
-    });
-
-    const rootA = await manager1.createAgent({ provider: "claude", cwd: rootDir }, randomUUID(), {
-      workspaceId: "ws-1",
-    });
-    const childB = await manager1.createAgent({ provider: "claude", cwd: rootDir }, randomUUID(), {
-      workspaceId: "ws-1",
-      labels: { [PARENT_AGENT_ID_LABEL]: rootA.id },
-    });
-    const grandchildC = await manager1.createAgent(
-      { provider: "claude", cwd: rootDir },
-      randomUUID(),
-      { workspaceId: "ws-1", labels: { [PARENT_AGENT_ID_LABEL]: childB.id } },
-    );
-    // Unrelated closed root X + live child Y must NOT falsely block A once C closes.
-    const otherRootX = await manager1.createAgent(
-      { provider: "claude", cwd: rootDir },
-      randomUUID(),
-      { workspaceId: "ws-1" },
-    );
-    const otherChildY = await manager1.createAgent(
-      { provider: "claude", cwd: rootDir },
-      randomUUID(),
-      { workspaceId: "ws-1", labels: { [PARENT_AGENT_ID_LABEL]: otherRootX.id } },
-    );
-
-    // Close direct child B while grandchild C remains live -> A must STILL be refused for auto.
-    await manager1.closeAgent(childB.id);
-    await manager1.closeAgent(otherRootX.id);
-    await expect(manager1.compactAgent(rootA.id, { trigger: "auto" })).rejects.toSatisfy(
-      (error: unknown) =>
-        error instanceof AgentCompactionRefusedError &&
-        error.reason === "not_eligible" &&
-        error.message.includes(`live descendant agent ${grandchildC.id}`),
-    );
-    expect(sessions1[0]!.prompts).toEqual([]);
-    expect(manager1.hasInFlightRun(rootA.id)).toBe(false);
-
-    // Close all live agents and reopen ONLY A, C, and unrelated Y in a brand-new manager
-    // over the same durable storage (B and X are never loaded live in manager2).
-    await manager1.closeAgent(rootA.id);
-    await manager1.closeAgent(grandchildC.id);
-    await manager1.closeAgent(otherChildY.id);
-    await manager1.flush();
-    await storage1.flush();
-
-    const storage2 = new AgentStorage(agentsDir, logger);
-    const sessions2 = new Map<string, CompactTestSession>();
-    const manager2 = new AgentManager({
-      clients: {
-        claude: makeClient("claude", () => {
-          const s = new CompactTestSession("claude", {
-            supportsCompaction: true,
-          }).configureSupport();
-          sessions2.set(s.id, s);
-          return s;
-        }),
-      },
-      registry: storage2,
-      logger,
-    });
-
-    try {
-      await ensureAgentLoaded(rootA.id, {
-        agentManager: manager2,
-        agentStorage: storage2,
-        logger,
-      });
-      await ensureAgentLoaded(grandchildC.id, {
-        agentManager: manager2,
-        agentStorage: storage2,
-        logger,
-      });
-      await ensureAgentLoaded(otherChildY.id, {
-        agentManager: manager2,
-        agentStorage: storage2,
-        logger,
-      });
-      expect(manager2.getAgent(childB.id)).toBeNull();
-
-      // Even though B was never live in manager2, durable ancestry resolves C -> B -> A and refuses auto!
-      await expect(manager2.compactAgent(rootA.id, { trigger: "auto" })).rejects.toSatisfy(
-        (error: unknown) =>
-          error instanceof AgentCompactionRefusedError &&
-          error.reason === "not_eligible" &&
-          error.message.includes(`live descendant agent ${grandchildC.id}`),
-      );
-      expect(manager2.hasInFlightRun(rootA.id)).toBe(false);
-
-      // Closing grandchild C restores auto eligibility for root A (while unrelated Y -> closed X stays open!).
-      await manager2.closeAgent(grandchildC.id);
-      const recovered = await manager2.compactAgent(rootA.id, { trigger: "auto" });
-      expect(recovered.contextTokensAfter).toBe(18_400);
-
-      // Conservative fallback: a live agent whose parent cannot be resolved refuses auto compaction.
-      const orphan = await manager2.createAgent(
-        { provider: "claude", cwd: rootDir },
-        randomUUID(),
-        { workspaceId: "ws-1", labels: { [PARENT_AGENT_ID_LABEL]: "missing-parent-id" } },
-      );
-      await expect(manager2.compactAgent(rootA.id, { trigger: "auto" })).rejects.toSatisfy(
-        (error: unknown) =>
-          error instanceof AgentCompactionRefusedError &&
-          error.reason === "not_eligible" &&
-          error.message.includes(`cannot verify ancestry of live agent ${orphan.id}`),
-      );
-      await manager2.closeAgent(orphan.id);
-    } finally {
-      await manager2.flush();
-      await storage2.flush();
     }
   });
 
@@ -2669,7 +2505,7 @@ describe("OpenCodeV2Session compaction", () => {
 });
 
 describe("Manual compaction with live child sessions", () => {
-  test("allows manual compact_agent with live children and grandchildren without interrupting them, while auto stays conservative", async () => {
+  test("allows manual and auto compact_agent with live children and grandchildren without interrupting them", async () => {
     const root = await createTempDir("paseo-compact-live-children-");
     const logger = createTestLogger();
     const storage = new AgentStorage(path.join(root, "agents"), logger);
@@ -2688,14 +2524,9 @@ describe("Manual compaction with live child sessions", () => {
       logger,
     });
 
-    // Mirror bootstrap.ts: auto checks finishSubscriptions + agentMessages, manual checks agentMessages only.
-    const pendingFinishCallers = new Set<string>();
+    // Mirror bootstrap.ts: only queued agent messages protect an agent from compaction.
     const pendingMessages = new Set<string>();
-    manager.setCompactionProtectionCheck((agentId, trigger) =>
-      trigger === "auto"
-        ? pendingFinishCallers.has(agentId) || pendingMessages.has(agentId)
-        : pendingMessages.has(agentId),
-    );
+    manager.setCompactionProtectionCheck((agentId) => pendingMessages.has(agentId));
 
     try {
       const lead = await manager.createAgent({ provider: "claude", cwd: root }, randomUUID(), {
@@ -2715,7 +2546,6 @@ describe("Manual compaction with live child sessions", () => {
       );
       const leadSession = sessions[0]!;
       const childSession = sessions[1]!;
-      pendingFinishCallers.add(lead.id);
 
       // Keep the child actively running a turn while the lead compacts manually.
       const childStream = manager.streamAgent(child.id, "HOLD_TURN");
@@ -2728,20 +2558,13 @@ describe("Manual compaction with live child sessions", () => {
         expect(manager.getAgent(child.id)?.lifecycle).toBe("running");
       });
 
-      // Idle auto-compaction stays conservative and refuses while descendants are live.
-      await expect(manager.compactAgent(lead.id, { trigger: "auto" })).rejects.toSatisfy(
-        (error: unknown) =>
-          error instanceof AgentCompactionRefusedError &&
-          error.reason === "not_eligible" &&
-          error.message.includes("live descendant agent"),
-      );
-      expect(leadSession.prompts).toEqual([]);
-
-      // Manual compaction succeeds on the idle lead without disturbing child or grandchild.
+      // Auto and manual compaction succeed on the idle lead without disturbing child or grandchild.
+      const auto = await manager.compactAgent(lead.id, { trigger: "auto" });
+      expect(auto.contextTokensAfter).toBe(18_400);
       const result = await manager.compactAgent(lead.id, { trigger: "manual" });
       expect(result.contextTokensAfter).toBe(18_400);
       expect(result.status).toBe("idle");
-      expect(leadSession.prompts).toEqual(["/compact"]);
+      expect(leadSession.prompts).toEqual(["/compact", "/compact"]);
       expect(manager.getAgent(child.id)?.lifecycle).toBe("running");
       expect(manager.getAgent(grandchild.id)?.lifecycle).toBe("idle");
 
@@ -3121,11 +2944,7 @@ describe("Manual compaction with live child sessions", () => {
       }),
     });
 
-    manager.setCompactionProtectionCheck((agentId, trigger) =>
-      trigger === "auto"
-        ? finishSubscriptions.hasPendingForCaller(agentId) || delivery.hasPending(agentId)
-        : delivery.hasPending(agentId),
-    );
+    manager.setCompactionProtectionCheck((agentId) => delivery.hasPending(agentId));
 
     try {
       await finishSubscriptions.start();

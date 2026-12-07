@@ -90,3 +90,28 @@ test("holds the runtime when a turn that called a cron tool ends without a Stop 
   callTool("ScheduleWakeup");
   expect(runtime.canStopRuntime()).toBe(false);
 });
+
+test("a running task holds the runtime; only a finished, undelivered task is a pending turn", () => {
+  const runtime = new ClaudeRuntimeSafety();
+  runtime.observe(message({ type: "system", subtype: "init", claude_code_version: "2.1.321" }));
+  const tasks = (ids: string[]) =>
+    runtime.observe(
+      message({
+        type: "system",
+        subtype: "background_tasks_changed",
+        tasks: ids.map((id) => ({ task_id: id, task_type: "local_bash", description: "sleep" })),
+      }),
+    );
+
+  tasks(["sleep-1"]);
+  expect(runtime.canStopRuntime()).toBe(false);
+  expect(runtime.hasUndeliveredNotifications()).toBe(false);
+
+  tasks([]);
+  expect(runtime.canStopRuntime()).toBe(false);
+  expect(runtime.hasUndeliveredNotifications()).toBe(true);
+
+  runtime.observe(message({ type: "system", subtype: "task_notification", task_id: "sleep-1" }));
+  expect(runtime.canStopRuntime()).toBe(true);
+  expect(runtime.hasUndeliveredNotifications()).toBe(false);
+});

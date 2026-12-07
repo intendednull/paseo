@@ -485,6 +485,7 @@ export function wrapSessionProvider(provider: AgentProvider, inner: AgentSession
     },
     isCompactionQuarantined: inner.isCompactionQuarantined?.bind(inner),
     canStopRuntime: inner.canStopRuntime?.bind(inner),
+    canCompactRuntime: inner.canCompactRuntime?.bind(inner),
     listCommands: inner.listCommands?.bind(inner),
     setModel: inner.setModel?.bind(inner),
     setThinkingOption: inner.setThinkingOption?.bind(inner),

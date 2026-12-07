@@ -601,6 +601,12 @@ interface ManagedAgentBase {
   activeTurnId: string | null;
   activeTurnStartedAt: Date | null;
   lastUsage?: AgentUsage;
+  /**
+   * When the provider last answered a request for this session (a live usage or turn-completed
+   * event): the last time its prompt cache was refreshed. Unlike `updatedAt`, titles, labels,
+   * mode changes and timeline appends don't move it.
+   */
+  lastProviderResponseAt?: number;
   /** Provider-owned session metrics, replaced whole on every provider update. */
   sessionMetrics?: AgentMetric[];
   lastError?: string;
@@ -1018,9 +1024,7 @@ export class AgentManager {
   >();
   private readonly collectingRuntimes = new Set<string>();
   private compactionAdmitRun: { agentId: string; token: string } | null = null;
-  private compactionProtectionCheck: (agentId: string, trigger: "manual" | "auto") => boolean =
-    () => false;
-  private readonly knownParentIds = new Map<string, string | null>();
+  private compactionProtectionCheck: (agentId: string) => boolean = () => false;
   private readonly lifecycleMutationTails = new Map<string, Promise<void>>();
   private readonly pendingCancellations = new Map<string, Promise<unknown>>();
   private readonly agentStreamCoalescer: AgentStreamCoalescer;
@@ -1144,9 +1148,7 @@ export class AgentManager {
     this.acceptingAgentRegistrations = false;
   }
 
-  setCompactionProtectionCheck(
-    check: (agentId: string, trigger: "manual" | "auto") => boolean,
-  ): void {
+  setCompactionProtectionCheck(check: (agentId: string) => boolean): void {
     this.compactionProtectionCheck = check;
   }
 
@@ -1266,6 +1268,13 @@ export class AgentManager {
         maxItemsPerAgent,
       },
     };
+  }
+
+  private noteLiveStreamEvent(agent: ManagedAgent, event: AgentStreamEvent): void {
+    this.touchUpdatedAt(agent);
+    if (event.type === "usage_updated" || event.type === "turn_completed") {
+      agent.lastProviderResponseAt = agent.updatedAt.getTime();
+    }
   }
 
   private touchUpdatedAt(agent: ManagedAgent): Date {
@@ -2338,11 +2347,11 @@ export class AgentManager {
         identity = Object.freeze({ openedAt: Date.now() });
         this.runtimeCleanupIdentities.set(agent.session, identity);
       }
+      // Background work doesn't veto: compaction keeps the runtime and its tasks alive.
       const isEligible = () =>
         this.agents.get(agent.id) === agent &&
         agent.updatedAt === updatedAt &&
         !this.collectingRuntimes.has(agent.id) &&
-        !this.hasRunningBackgroundWork(agent.id) &&
         this.runtimeHasNoPendingWork(agent, {
           allowRunToken:
             this.compactionAdmitRun?.agentId === agent.id
@@ -2352,16 +2361,16 @@ export class AgentManager {
       candidates.push({
         identity,
         agentId: agent.id,
-        parentAgentId: getParentAgentIdFromLabels(agent.labels) ?? undefined,
         provider: agent.provider,
         sessionId: agent.persistence?.sessionId ?? null,
-        lastActivityAt: updatedAt.getTime(),
+        lastActivityAt: agent.lastProviderResponseAt ?? updatedAt.getTime(),
         contextWindowUsedTokens: agent.lastUsage?.contextWindowUsedTokens,
         isEligible,
-        hasLiveDescendant: () => this.findLiveDescendantBlockerSync(agent) !== null,
         supportsCompaction: agent.session.supportsCompaction?.bind(agent.session),
         supportsCompactionInstructions: agent.session.supportsCompactionInstructions === true,
-        canStopRuntime: agent.session.canStopRuntime?.bind(agent.session),
+        canCompactRuntime: (agent.session.canCompactRuntime ?? agent.session.canStopRuntime)?.bind(
+          agent.session,
+        ),
         compactIfEligible: async (revalidate, options) => {
           try {
             const instructions =
@@ -2388,7 +2397,7 @@ export class AgentManager {
               contextTokensBefore: result.contextTokensBefore,
               contextTokensAfter: result.contextTokensAfter,
               contextWindowMaxTokens: result.contextWindowMaxTokens,
-              updatedAtAfter: current.updatedAt.getTime(),
+              lastActivityAtAfter: current.lastProviderResponseAt ?? current.updatedAt.getTime(),
             };
           } catch (error) {
             if (error instanceof AgentCompactionRefusedError) {
@@ -2400,12 +2409,6 @@ export class AgentManager {
       });
     }
     return candidates;
-  }
-
-  private hasRunningBackgroundWork(agentId: string): boolean {
-    const summary = this.backgroundWork.summary(agentId);
-    if (!summary) return false;
-    return (summary.runningCount ?? summary.count) > 0;
   }
 
   private runtimeHasNoPendingWork(
@@ -2989,7 +2992,6 @@ export class AgentManager {
     const liveAgent = this.agents.get(agentId);
     if (liveAgent) {
       liveAgent.labels = applyRecordPatch(liveAgent.labels, patch);
-      this.knownParentIds.set(agentId, getParentAgentIdFromLabels(liveAgent.labels));
       this.touchUpdatedAt(liveAgent);
       await this.persistSnapshot(liveAgent);
       this.emitState(liveAgent, { persist: false });
@@ -2998,7 +3000,6 @@ export class AgentManager {
     }
 
     const nextRecord = await this.writeStoredMetadata(agentId, { labels: patch });
-    this.knownParentIds.set(agentId, getParentAgentIdFromLabels(nextRecord.labels));
     return { record: nextRecord, live: false };
   }
 
@@ -3452,51 +3453,6 @@ export class AgentManager {
     return { seq: row.seq, epoch: this.timelineStore.getEpoch(agentId) };
   }
 
-  private resolveParentIdSync(agentId: string): { known: boolean; parentId: string | null } {
-    const live = this.agents.get(agentId);
-    if (live) {
-      return { known: true, parentId: getParentAgentIdFromLabels(live.labels) };
-    }
-    if (this.registry) {
-      if (!this.registry.isLoaded()) {
-        return { known: false, parentId: null };
-      }
-      const stored = this.registry.getCached(agentId);
-      if (stored) {
-        return { known: true, parentId: getParentAgentIdFromLabels(stored.labels) };
-      }
-    }
-    if (this.knownParentIds.has(agentId)) {
-      return { known: true, parentId: this.knownParentIds.get(agentId) ?? null };
-    }
-    return { known: false, parentId: null };
-  }
-
-  private findLiveDescendantBlockerSync(
-    root: LiveManagedAgent,
-  ): { agentId: string; reason: "live_descendant" | "unresolved_ancestry" } | null {
-    for (const candidate of this.agents.values()) {
-      if (candidate.id === root.id) continue;
-      let parentId = getParentAgentIdFromLabels(candidate.labels);
-      const visited = new Set<string>([candidate.id]);
-      while (parentId !== null) {
-        if (parentId === root.id) {
-          return { agentId: candidate.id, reason: "live_descendant" };
-        }
-        if (visited.has(parentId)) {
-          break;
-        }
-        visited.add(parentId);
-        const resolved = this.resolveParentIdSync(parentId);
-        if (!resolved.known) {
-          return { agentId: candidate.id, reason: "unresolved_ancestry" };
-        }
-        parentId = resolved.parentId;
-      }
-    }
-    return null;
-  }
-
   private hasPendingRuntimeActivity(agentId: string): boolean {
     return (
       this.collectingRuntimes.has(agentId) ||
@@ -3567,36 +3523,12 @@ export class AgentManager {
         `Cannot compact agent ${agent.id}: agent has pending lifecycle or session activity`,
       );
     }
-    if (
-      this.hasRunningBackgroundWork(agent.id) ||
-      this.providerSubagents.list(agent.id).some((child) => child.status === "running")
-    ) {
-      throw new AgentCompactionRefusedError(
-        "not_eligible",
-        `Cannot compact agent ${agent.id}: agent has active background work`,
-      );
-    }
-    if (options.trigger === "auto") {
-      const descendantBlocker = this.findLiveDescendantBlockerSync(agent);
-      if (descendantBlocker) {
-        const detail =
-          descendantBlocker.reason === "live_descendant"
-            ? `live descendant agent ${descendantBlocker.agentId} is still open`
-            : `cannot verify ancestry of live agent ${descendantBlocker.agentId}`;
-        throw new AgentCompactionRefusedError(
-          "not_eligible",
-          `Cannot compact agent ${agent.id}: ${detail}`,
-        );
-      }
-    }
+    // Live child agents, background tasks and background subagents don't veto: compaction keeps
+    // the runtime, its tasks and its children running, and their results arrive as later turns.
     if (options.isProtected(agent.id)) {
-      const detail =
-        options.trigger === "auto"
-          ? "agent has queued messages or pending child notifications"
-          : "agent has queued messages";
       throw new AgentCompactionRefusedError(
         "not_eligible",
-        `Cannot compact agent ${agent.id}: ${detail}`,
+        `Cannot compact agent ${agent.id}: agent has queued messages`,
       );
     }
     if (options.admit && !options.admit()) {
@@ -3608,7 +3540,8 @@ export class AgentManager {
   }
 
   private async verifyRootProviderSafety(agent: LiveManagedAgent): Promise<void> {
-    if (typeof agent.session.canStopRuntime !== "function") {
+    const probe = agent.session.canCompactRuntime ?? agent.session.canStopRuntime;
+    if (typeof probe !== "function") {
       throw new AgentCompactionRefusedError(
         "not_eligible",
         `Cannot compact agent ${agent.id}: provider ${agent.provider} cannot verify runtime safety`,
@@ -3618,7 +3551,7 @@ export class AgentManager {
     try {
       safe =
         (await withTimeout(
-          agent.session.canStopRuntime(),
+          probe.call(agent.session),
           10_000,
           `Runtime safety probe timed out for ${agent.id}`,
         )) === true;
@@ -3736,7 +3669,7 @@ export class AgentManager {
     const trigger = options?.trigger ?? "manual";
     const instructions = options?.instructions?.trim() || undefined;
     const isProtected = (id: string) =>
-      this.compactionProtectionCheck(id, trigger) || (options?.isProtected?.(id) ?? false);
+      this.compactionProtectionCheck(id) || (options?.isProtected?.(id) ?? false);
 
     if (this.registry && !this.registry.isLoaded()) {
       await this.registry.initialize();
@@ -5267,7 +5200,6 @@ export class AgentManager {
       this.assertAcceptingAgentRegistrations();
       this.runtimeCleanupIdentities.set(session, Object.freeze({ openedAt: Date.now() }));
       this.agents.set(resolvedAgentId, managed);
-      this.knownParentIds.set(resolvedAgentId, getParentAgentIdFromLabels(managed.labels));
       registered = true;
       // Initialize previousStatus to track transitions
       this.previousStatuses.set(resolvedAgentId, managed.lifecycle);
@@ -6008,7 +5940,7 @@ export class AgentManager {
 
     // Only update timestamp for live events, not history replay
     if (!options?.fromHistory) {
-      this.touchUpdatedAt(agent);
+      this.noteLiveStreamEvent(agent, event);
       if (this.agentStreamCoalescer.handle(agent.id, event)) {
         this.traceCoalescerBuffered(agent, event, eventTurnId);
         return false;

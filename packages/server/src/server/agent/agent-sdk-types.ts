@@ -797,6 +797,9 @@ export interface AgentSession {
    * An optional additional veto: missing methods use daemon baseline eligibility;
    * implemented checks that reject or return false keep the runtime resident. */
   canStopRuntime?(): Promise<boolean>;
+  /** True only when a compaction turn can start now. Compaction keeps the runtime, so background
+   * work need not veto it. Missing methods fall back to `canStopRuntime`. */
+  canCompactRuntime?(): Promise<boolean>;
   /** Release live runtime resources without archiving or deleting the durable native session. */
   close(): Promise<void>;
   /**
