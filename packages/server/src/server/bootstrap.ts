@@ -1709,9 +1709,7 @@ async function assemblePaseoDaemon({
     wsServer?.agentMessages.hasPending(agentId) ?? false;
   const isProtectedFromInterruption = (agentId: string) =>
     finishSubscriptions.hasPendingForCaller(agentId) || hasPendingAgentMessages(agentId);
-  agentManager.setCompactionProtectionCheck((agentId, trigger) =>
-    trigger === "auto" ? isProtectedFromInterruption(agentId) : hasPendingAgentMessages(agentId),
-  );
+  agentManager.setCompactionProtectionCheck(hasPendingAgentMessages);
 
   /** A deleted agent's queue goes with it, and a withdrawn message has no completion to report. */
   function connectAgentMessageLifecycle(
@@ -1752,10 +1750,12 @@ async function assemblePaseoDaemon({
     idleRuntimeCleanup,
   );
 
+  // A pending finish subscription doesn't protect a caller from compaction: waiting on another
+  // agent leaves this session's prompt cache to expire, and the notification arrives as a turn.
   const idleCompaction = createIdleCompaction({
     settings: normalizeIdleCompactionSettings(daemonConfigStore.get().idleCompaction),
     runtimes: () => agentManager.getIdleCompactionCandidates(),
-    isProtected: isProtectedFromInterruption,
+    isProtected: hasPendingAgentMessages,
     logger,
   });
 

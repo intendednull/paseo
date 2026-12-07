@@ -438,19 +438,14 @@ describe("idle auto-compaction per-provider policy", () => {
     expect(s.runtime.compactions).toBe(1);
   });
 
-  test("fails closed when a candidate or child omits canCompact", async () => {
+  test("fails closed when a candidate omits canCompact", async () => {
     const s = createScenario();
     s.runtime.probe = undefined;
     expect((await s.sweepAtMinutes(55)).compacted).toEqual([]);
     expect(s.runtime.compactions).toBe(0);
 
     s.runtime.probe = async () => true;
-    const child = new FakeCandidateRuntime("child-no-probe", "claude");
-    child.parentAgentId = s.runtime.id;
-    child.probe = undefined;
-    s.runtimes.push(child);
-    expect((await s.sweepAtMinutes(56)).compacted).toEqual([]);
-    expect(s.runtime.compactions).toBe(0);
+    expect((await s.sweepAtMinutes(56)).compacted).toHaveLength(1);
   });
 
   test("stop() immediately halts admission without waiting for an in-flight compaction", async () => {
@@ -541,63 +536,79 @@ describe("idle auto-compaction per-provider policy", () => {
     expect(third.compactions).toBe(0);
   });
 
-  test("never compacts a cold cache after a long live-descendant veto clears with no root activity", async () => {
+  test("a veto skips only that sweep: the next sweep inside the cache window compacts", async () => {
     const s = createScenario();
-    const child = new FakeCandidateRuntime("child-1", "claude");
-    child.parentAgentId = s.runtime.id;
-    child.contextTokens = 10_000;
-    child.busy = false;
-    s.runtimes.push(child);
+    // Busy at 54m, free at 55m: compacts at 55m (no restarted idle clock).
+    s.runtime.busy = true;
+    expect((await s.sweepAtMinutes(54)).compacted).toEqual([]);
+    s.runtime.busy = false;
+    expect((await s.sweepAtMinutes(55)).compacted).toHaveLength(1);
 
-    // Root had activity at t=0. Live child (even idle) stays open until t=50m, then closes at t=51m with NO root activity.
-    expect((await s.sweepAtMinutes(50)).compacted).toEqual([]);
-    s.runtimes.splice(s.runtimes.indexOf(child), 1);
-    // At t=51m: child closed, starting post-veto cooldown (51 + 54 = 105m).
-    expect((await s.sweepAtMinutes(51)).compacted).toEqual([]);
-    // At t=55m: still inside post-veto cooldown.
-    expect((await s.sweepAtMinutes(55)).compacted).toEqual([]);
-    // At t=60m and t=105m: root cache expired at t=60m (derived from root lastActivityAt=0, NOT protectedAt=51m).
+    // Provider veto (e.g. a turn still in flight) and queued messages behave the same.
+    s.runtime.activity = 100 * 60_000;
+    s.runtime.contextTokens = 450_000;
+    s.runtime.probe = async () => false;
+    expect((await s.sweepAtMinutes(154)).compacted).toEqual([]);
+    s.runtime.probe = async () => true;
+    s.protect(true);
+    expect((await s.sweepAtMinutes(155)).compacted).toEqual([]);
+    s.protect(false);
+    expect((await s.sweepAtMinutes(156)).compacted).toHaveLength(1);
+    expect(s.runtime.compactions).toBe(2);
+  });
+
+  test("a veto that lasts past the cache window skips that window for good", async () => {
+    const s = createScenario();
+    s.runtime.busy = true;
+    for (const minute of [54, 57, 59]) {
+      expect((await s.sweepAtMinutes(minute)).compacted).toEqual([]);
+    }
+    s.runtime.busy = false;
     expect((await s.sweepAtMinutes(60)).compacted).toEqual([]);
-    expect((await s.sweepAtMinutes(105)).compacted).toEqual([]);
+    expect((await s.sweepAtMinutes(61)).compacted).toEqual([]);
     expect(s.runtime.compactions).toBe(0);
   });
 
-  test("never compacts when busy, protected, provider vetoes background work, or any live descendant exists (even idle)", async () => {
+  test("logs each skip reason once per idle window at info", async () => {
     const s = createScenario();
     s.runtime.busy = true;
-    expect((await s.sweepAtMinutes(55)).compacted).toEqual([]);
+    await s.sweepAtMinutes(54);
+    await s.sweepAtMinutes(55);
     s.runtime.busy = false;
-    s.runtime.activity = 56 * 60_000;
-    expect((await s.sweepAtMinutes(56)).compacted).toEqual([]);
-    expect((await s.sweepAtMinutes(109)).compacted).toEqual([]);
-
-    // Provider background work veto (e.g. Claude background bash / monitor).
     s.runtime.probe = async () => false;
-    expect((await s.sweepAtMinutes(110)).compacted).toEqual([]);
-    s.runtime.probe = async () => true;
-    s.runtime.activity = 111 * 60_000;
-    expect((await s.sweepAtMinutes(111)).compacted).toEqual([]);
+    await s.sweepAtMinutes(56);
+    await s.sweepAtMinutes(57);
+    await s.sweepAtMinutes(60);
+    await s.sweepAtMinutes(61);
+    const skips = s.infoLogs.filter((log) => log.msg === "Idle compaction skipped");
+    expect(skips.map((log) => (log.obj as { reason: string }).reason)).toEqual([
+      "not_eligible",
+      "provider_busy",
+      "cache_window_expired",
+    ]);
+    expect(skips[0]!.obj).toMatchObject({
+      agentId: "agent-1",
+      provider: "claude",
+      contextTokens: 450_000,
+      idleThresholdMinutes: 54,
+      maxIdleMinutes: 60,
+    });
 
-    // Protected caller (e.g. pending finish subscription or queued message).
-    s.protect(true);
-    expect((await s.sweepAtMinutes(166)).compacted).toEqual([]);
-    s.protect(false);
-    s.runtime.activity = 171 * 60_000;
-    expect((await s.sweepAtMinutes(171)).compacted).toEqual([]);
+    // New activity opens a new window, and the same reason is logged again.
+    s.runtime.activity = 100 * 60_000;
+    await s.sweepAtMinutes(154);
+    expect(s.infoLogs.filter((log) => log.msg === "Idle compaction skipped")).toHaveLength(4);
+  });
 
-    // Any live managed child (even idle!) protects parent; once child closes and root refreshes, compacts at +54m.
+  test("other runtimes, child agents included, never veto or delay a candidate", async () => {
+    const s = createScenario();
     const child = new FakeCandidateRuntime("child-1", "claude");
-    child.parentAgentId = s.runtime.id;
     child.contextTokens = 10_000;
-    child.busy = false;
+    child.busy = true;
+    child.probe = async () => false;
     s.runtimes.push(child);
-    expect((await s.sweepAtMinutes(226)).compacted).toEqual([]);
-
-    s.runtimes.splice(s.runtimes.indexOf(child), 1);
-    s.runtime.activity = 231 * 60_000;
-    expect((await s.sweepAtMinutes(231)).compacted).toEqual([]);
-    expect((await s.sweepAtMinutes(284)).compacted).toEqual([]);
-    expect((await s.sweepAtMinutes(285)).compacted).toHaveLength(1);
+    expect((await s.sweepAtMinutes(54)).compacted.map((c) => c.agentId)).toEqual(["agent-1"]);
+    expect(child.compactions).toBe(0);
   });
 
   test("skips sessions whose runtime reports compaction unsupported", async () => {
@@ -919,7 +930,7 @@ describe("AgentManager + daemon config integration", () => {
     expect(probeCount).toBeGreaterThanOrEqual(2);
   });
 
-  test("auto-compaction refuses while the root has any live idle descendant and compacts once it closes", async () => {
+  test("auto-compaction compacts a parent with a live child, timed from the parent's last provider response", async () => {
     const root = await mkdtemp(path.join(tmpdir(), "paseo-idle-compact-descendant-"));
     tempDirs.push(root);
     const logger = createTestLogger();
@@ -943,7 +954,7 @@ describe("AgentManager + daemon config integration", () => {
       capabilities,
       supportsCompaction: () => provider === "claude",
       supportsCompactionInstructions: provider === "claude",
-      canCompact: async () => true,
+      canStopRuntime: async () => true,
       run: async (): Promise<AgentRunResult> => ({ sessionId: id, finalText: "", timeline: [] }),
       startTurn: async (prompt) => {
         prompts.push(prompt);
@@ -1018,6 +1029,13 @@ describe("AgentManager + daemon config integration", () => {
       provider: "claude",
       usage: { contextWindowUsedTokens: 420_000, contextWindowMaxTokens: 1_000_000 },
     });
+    // Usage outside a running turn can be a reopened runtime's replay; a completed turn is a
+    // provider response, which is what warms the prompt cache.
+    emit({
+      type: "turn_completed",
+      provider: "claude",
+      usage: { contextWindowUsedTokens: 420_000, contextWindowMaxTokens: 1_000_000 },
+    });
     await manager.flush();
 
     let nowMs = Date.now() + 1 * 60_000;
@@ -1030,210 +1048,20 @@ describe("AgentManager + daemon config integration", () => {
     });
     onTestFinished(() => idleCompaction.close());
 
-    // Live idle ACP child blocks auto-compaction at +1m and +55m.
-    expect((await idleCompaction.sweep()).compacted).toEqual([]);
-    nowMs = Date.now() + 55 * 60_000;
-    expect((await idleCompaction.sweep()).compacted).toEqual([]);
-    expect(prompts).toEqual([]);
+    // Non-request activity (a title change) moves updatedAt but not the cache clock.
+    const before = manager.getIdleCompactionCandidates().find((c) => c.agentId === parent.id);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    await manager.setTitle(parent.id, "Renamed lead");
+    const after = manager.getIdleCompactionCandidates().find((c) => c.agentId === parent.id);
+    expect(after!.lastActivityAt).toBe(before!.lastActivityAt);
+    expect(manager.getAgent(parent.id)!.updatedAt.getTime()).toBeGreaterThan(after!.lastActivityAt);
 
-    // Close the child, refresh root activity, observe veto cleared, then compact at +54m.
-    await manager.closeAgent(child.id);
-    emit({
-      type: "usage_updated",
-      provider: "claude",
-      usage: { contextWindowUsedTokens: 425_000, contextWindowMaxTokens: 1_000_000 },
-    });
-    await manager.flush();
-
-    nowMs = Date.now() + 1 * 60_000;
-    expect((await idleCompaction.sweep()).compacted).toEqual([]);
-    nowMs += 54 * 60_000;
-    const afterClose = await idleCompaction.sweep();
-    expect(afterClose.compacted).toHaveLength(1);
+    // The live idle ACP child neither blocks nor delays the parent.
+    nowMs = before!.lastActivityAt + 54 * 60_000;
+    const result = await idleCompaction.sweep();
+    expect(result.compacted.map((c) => c.agentId)).toEqual([parent.id]);
     expect(prompts).toEqual([`/compact ${DEFAULT_IDLE_COMPACTION_INSTRUCTIONS}`]);
-  });
-
-  test("auto-compaction refuses when a direct child is closed but a grandchild is live (even after reopening independently), and recovers once the grandchild closes", async () => {
-    const rootDir = await mkdtemp(path.join(tmpdir(), "paseo-idle-compact-grandchild-"));
-    tempDirs.push(rootDir);
-    const agentsDir = path.join(rootDir, "agents");
-    const logger = createTestLogger();
-
-    const prompts: AgentPromptInput[] = [];
-    const subscribers = new Map<string, Set<(event: AgentStreamEvent) => void>>();
-    const emitFor = (sessionId: string, event: AgentStreamEvent) => {
-      for (const cb of subscribers.get(sessionId) ?? []) cb(event);
-    };
-    const capabilities: AgentCapabilityFlags = {
-      supportsStreaming: true,
-      supportsSessionPersistence: true,
-      supportsDynamicModes: false,
-      supportsMcpServers: false,
-      supportsReasoningStream: false,
-      supportsToolInvocations: false,
-    };
-    let nextSessionIdx = 0;
-    const makeSession = (fixedId?: string): AgentSession => {
-      const id = fixedId ?? `sess-gc-${++nextSessionIdx}`;
-      const subs = new Set<(event: AgentStreamEvent) => void>();
-      subscribers.set(id, subs);
-      return {
-        provider: "claude",
-        id,
-        capabilities,
-        supportsCompaction: () => true,
-        supportsCompactionInstructions: true,
-        canCompact: async () => true,
-        run: async (): Promise<AgentRunResult> => ({ sessionId: id, finalText: "", timeline: [] }),
-        startTurn: async (prompt) => {
-          prompts.push(prompt);
-          const turnId = `turn-${randomUUID()}`;
-          queueMicrotask(() => {
-            emitFor(id, {
-              type: "timeline",
-              provider: "claude",
-              turnId,
-              item: {
-                type: "compaction",
-                status: "completed",
-                trigger: "manual",
-                preTokens: 420_000,
-              },
-            });
-            emitFor(id, {
-              type: "usage_updated",
-              provider: "claude",
-              turnId,
-              usage: { contextWindowUsedTokens: 16_000, contextWindowMaxTokens: 1_000_000 },
-            });
-            emitFor(id, {
-              type: "turn_completed",
-              provider: "claude",
-              turnId,
-              usage: { contextWindowUsedTokens: 16_000, contextWindowMaxTokens: 1_000_000 },
-            });
-          });
-          return { turnId };
-        },
-        subscribe: (cb) => {
-          subs.add(cb);
-          return () => subs.delete(cb);
-        },
-        async *streamHistory() {},
-        getRuntimeInfo: async (): Promise<AgentRuntimeInfo> => ({
-          provider: "claude",
-          sessionId: id,
-        }),
-        getAvailableModes: async (): Promise<AgentMode[]> => [{ id: "default", label: "Default" }],
-        getCurrentMode: async () => "default",
-        setMode: async () => {},
-        getPendingPermissions: (): AgentPermissionRequest[] => [],
-        respondToPermission: async () => {},
-        describePersistence: (): AgentPersistenceHandle => ({
-          provider: "claude",
-          sessionId: id,
-          nativeHandle: id,
-        }),
-        interrupt: async () => {},
-        close: async () => {},
-      };
-    };
-    const makeClient = (): AgentClient => ({
-      provider: "claude",
-      capabilities,
-      createSession: async (_config: AgentSessionConfig) => makeSession(),
-      resumeSession: async (handle) => makeSession(handle.sessionId),
-      fetchCatalog: async () => ({ models: [], modes: [{ id: "default", label: "Default" }] }),
-      isAvailable: async () => true,
-    });
-
-    const storage1 = new AgentStorage(agentsDir, logger);
-    const manager1 = new AgentManager({
-      clients: { claude: makeClient() },
-      registry: storage1,
-      logger,
-    });
-    const rootA = await manager1.createAgent({ provider: "claude", cwd: rootDir }, randomUUID(), {
-      workspaceId: "ws-1",
-    });
-    const childB = await manager1.createAgent({ provider: "claude", cwd: rootDir }, randomUUID(), {
-      workspaceId: "ws-1",
-      labels: { [PARENT_AGENT_ID_LABEL]: rootA.id },
-    });
-    const grandchildC = await manager1.createAgent(
-      { provider: "claude", cwd: rootDir },
-      randomUUID(),
-      { workspaceId: "ws-1", labels: { [PARENT_AGENT_ID_LABEL]: childB.id } },
-    );
-
-    await manager1.closeAgent(childB.id);
-    await manager1.closeAgent(rootA.id);
-    await manager1.closeAgent(grandchildC.id);
-    await manager1.flush();
-    await storage1.flush();
-
-    // Fresh manager over the same storage: reopen ONLY A and C (B stays closed and never live).
-    const storage2 = new AgentStorage(agentsDir, logger);
-    await storage2.initialize();
-    const manager2 = new AgentManager({
-      clients: { claude: makeClient() },
-      registry: storage2,
-      logger,
-    });
-    onTestFinished(async () => {
-      await manager2.flush();
-      await storage2.flush();
-    });
-
-    const reopenedA = await ensureAgentLoaded(rootA.id, {
-      agentManager: manager2,
-      agentStorage: storage2,
-      logger,
-    });
-    await ensureAgentLoaded(grandchildC.id, {
-      agentManager: manager2,
-      agentStorage: storage2,
-      logger,
-    });
-    const rootSessionId = reopenedA.persistence!.sessionId;
-    emitFor(rootSessionId, {
-      type: "usage_updated",
-      provider: "claude",
-      usage: { contextWindowUsedTokens: 420_000, contextWindowMaxTokens: 1_000_000 },
-    });
-    await manager2.flush();
-
-    let nowMs = Date.now() + 1 * 60_000;
-    const idleCompaction = createIdleCompaction({
-      settings: DEFAULT_IDLE_COMPACTION_SETTINGS,
-      runtimes: () => manager2.getIdleCompactionCandidates(),
-      logger,
-      now: () => nowMs,
-      schedule: () => () => {},
-    });
-    onTestFinished(() => idleCompaction.close());
-
-    // Live grandchild C (through closed child B) blocks auto-compaction of A.
-    expect((await idleCompaction.sweep()).compacted).toEqual([]);
-    nowMs = Date.now() + 55 * 60_000;
-    expect((await idleCompaction.sweep()).compacted).toEqual([]);
-    expect(prompts).toEqual([]);
-
-    // Closing grandchild C + refreshing root activity allows auto-compaction to recover.
-    await manager2.closeAgent(grandchildC.id);
-    emitFor(rootSessionId, {
-      type: "usage_updated",
-      provider: "claude",
-      usage: { contextWindowUsedTokens: 425_000, contextWindowMaxTokens: 1_000_000 },
-    });
-    await manager2.flush();
-
-    nowMs = Date.now() + 1 * 60_000;
-    expect((await idleCompaction.sweep()).compacted).toEqual([]);
-    nowMs += 54 * 60_000;
-    const afterClose = await idleCompaction.sweep();
-    expect(afterClose.compacted).toHaveLength(1);
-    expect(prompts).toEqual([`/compact ${DEFAULT_IDLE_COMPACTION_INSTRUCTIONS}`]);
+    expect(manager.getAgent(child.id)?.lifecycle).toBe("idle");
   });
 
   test("auto-compaction passes focus instructions to Claude and still compacts providers that do not support instructions", async () => {
@@ -1352,6 +1180,12 @@ describe("AgentManager + daemon config integration", () => {
       });
       emitFor(provider, {
         type: "usage_updated",
+        provider,
+        usage: { contextWindowUsedTokens: 450_000, contextWindowMaxTokens: 1_000_000 },
+      });
+      // A provider response warms the prompt cache; idle compaction times the cache from it.
+      emitFor(provider, {
+        type: "turn_completed",
         provider,
         usage: { contextWindowUsedTokens: 450_000, contextWindowMaxTokens: 1_000_000 },
       });
