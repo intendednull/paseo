@@ -111,6 +111,10 @@ The commit trailers are authoritative; this is the summary.
 | feat(app): group ephemeral hosts and hide inactive ones                    | upstream groups or hides short-lived connected hosts                  |
 | feat(voice): operator tone: a hint of how the user sounded                 | the voice agent hears the user's audio, or upstream passes tone       |
 | feat(app): forget routed hosts whose origin is no longer saved             | upstream prunes routed hosts whose origin is removed                  |
+| fix(server): bound relay password checks                                   | upstream bounds relay password checks off the main thread             |
+| fix(server): cap relay data sockets and their message size                 | upstream caps relay data sockets and their message size               |
+| fix(server): close a busy password check as retryable                      | upstream closes a busy password check as retryable                    |
+| fix(server): idle compaction follows the prompt cache alone                | upstream ships per-provider idle auto-compaction                      |
 
 ## Branches
 
