@@ -543,6 +543,7 @@ const WS_CLOSE_HELLO_TIMEOUT = 4001;
 const WS_CLOSE_INVALID_HELLO = 4002;
 const WS_CLOSE_INCOMPATIBLE_PROTOCOL = 4003;
 const WS_CLOSE_SERVER_SHUTDOWN = 1001;
+const WS_CLOSE_TRY_AGAIN_LATER = 1013;
 const WS_PROTOCOL_VERSION = 1;
 const WS_RUNTIME_METRICS_FLUSH_MS = 30_000;
 const OWNER_SESSION_ADMISSION: SessionAdmission = {
@@ -1975,6 +1976,11 @@ export class VoiceAssistantWebSocketServer {
       if (this.pendingConnections.get(ws) !== pending) return false;
       if ("rejection" in resolved) {
         this.clearPendingConnection(ws);
+        if (resolved.rejection === "busy") {
+          pending.connectionLogger.warn("hello_password_check_busy");
+          this.closeBusyHello(ws);
+          return false;
+        }
         await this.rejectHello(ws, message, resolved.rejection);
         return false;
       }
@@ -1987,6 +1993,16 @@ export class VoiceAssistantWebSocketServer {
         await this.rejectHello(ws, message, "incorrect_password");
       }
       return false;
+    }
+  }
+
+  private closeBusyHello(ws: WebSocketLike): void {
+    // Not a credential verdict: clients treat any close without an auth reason
+    // as an ordinary disconnect and retry.
+    try {
+      ws.close(WS_CLOSE_TRY_AGAIN_LATER, "Daemon busy");
+    } catch {
+      // The transport may already be closed.
     }
   }
 

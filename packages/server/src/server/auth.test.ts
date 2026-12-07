@@ -192,14 +192,15 @@ describe("hello admission", () => {
         credential: { kind: "password", password: `guess-${index}` },
       }),
     );
-    // Guesses beyond the queue bound are refused without hashing, and the
-    // remembered password is admitted without waiting behind the queue.
+    // Guesses beyond the queue bound are turned away as busy without hashing,
+    // and the remembered password is admitted without waiting behind the queue.
     expect(await resolveSessionAdmission({ ...input, credential: correct })).toMatchObject({
       admission: { principalId: "owner" },
     });
-    expect(await Promise.all(guesses)).toEqual(
-      Array.from({ length: 12 }, () => ({ rejection: "incorrect_password" })),
-    );
+    expect(await Promise.all(guesses)).toEqual([
+      ...Array.from({ length: 8 }, () => ({ rejection: "incorrect_password" })),
+      ...Array.from({ length: 4 }, () => ({ rejection: "busy" })),
+    ]);
   });
 
   test("writes a private rotating credential and reads it only for the matching target", async () => {
