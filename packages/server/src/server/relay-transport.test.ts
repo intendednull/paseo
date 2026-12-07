@@ -253,6 +253,69 @@ describe("relay-transport control lifecycle", () => {
     ]);
   });
 
+  test("caps data sockets that unauthenticated relay clients make the daemon open", () => {
+    const logger = createMockLogger();
+    const controller = startRelayTransport({
+      logger: logger as unknown as pino.Logger,
+      attachSocket: async () => {},
+      relayEndpoint: "relay.paseo.sh:443",
+      relayUseTls: true,
+      serverId: "srv_test",
+      createWebSocket: relay.createWebSocket,
+    });
+    controllers.push(controller);
+
+    const control = relay.sockets[0];
+    control.open();
+    const flood = Array.from({ length: 300 }, (_, index) => `conn_${index}`);
+    control.message(JSON.stringify({ type: "sync", connectionIds: flood }));
+    control.message(JSON.stringify({ type: "connected", connectionId: "x".repeat(257) }));
+
+    const dataSockets = () => relay.sockets.slice(1);
+    const live = () => dataSockets().filter((socket) => socket.terminateCalls === 0);
+    // The oldest silent sockets made room for newer ones; at most 256 stay open.
+    expect(dataSockets()).toHaveLength(300);
+    expect(live()).toHaveLength(256);
+    expect(dataSockets()[0].terminateCalls).toBe(1);
+    expect(hasLogMessage(logger, "warn", "relay_data_socket_evicted_silent")).toBe(true);
+
+    // A socket that carried traffic is kept; the next oldest silent one goes.
+    const [oldestLive, nextLive] = live();
+    oldestLive.open();
+    oldestLive.message("e2ee_hello");
+    control.message(JSON.stringify({ type: "connected", connectionId: "conn_late" }));
+    expect(relay.sockets.at(-1)?.url).toContain("connectionId=conn_late");
+    expect(oldestLive.terminateCalls).toBe(0);
+    expect(nextLive.terminateCalls).toBe(1);
+    expect(live()).toHaveLength(256);
+  });
+
+  test("refuses a new data socket when every open one has carried traffic", () => {
+    const logger = createMockLogger();
+    const controller = startRelayTransport({
+      logger: logger as unknown as pino.Logger,
+      attachSocket: async () => {},
+      relayEndpoint: "relay.paseo.sh:443",
+      relayUseTls: true,
+      serverId: "srv_test",
+      createWebSocket: relay.createWebSocket,
+    });
+    controllers.push(controller);
+
+    const control = relay.sockets[0];
+    control.open();
+    const ids = Array.from({ length: 256 }, (_, index) => `conn_${index}`);
+    control.message(JSON.stringify({ type: "sync", connectionIds: ids }));
+    for (const socket of relay.sockets.slice(1)) {
+      socket.open();
+      socket.message("e2ee_hello");
+    }
+    control.message(JSON.stringify({ type: "connected", connectionId: "conn_late" }));
+
+    expect(relay.sockets).toHaveLength(1 + 256);
+    expect(hasLogMessage(logger, "warn", "relay_data_socket_limit_reached")).toBe(true);
+  });
+
   test("uses relayUseTls for control and data socket URLs", () => {
     const logger = createMockLogger();
     const controller = startRelayTransport({
