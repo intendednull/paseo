@@ -2,6 +2,7 @@
 import { WebSocket } from "ws";
 import type pino from "pino";
 import { buildRelayWebSocketUrl } from "@getpaseo/protocol/daemon-endpoints";
+import { MAX_RELAY_WEBSOCKET_MESSAGE_BYTES } from "@getpaseo/protocol/websocket-message-limit";
 import { webSocketProxyAgent } from "./network/index.js";
 import type { ExternalSocketMetadata } from "./websocket-server.js";
 
@@ -48,9 +49,19 @@ type ControlMessage =
 const CONTROL_PING_INTERVAL_MS = 10_000;
 const CONTROL_STALE_TIMEOUT_MS = 30_000;
 const CONTROL_READY_TIMEOUT_MS = 8_000;
+// Any relay client that knows the serverId makes the daemon open a data socket,
+// before any handshake. Bound them so a flood of bare client sockets cannot
+// grow daemon sockets without limit. At the bound, the oldest socket whose
+// client has sent nothing yet makes room, so a flood of silent sockets cannot
+// lock out a client that starts its handshake.
+const MAX_RELAY_DATA_SOCKETS = 256;
+const MAX_RELAY_CONNECTION_ID_LENGTH = 256;
 const RELAY_WEBSOCKET_OPTIONS = {
   handshakeTimeout: 10_000,
   perMessageDeflate: false,
+  // Both relays cap a message at this size, so a larger frame can only come from a
+  // hostile relay. ws would otherwise buffer up to 100 MiB per message.
+  maxPayload: MAX_RELAY_WEBSOCKET_MESSAGE_BYTES,
   // Node cancels each non-final address when this expires, even if the next
   // address is unreachable. Allow high-latency routes time to connect.
   autoSelectFamilyAttemptTimeout: 5_000,
@@ -119,6 +130,7 @@ export function startRelayTransport({
   let reconnectTimeout: ReturnType<typeof setTimeout> | null = null;
   let reconnectAttempt = 0;
   const dataSockets = new Map<string, RelayWebSocketLike>(); // connectionId -> ws
+  const silentDataSockets = new Set<string>(); // connectionIds whose client has sent nothing
   let controlKeepaliveInterval: ReturnType<typeof setInterval> | null = null;
   let controlReadyTimeout: ReturnType<typeof setTimeout> | null = null;
   let controlLastSeenAt = 0;
@@ -154,6 +166,7 @@ export function startRelayTransport({
       }
     }
     dataSockets.clear();
+    silentDataSockets.clear();
   };
 
   const connectControl = (): void => {
@@ -322,6 +335,7 @@ export function startRelayTransport({
             // ignore
           }
           dataSockets.delete(msg.connectionId);
+          silentDataSockets.delete(msg.connectionId);
         }
       }
     });
@@ -339,10 +353,35 @@ export function startRelayTransport({
     }, delayMs);
   };
 
+  const evictSilentDataSocket = (): boolean => {
+    // Set iteration follows insertion order, so this is the oldest silent socket.
+    for (const connectionId of silentDataSockets) {
+      const socket = dataSockets.get(connectionId);
+      silentDataSockets.delete(connectionId);
+      if (!socket) continue;
+      dataSockets.delete(connectionId);
+      relayLogger.warn({ connectionId }, "relay_data_socket_evicted_silent");
+      try {
+        socket.terminate();
+      } catch {
+        // ignore
+      }
+      return true;
+    }
+    return false;
+  };
+
   const ensureClientDataSocket = (connectionId: string): void => {
     if (stopped) return;
-    if (!connectionId) return;
+    if (!connectionId || connectionId.length > MAX_RELAY_CONNECTION_ID_LENGTH) return;
     if (dataSockets.has(connectionId)) return;
+    if (dataSockets.size >= MAX_RELAY_DATA_SOCKETS && !evictSilentDataSocket()) {
+      relayLogger.warn(
+        { connectionId, openDataSockets: dataSockets.size },
+        "relay_data_socket_limit_reached",
+      );
+      return;
+    }
 
     const url = buildRelayWebSocketUrl({
       endpoint: relayEndpoint,
@@ -353,6 +392,10 @@ export function startRelayTransport({
     });
     const socket = createWebSocket(url);
     dataSockets.set(connectionId, socket);
+    silentDataSockets.add(connectionId);
+    socket.on("message", () => {
+      if (dataSockets.get(connectionId) === socket) silentDataSockets.delete(connectionId);
+    });
 
     let attached = false;
     const openTimeout = setTimeout(() => {
@@ -387,6 +430,7 @@ export function startRelayTransport({
       );
       if (dataSockets.get(connectionId) === socket) {
         dataSockets.delete(connectionId);
+        silentDataSockets.delete(connectionId);
       }
     });
 
