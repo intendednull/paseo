@@ -718,8 +718,10 @@ export class ConnectedHosts {
       else check();
     });
   }
-  /** A fresh link with no backoff, so a woken host is reached at once. Not persisted. */
-  /** True when it started a new link. */
+  /**
+   * A fresh link with no backoff, so a woken host is reached at once. Not persisted.
+   * Resolves true when it started a new link.
+   */
   private resetLink(
     registrationId: string,
     options?: { unlessWaking?: boolean },

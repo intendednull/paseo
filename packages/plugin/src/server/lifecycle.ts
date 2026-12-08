@@ -82,7 +82,7 @@ export type PluginHostObserveOfflineResult =
 
 /**
  * `{ skipped: true }` says this plugin does not manage the host: when every handler skips, the route
- * fails at once as it does without the hook. `{ missing: true }` says the host no longer exists
+ * behaves as it does without the hook (the daemon redials the host for up to 3 s, then fails). `{ missing: true }` says the host no longer exists
  * (destroyed while still registered): the route fails at once and says so. Anything else means the
  * plugin woke the host (or tried); the daemon then reconnects and waits for it. No value can change
  * where the route goes.
