@@ -28,7 +28,10 @@ import {
   ActiveTurnBehaviorSchema,
   AgentActiveTurnBehaviorSchema,
   AgentProfileSchema,
+  OPERATOR_NOTIFICATION_BODY_MAX,
+  OPERATOR_NOTIFICATION_TITLE_MAX,
 } from "@getpaseo/protocol/messages";
+import type { OperatorNotificationService } from "../../operator-notifications.js";
 import type { DaemonConfigStore } from "../../daemon-config-store.js";
 import { featuresFromControls } from "@getpaseo/protocol/option-controls";
 import {
@@ -184,6 +187,8 @@ export interface PaseoToolHostDependencies {
    * Used for cwd/mode inheritance when agents spawn child agents.
    */
   callerAgentId?: string;
+  /** Fork feature: the daemon's notify-the-operator service (notify_operator). */
+  operatorNotifications?: () => OperatorNotificationService | null;
   /**
    * Optional resolver for session-bound speak handlers.
    * Used by hidden voice agents to narrate through daemon-managed TTS.
@@ -2237,6 +2242,50 @@ function createToolCatalog(
         }
         throw error;
       }
+    },
+  );
+
+  // Fork feature: tell the operator (the person running this daemon) something worth a look.
+  registerTool(
+    "notify_operator",
+    {
+      title: "Notify operator",
+      description:
+        "Send a short notification to the operator's devices (desktop and phone). Use it when you have a finding or need a human decision, not for progress updates. A tap opens your agent (or agentId). Priority urgent also reaches the phone while the operator is at another device. Rate-limited to 6 per 10 minutes per agent.",
+      inputSchema: {
+        title: z.string().trim().min(1).max(OPERATOR_NOTIFICATION_TITLE_MAX),
+        body: z.string().max(OPERATOR_NOTIFICATION_BODY_MAX).default(""),
+        priority: z.enum(["normal", "urgent"]).optional(),
+        agentId: z.string().optional().describe("Agent a tap opens; defaults to you."),
+      },
+      outputSchema: {
+        sent: z.boolean(),
+        id: z.string(),
+      },
+    },
+    async ({ title, body, priority, agentId }) => {
+      const service = options.operatorNotifications?.() ?? null;
+      if (!service) throw new Error("Operator notifications are unavailable on this daemon");
+      const result = service.notify({
+        title,
+        body,
+        ...(priority ? { priority } : {}),
+        ...(agentId ? { agentId } : {}),
+        source: options.callerAgentId
+          ? { kind: "agent", id: options.callerAgentId }
+          : { kind: "client", id: "mcp" },
+      });
+      if (!result.ok) {
+        const retry =
+          result.retryAfterMs !== undefined
+            ? `; retry in ${Math.ceil(result.retryAfterMs / 1000)} s`
+            : "";
+        throw new PaseoToolInputError(`${result.error}${retry}`);
+      }
+      return {
+        content: [],
+        structuredContent: ensureValidJson({ sent: true, id: result.id }),
+      };
     },
   );
 

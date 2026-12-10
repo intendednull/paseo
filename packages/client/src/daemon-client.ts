@@ -153,6 +153,7 @@ import type {
   AgentSkillSelection,
   AgentSkillsStatus,
   AgentSkillsSaveResult,
+  OperatorOnCall,
 } from "@getpaseo/protocol/messages";
 import type {
   AgentOptionControl,
@@ -1564,6 +1565,17 @@ type PingProbeRole = "latency" | "heartbeat" | "foreground";
 // COMPAT(providerUsageList): added in v0.1.98, remove after 2027-03-26.
 export function supportsUsageReports(features: ServerInfoStatusPayload["features"]): boolean {
   return features?.usageSources === true || features?.providerUsageList === true;
+}
+
+export class OperatorNotifyError extends Error {
+  constructor(
+    message: string,
+    /** Set when the sender is over its rate limit. */
+    readonly retryAfterMs?: number,
+  ) {
+    super(message);
+    this.name = "OperatorNotifyError";
+  }
 }
 
 export class TerminalKeepUnsupportedError extends Error {
@@ -3701,6 +3713,15 @@ export class DaemonClient {
   }
 
   // Background workspaces are gated once at the transport boundary.
+  // Fork feature (intendednull/paseo): operator.notify and operator.on_call.set.
+  private requireOperatorNotifications(): void {
+    if (this.lastServerInfoMessage?.features?.operatorNotifications !== true) {
+      throw new OperatorNotifyError(
+        "Update the host to send operator notifications (intendednull/paseo fork feature).",
+      );
+    }
+  }
+
   private requireBackgroundWorkspaces(): void {
     if (this.lastServerInfoMessage?.features?.backgroundWorkspaces !== true) {
       throw new Error("Update the host to use background workspaces.");
@@ -4261,6 +4282,51 @@ export class DaemonClient {
       responseType: "agent.timeline.append.response",
     });
     return { seq: payload.seq, epoch: payload.epoch };
+  }
+
+  async notifyOperator(options: {
+    title: string;
+    body?: string;
+    priority?: "normal" | "urgent";
+    agentId?: string;
+  }): Promise<{ id: string }> {
+    this.requireOperatorNotifications();
+    const requestId = this.createRequestId();
+    const payload = await this.sendCorrelatedSessionRequest({
+      requestId,
+      message: {
+        type: "operator.notify.request",
+        requestId,
+        title: options.title,
+        body: options.body ?? "",
+        ...(options.priority ? { priority: options.priority } : {}),
+        ...(options.agentId ? { agentId: options.agentId } : {}),
+      },
+      responseType: "operator.notify.response",
+    });
+    if (payload.error || !payload.id) {
+      throw new OperatorNotifyError(
+        payload.error ?? "Operator notification failed",
+        payload.retryAfterMs,
+      );
+    }
+    return { id: payload.id };
+  }
+
+  async setOperatorOnCall(options: { active: boolean; reason?: string }): Promise<OperatorOnCall> {
+    this.requireOperatorNotifications();
+    const requestId = this.createRequestId();
+    const payload = await this.sendCorrelatedSessionRequest({
+      requestId,
+      message: {
+        type: "operator.on_call.set.request",
+        requestId,
+        active: options.active,
+        ...(options.reason !== undefined ? { reason: options.reason } : {}),
+      },
+      responseType: "operator.on_call.set.response",
+    });
+    return payload.onCall;
   }
 
   async searchAgentTimeline({

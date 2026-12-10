@@ -340,6 +340,8 @@ describe("VoiceAssistantWebSocketServer notification payloads", () => {
     expect(readAttentionRequiredMessage(electronWs).shouldNotify).toBe(true);
     expect(readAttentionRequiredMessage(firefoxWs).shouldNotify).toBe(false);
     expect(pushNotifications.sent).toEqual([]);
+    // The daemon's push decision rides along for clients that raise their own OS notifications.
+    expect(readAttentionRequiredMessage(firefoxWs).push).toBe(false);
   });
 
   it("pushes non-error attention when the only connected client has never sent a heartbeat", async () => {
@@ -355,6 +357,7 @@ describe("VoiceAssistantWebSocketServer notification payloads", () => {
 
     expect(readAttentionRequiredMessage(ws).shouldNotify).toBe(false);
     expect(pushNotifications.sent).toHaveLength(1);
+    expect(readAttentionRequiredMessage(ws).push).toBe(true);
   });
 
   it("does not push error attention when the only connected client has never sent a heartbeat", async () => {

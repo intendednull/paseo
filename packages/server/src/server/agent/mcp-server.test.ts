@@ -26,6 +26,10 @@ import { createTestLogger } from "../../test-utils/test-logger.js";
 import { createAgentMcpServer as createAgentMcpServerWithDependencies } from "./mcp-server.js";
 import { createMcpHandler } from "@modelcontextprotocol/server";
 import { ensureAgentLoaded } from "./agent-loading.js";
+import {
+  OperatorNotificationService,
+  type OperatorNotification,
+} from "../operator-notifications.js";
 import { AgentManager, type ManagedAgent } from "./agent-manager.js";
 import { AgentStorage, type StoredAgentRecord } from "./agent-storage.js";
 import { createTestAgentClients } from "../test-utils/fake-agent-client.js";
@@ -6694,6 +6698,55 @@ describe("provider MCP tools", () => {
 
     await expect(tool.handler({ provider: "codex", cwd: "~/repo" })).rejects.toThrow(
       "Provider 'codex' is disabled",
+    );
+  });
+});
+
+describe("notify_operator MCP tool", () => {
+  const logger = createTestLogger();
+
+  async function createServer(callerAgentId: string, service: OperatorNotificationService | null) {
+    const { agentManager, agentStorage } = createTestDeps();
+    return createAgentMcpServer({
+      agentManager,
+      agentStorage,
+      providerSnapshotManager: createOpenCodeManager().manager,
+      callerAgentId,
+      operatorNotifications: () => service,
+      logger,
+    });
+  }
+
+  it("sends a notification from the calling agent, which a tap opens", async () => {
+    const delivered: OperatorNotification[] = [];
+    const service = new OperatorNotificationService({ deliver: (n) => delivered.push(n) });
+    const tool = registeredTool(await createServer("agent-incident", service), "notify_operator");
+
+    const response = await invokeToolWithParsedInput(tool, {
+      title: "Finding: wg0 MTU mismatch on ord hosts",
+      body: "Check the incident agent.",
+      priority: "urgent",
+    });
+
+    expect(response.structuredContent).toMatchObject({ sent: true, id: expect.any(String) });
+    expect(delivered).toEqual([
+      expect.objectContaining({
+        title: "Finding: wg0 MTU mismatch on ord hosts",
+        priority: "urgent",
+        agentId: "agent-incident",
+        source: { kind: "agent", id: "agent-incident" },
+      }),
+    ]);
+  });
+
+  it("reports the rate limit as a tool error with when to retry", async () => {
+    const service = new OperatorNotificationService({ deliver: () => {} });
+    const tool = registeredTool(await createServer("agent-chatty", service), "notify_operator");
+    for (let i = 0; i < 6; i += 1) {
+      await invokeToolWithParsedInput(tool, { title: `n${i}`, body: "" });
+    }
+    await expect(invokeToolWithParsedInput(tool, { title: "over", body: "" })).rejects.toThrow(
+      /rate limit.*retry in \d+ s/,
     );
   });
 });

@@ -200,6 +200,12 @@ export const PASEO_TOOL_CATALOG = {
     context: targetAgent(),
     detail: { inputOrder: ["agentId", "instructions"] },
   },
+  notify_operator: {
+    label: "Notify operator",
+    completedLabel: "Notified operator",
+    context: field("title"),
+    detail: { inputOrder: ["title", "body", "priority", "agentId"] },
+  },
   archive_agent: {
     label: "Archive agent",
     completedLabel: "Archived agent",

@@ -1542,6 +1542,45 @@ rule `addTimelineRenderer` applies. Daemons reject any other `kind`. Daemons rej
 limit rather than truncating it. Daemons that support this operation advertise
 `server_info.features.pluginTimelineItems`.
 
+### Notify the operator
+
+Fork feature (intendednull/paseo). A server handler can send the person running the daemon a
+short notification, for example a finding from an incident agent:
+
+```ts
+import type { PluginHandlerContext } from "@getpaseo/plugin/server";
+
+async function reportFinding(agentId: string, finding: string, { paseo }: PluginHandlerContext) {
+  await paseo.operator.notify({
+    title: "Finding: ord edge drops",
+    body: finding,
+    priority: "urgent",
+    agentId,
+  });
+}
+```
+
+| Field      | Type                   | Required | Behavior                                                          |
+| ---------- | ---------------------- | -------- | ----------------------------------------------------------------- |
+| `title`    | `string`               | Yes      | At most 120 characters; longer titles are cut. Empty is rejected. |
+| `body`     | `string`               | No       | At most 1000 characters; longer bodies are cut.                   |
+| `priority` | `"normal" \| "urgent"` | No       | Default `normal`.                                                 |
+| `agentId`  | `string`               | No       | The agent a tap opens. Without it a tap opens the host.           |
+
+A normal notification follows the attention rule: the most recently active client shows it
+in-app, and with no client present the daemon pushes it. An urgent one also pushes while a
+client is present. Phones running Paseo's Android "Stay connected" mode raise the push as a
+local notification over their own connection, relay included.
+
+Each plugin may send 6 notifications per 10 minutes. Over the limit `notify` rejects with an
+`OperatorNotifyError` whose `retryAfterMs` says when to retry. Agents use the `notify_operator`
+MCP tool, which has the same limit per agent.
+
+`paseo.operator.setOnCall({ active, reason? })` sets the daemon's on-call flag. Clients see it as
+`server_info.operatorOnCall`, and phones in "While on call" mode follow it. The flag lives in
+daemon memory, so set it again when your plugin starts. Daemons that support both calls advertise
+`server_info.features.operatorNotifications`.
+
 ## Theme and layout
 
 Plugin UI runs on desktop, browser, iOS, and Android, across every Paseo theme. `theme` is a typed `PluginTheme` mapped from the active host theme. Color and spacing must come from those props. Hardcoded colors and unstyled `Text` break when the host theme changes.

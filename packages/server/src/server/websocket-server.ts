@@ -118,6 +118,10 @@ import {
   type NotificationPlan,
 } from "./agent-attention-policy.js";
 import {
+  OperatorNotificationService,
+  type OperatorNotification,
+} from "./operator-notifications.js";
+import {
   buildAgentAttentionNotificationPayload,
   findLatestPermissionRequest,
 } from "@getpaseo/protocol/agent-attention-notification";
@@ -626,6 +630,7 @@ export class VoiceAssistantWebSocketServer {
   private readonly pushNotificationSender: PushNotificationSender;
   // Per agent, the unread finish (by its attention timestamp) that a notification was delivered for.
   private readonly notifiedUnreadFinishAt = new Map<string, number>();
+  readonly operatorNotifications: OperatorNotificationService;
   private readonly mcpBaseUrl: string | null;
   private speech!: SpeechService | null;
   private terminalManager!: TerminalManager | null;
@@ -887,6 +892,20 @@ export class VoiceAssistantWebSocketServer {
       filePath: join(paseoHome, "push-tokens.json"),
     });
     this.pushNotificationSender = pushNotificationSender ?? this.pushNotifications;
+    this.operatorNotifications = new OperatorNotificationService({
+      deliver: (notification) => {
+        void this.broadcastOperatorNotification(notification).catch((err) => {
+          this.logger.warn(
+            { err, id: notification.id },
+            "Failed to broadcast operator notification",
+          );
+        });
+      },
+      onOnCallChange: (onCall) => {
+        this.logger.info({ onCall }, "Operator on-call changed");
+        this.broadcastCapabilitiesUpdate();
+      },
+    });
 
     this.agentManager.setAgentAttentionCallback((params) => {
       void this.broadcastAgentAttention(params).catch((err) => {
@@ -1745,6 +1764,7 @@ export class VoiceAssistantWebSocketServer {
       publishScriptStatusUpdate: (message) => this.publishScriptStatusUpdate(message),
       downloadTokenStore: this.downloadTokenStore,
       pushNotifications: this.pushNotifications,
+      operatorNotifications: this.operatorNotifications,
       paseoHome: this.paseoHome,
       worktreesRoot: this.worktreesRoot,
       agentManager: this.agentManager,
@@ -2117,6 +2137,8 @@ export class VoiceAssistantWebSocketServer {
       permissions: session.getPermissions(),
       // COMPAT(desktopManaged): added in v0.1.X, remove optional parsing after 2027-01-16.
       desktopManaged: this.daemonRuntimeConfig?.desktopManaged === true,
+      // COMPAT(operatorNotifications): fork field, added after v0.17.4, remove after 2027-06-10.
+      operatorOnCall: this.operatorNotifications.getOnCall(),
       ...(this.serverCapabilities ? { capabilities: this.serverCapabilities } : {}),
       features: {
         ...(this.voiceAgentSettings?.enabled
@@ -2128,6 +2150,8 @@ export class VoiceAssistantWebSocketServer {
         connectedHosts: true,
         hostMultiplexing: true,
         hostLinkReset: true,
+        // COMPAT(operatorNotifications): fork feature, added after v0.17.4, remove after 2027-06-10.
+        operatorNotifications: true,
         // COMPAT(relayProtectedSecurity): added in v0.13.0, remove gate after 2027-04-21.
         relayProtectedSecurity: true,
         usageSetting: true,
@@ -3102,6 +3126,7 @@ export class VoiceAssistantWebSocketServer {
         reason: params.reason,
         timestamp,
         shouldNotify,
+        push: plan.shouldPush,
         notification,
       };
       const message = wrapSessionMessage(
@@ -3121,6 +3146,7 @@ export class VoiceAssistantWebSocketServer {
                   reason: params.reason,
                   timestamp,
                   shouldNotify,
+                  push: plan.shouldPush,
                   notification,
                 },
                 timestamp,
@@ -3152,6 +3178,79 @@ export class VoiceAssistantWebSocketServer {
       this.notifiedUnreadFinishAt.set(params.agentId, unreadFinishAt);
     }
     return plan;
+  }
+
+  // Normal: today's attention rule (a present client shows it in-app, otherwise push), with no
+  // focus suppression since it was sent on purpose. Urgent: also push while a client is present.
+  private async broadcastOperatorNotification(notification: OperatorNotification): Promise<void> {
+    const clientEntries: Array<{ ws: WebSocketLike; state: ClientPresenceState }> = [];
+    for (const [ws, connection] of this.sessions) {
+      if (!connection.session.wantsSourceEvent(ws, "operator.notification")) continue;
+      clientEntries.push({ ws, state: this.getClientActivityState(connection.session, ws) });
+    }
+    const notificationEntries = clientEntries.filter(({ ws }) =>
+      this.sessions.get(ws)?.session.wantsSourceNotification(ws, "operator.notification"),
+    );
+    const plan = computeNotificationPlan({
+      allStates: notificationEntries.map((entry) => entry.state),
+      focusTarget: null,
+      pushEligible: true,
+      nowMs: Date.now(),
+    });
+    const push = plan.shouldPush || notification.priority === "urgent";
+    const workspaceId = notification.agentId
+      ? (this.agentManager.getAgent(notification.agentId)?.workspaceId ?? undefined)
+      : undefined;
+
+    if (push) {
+      void this.pushNotificationSender
+        .send({
+          title: notification.title,
+          body: notification.body,
+          data: {
+            serverId: this.serverId,
+            ...(notification.agentId ? { agentId: notification.agentId } : {}),
+            ...(workspaceId ? { workspaceId } : {}),
+            reason: "operator",
+          },
+        })
+        .catch((err) => {
+          this.logger.warn({ err, id: notification.id }, "Failed to send push notification");
+        });
+    }
+
+    this.logger.info(
+      {
+        id: notification.id,
+        source: notification.source,
+        priority: notification.priority,
+        push,
+        recipients: clientEntries.length,
+      },
+      "Operator notification",
+    );
+
+    for (const { ws } of clientEntries) {
+      const shouldNotify =
+        plan.inAppRecipientIndex !== null &&
+        notificationEntries[plan.inAppRecipientIndex]?.ws === ws;
+      this.sessions.get(ws)?.session.publishToSource(ws, {
+        type: "operator.notification",
+        payload: {
+          id: notification.id,
+          serverId: this.serverId,
+          title: notification.title,
+          body: notification.body,
+          priority: notification.priority,
+          timestamp: notification.timestamp,
+          source: notification.source,
+          ...(notification.agentId ? { agentId: notification.agentId } : {}),
+          ...(workspaceId ? { workspaceId } : {}),
+          shouldNotify,
+          push,
+        },
+      });
+    }
   }
 
   private async broadcastTerminalAttention(params: {
@@ -3238,6 +3337,7 @@ export class VoiceAssistantWebSocketServer {
           title,
           body,
           shouldNotify,
+          push: plan.shouldPush,
         },
       });
       if (message.type === "session" && this.sessions.get(ws)?.session.delivery.isModern(ws))

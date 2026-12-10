@@ -46,6 +46,7 @@ import {
 import { buildRelayWebSocketUrl } from "@getpaseo/protocol/daemon-endpoints";
 import { ConnectionOfferSchema } from "@getpaseo/protocol/connection-offer";
 import { WSOutboundMessageSchema } from "@getpaseo/protocol/messages";
+import { CLIENT_CAPS } from "@getpaseo/protocol/client-capabilities";
 
 const nodeMajor = Number((process.versions.node ?? "0").split(".")[0] ?? "0");
 const shouldRunRelayE2e = process.env.FORCE_RELAY_E2E === "1" || nodeMajor < 25;
@@ -110,6 +111,7 @@ async function openUpdatedRelayClient(args: {
   daemonPublicKeyB64: string;
   clientId: string;
   minimumMode?: "protected";
+  capabilities?: Record<string, boolean>;
 }): Promise<{
   channel: SecureChannel;
   serverInfo: { features?: Record<string, unknown> };
@@ -193,6 +195,7 @@ async function openUpdatedRelayClient(args: {
       clientId: args.clientId,
       clientType: "cli",
       protocolVersion: 1,
+      ...(args.capabilities ? { capabilities: args.capabilities } : {}),
     }),
   );
   const serverInfoMessage = (await waitFor(isServerInfo)) as {
@@ -891,6 +894,96 @@ async function waitForCapturedLog(
       console.error("daemon logs (tail):\n", lines.slice(-50).join(""));
       throw err;
     } finally {
+      await daemon.close();
+      await stopRelay();
+    }
+  }, 90000);
+
+  test("a relay client receives operator notifications end to end", async () => {
+    process.env.PASEO_PRIMARY_LAN_IP = "192.168.1.12";
+
+    const { logger, lines } = createCapturingLogger();
+    await startRelay({ useLocalRelay: true });
+
+    const daemon = await createTestPaseoDaemon({
+      listen: "127.0.0.1",
+      logger,
+      relayEnabled: true,
+      relayEndpoint: `127.0.0.1:${relayPort}`,
+    });
+    let sender: DaemonClient | null = null;
+
+    try {
+      const offerUrl = await getPairingOfferUrl({
+        paseoHome: daemon.paseoHome,
+        relayEnabled: daemon.config.relayEnabled,
+        relayEndpoint: daemon.config.relayEndpoint,
+        relayPublicEndpoint: daemon.config.relayPublicEndpoint,
+        appBaseUrl: daemon.config.appBaseUrl,
+      });
+      const { serverId, daemonPublicKeyB64 } = decodeOfferFromFragmentUrl(offerUrl);
+      const phone = await openUpdatedRelayClient({
+        relayPort,
+        serverId,
+        daemonPublicKeyB64,
+        clientId: "cid_relay_operator_phone",
+        capabilities: {
+          [CLIENT_CAPS.ownedSubscriptions]: true,
+          [CLIENT_CAPS.explicitEventSubscriptions]: true,
+        },
+      });
+      try {
+        expect(phone.serverInfo.features?.operatorNotifications).toBe(true);
+        await phone.channel.send(
+          JSON.stringify({
+            type: "session",
+            message: {
+              type: "session.events.set_subscription.request",
+              requestId: "sub-operator",
+              events: ["operator.notification"],
+              notifications: true,
+            },
+          }),
+        );
+        await phone.waitFor((message) => {
+          const inner = (message as { message?: { type?: string } }).message;
+          return inner?.type === "session.events.set_subscription.response";
+        });
+
+        sender = new DaemonClient({
+          url: `ws://127.0.0.1:${daemon.port}/ws`,
+          messageQueueLimit: null,
+        });
+        await sender.connect();
+        await sender.notifyOperator({
+          title: "Finding: ord edge drops",
+          body: "Open the incident agent.",
+          priority: "urgent",
+          agentId: "agent-incident",
+        });
+
+        const delivered = (await phone.waitFor((message) => {
+          const inner = (message as { message?: { type?: string } }).message;
+          return inner?.type === "operator.notification";
+        })) as { message: { payload: Record<string, unknown> } };
+        expect(delivered.message.payload).toMatchObject({
+          serverId,
+          title: "Finding: ord edge drops",
+          body: "Open the incident agent.",
+          priority: "urgent",
+          agentId: "agent-incident",
+          push: true,
+        });
+        expect(WSOutboundMessageSchema.safeParse(delivered).success).toBe(true);
+      } finally {
+        phone.close();
+      }
+    } catch (err) {
+      // eslint-disable-next-line no-console
+      console.error("daemon logs (tail):\n", lines.slice(-50).join(""));
+      throw err;
+    } finally {
+      await sender?.close().catch(() => {});
       await daemon.close();
       await stopRelay();
     }

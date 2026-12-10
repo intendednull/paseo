@@ -936,6 +936,8 @@ export const AgentStreamEventPayloadSchema = z.discriminatedUnion("type", [
     reason: z.enum(["finished", "error", "permission"]),
     timestamp: z.string(),
     shouldNotify: z.boolean(),
+    // COMPAT(operatorNotifications): fork field, added after v0.17.4, remove after 2027-06-10. See agent_attention_required.
+    push: z.boolean().optional(),
     notification: z
       .object({
         title: z.string(),
@@ -1853,6 +1855,39 @@ export const AgentTimelineAppendRequestSchema = z.object({
     version: z.number().int().positive(),
     data: JsonWireValueSchema,
   }),
+});
+
+// Fork feature: messages for the operator (the person running this daemon), e.g. from an
+// agent that found something during an incident. Delivered to every client that subscribes
+// to "operator.notification"; clients that keep a background connection (the Android
+// "stay connected" mode) turn them into OS notifications.
+export const OperatorNotificationPrioritySchema = z.enum(["normal", "urgent"]);
+export type OperatorNotificationPriority = z.infer<typeof OperatorNotificationPrioritySchema>;
+export const OPERATOR_NOTIFICATION_TITLE_MAX = 120;
+export const OPERATOR_NOTIFICATION_BODY_MAX = 1000;
+
+export const OperatorNotifyRequestSchema = z.object({
+  type: z.literal("operator.notify.request"),
+  requestId: z.string(),
+  title: z.string(),
+  body: z.string(),
+  priority: OperatorNotificationPrioritySchema.optional(),
+  // The agent a tap opens.
+  agentId: z.string().optional(),
+});
+
+export const OperatorOnCallSchema = z.object({
+  active: z.boolean(),
+  since: z.string().optional(),
+  reason: z.string().optional(),
+});
+export type OperatorOnCall = z.infer<typeof OperatorOnCallSchema>;
+
+export const OperatorOnCallSetRequestSchema = z.object({
+  type: z.literal("operator.on_call.set.request"),
+  requestId: z.string(),
+  active: z.boolean(),
+  reason: z.string().optional(),
 });
 
 export const AgentSkillOperationSchema = z.discriminatedUnion("kind", [
@@ -3635,6 +3670,8 @@ export const SessionEventSubscriptionSchema = z.enum([
   "activity_log",
   "hub.execution.agent.update",
   "hub.execution.agent.stream",
+  // Fork feature; send only to daemons with server_info.features.operatorNotifications.
+  "operator.notification",
 ]);
 export type SessionEventSubscription = z.infer<typeof SessionEventSubscriptionSchema>;
 export const SessionEventsSetSubscriptionRequestSchema = z.object({
@@ -3752,6 +3789,8 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
   PluginRpcInvokeRequestSchema,
   PluginRpcSubscribeRequestSchema,
   AgentTimelineAppendRequestSchema,
+  OperatorNotifyRequestSchema,
+  OperatorOnCallSetRequestSchema,
   AgentSkillsGetStatusRequestSchema,
   AgentSkillsReconcileRequestSchema,
   AgentSkillsUninstallRequestSchema,
@@ -4103,6 +4142,8 @@ export const ServerInfoStatusPayloadSchema = z
     permissions: z.array(DaemonPermissionSchema).optional(),
     // COMPAT(desktopManaged): added in v0.1.X, remove optional parsing after 2027-01-16.
     desktopManaged: z.boolean().optional(),
+    // COMPAT(operatorNotifications): fork field, added after v0.17.4, remove after 2027-06-10. The daemon's on-call flag.
+    operatorOnCall: OperatorOnCallSchema.optional(),
     capabilities: ServerCapabilitiesFromUnknownSchema.optional(),
     // COMPAT(providersSnapshot): added in v0.1.48, remove gating when all clients use snapshot
     features: z
@@ -4126,6 +4167,9 @@ export const ServerInfoStatusPayloadSchema = z
         hostMultiplexing: z.boolean().optional(),
         // COMPAT(hostLinkReset): fork feature; hosts.reset.request.
         hostLinkReset: z.boolean().optional(),
+        // COMPAT(operatorNotifications): fork feature, added after v0.17.4, remove after 2027-06-10. operator.notify, operator.on_call.set,
+        // the operator.notification event and the attention events' push field.
+        operatorNotifications: z.boolean().optional(),
         // COMPAT(usageSetting): added in v0.14, remove after 2027-05-01.
         usageSetting: z.boolean().optional(),
         usageSources: z.boolean().optional(),
@@ -5531,6 +5575,9 @@ export const AgentAttentionRequiredMessageSchema = z.object({
     reason: z.enum(["finished", "error", "permission"]),
     timestamp: z.string(),
     shouldNotify: z.boolean(),
+    // COMPAT(operatorNotifications): fork field, added after v0.17.4, remove after 2027-06-10. The daemon's push decision, for clients
+    // that raise their own OS notifications from a background connection.
+    push: z.boolean().optional(),
     notification: z
       .object({
         title: z.string(),
@@ -7452,6 +7499,8 @@ export const TerminalAttentionRequiredSchema = z.object({
     title: z.string(),
     body: z.string(),
     shouldNotify: z.boolean(),
+    // COMPAT(operatorNotifications): fork field, added after v0.17.4, remove after 2027-06-10. See agent_attention_required.
+    push: z.boolean().optional(),
   }),
 });
 
@@ -7784,6 +7833,49 @@ export const AgentTimelineAppendResponseSchema = z.object({
   }),
 });
 
+export const OperatorNotifyResponseSchema = z.object({
+  type: z.literal("operator.notify.response"),
+  payload: z.object({
+    requestId: z.string(),
+    id: z.string().optional(),
+    error: z.string().optional(),
+    // Set when the sender is over its rate limit.
+    retryAfterMs: z.number().int().nonnegative().optional(),
+  }),
+});
+
+export const OperatorOnCallSetResponseSchema = z.object({
+  type: z.literal("operator.on_call.set.response"),
+  payload: z.object({
+    requestId: z.string(),
+    onCall: OperatorOnCallSchema,
+  }),
+});
+
+export const OperatorNotificationMessageSchema = z.object({
+  type: z.literal("operator.notification"),
+  payload: z.object({
+    subscriptionId: z.string().optional(),
+    id: z.string(),
+    serverId: z.string(),
+    title: z.string(),
+    body: z.string(),
+    priority: OperatorNotificationPrioritySchema,
+    timestamp: z.string(),
+    source: z.object({
+      kind: z.enum(["agent", "plugin", "client"]),
+      id: z.string(),
+    }),
+    agentId: z.string().optional(),
+    workspaceId: z.string().optional(),
+    // This client is the one that shows it in-app (same rule as attention events).
+    shouldNotify: z.boolean(),
+    // The daemon would push it: no client is present, or it is urgent.
+    push: z.boolean(),
+  }),
+});
+export type OperatorNotificationMessage = z.infer<typeof OperatorNotificationMessageSchema>;
+
 function agentSkillsStatusResponse<const Type extends string>(type: Type) {
   return z.object({
     type: z.literal(type),
@@ -7855,6 +7947,9 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
   PluginRpcEventSchema,
   PluginRpcClosedSchema,
   AgentTimelineAppendResponseSchema,
+  OperatorNotifyResponseSchema,
+  OperatorOnCallSetResponseSchema,
+  OperatorNotificationMessageSchema,
   AgentSkillsGetStatusResponseSchema,
   AgentSkillsReconcileResponseSchema,
   AgentSkillsUninstallResponseSchema,
