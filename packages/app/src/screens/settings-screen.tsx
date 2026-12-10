@@ -53,6 +53,7 @@ import { TerminalSection } from "@/screens/settings/terminal/terminal-section";
 import { ChatSection } from "@/screens/settings/chat/chat-section";
 import { SidebarNavSection } from "@/screens/settings/sidebar/sidebar-nav-section";
 import { SendingSection } from "@/screens/settings/general/sending-section";
+import { StayConnectedSection } from "@/screens/settings/general/stay-connected-section";
 import {
   useAppSettings,
   useSettings,
@@ -1356,6 +1357,7 @@ export default function SettingsScreen({ view }: SettingsScreenProps) {
             <>
               <GeneralSection settings={settings} handleLanguageChange={handleLanguageChange} />
               <SendingSection />
+              <StayConnectedSection />
               {isDesktopApp ? <OpenLocationSection /> : null}
             </>
           );

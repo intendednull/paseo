@@ -124,6 +124,7 @@ The commit trailers are authoritative; this is the summary.
 | fix(server): redial a host nobody wakes; cap a long-offline link at 5 min  | upstream redials connected hosts on resume and backs off idle links   |
 | fix(server): only a finish wake that woke the host uses up the absence     | upstream wakes offline connected hosts before routing work            |
 | feat(server): notify the operator from agents and plugins                  | upstream ships operator notifications over client connections         |
+| feat(app): Android "stay connected" alerts without Firebase                | upstream's Android app gets alerts without Firebase                   |
 
 ## Branches
 

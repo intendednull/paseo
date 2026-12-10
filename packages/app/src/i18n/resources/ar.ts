@@ -2374,6 +2374,37 @@ export const ar: TranslationResources = {
     },
   },
   settings: {
+    // Fork feature (Android stay-connected mode); English in every language for now.
+    stayConnected: {
+      title: "Stay connected",
+      label: "Stay connected",
+      options: {
+        off: "Off",
+        always: "Always",
+        onCall: "While on call",
+      },
+      descriptions: {
+        off: "Alerts reach this phone only while Paseo is open.",
+        always:
+          "Paseo keeps its connection open in the background and alerts you when an agent finishes, needs permission, or notifies you. Uses more battery.",
+        onCall:
+          "Stays connected while a host reports you on call, and alerts you as in Always. Open Paseo when on-call starts if it was in the background.",
+      },
+      permissionDenied: "Allow notifications for Paseo in Android settings to get alerts.",
+      service: {
+        title: "Paseo: on call",
+        text: "Watching your agents",
+      },
+      reconnect: {
+        title: "On call: open Paseo",
+        body: "Open Paseo once so it can stay connected and alert you.",
+      },
+      channels: {
+        service: "Stay connected",
+        alerts: "Agent alerts",
+        urgent: "Urgent alerts",
+      },
+    },
     title: "إعدادات",
     loading: "جارٍ تحميل الإعدادات...",
     groups: {

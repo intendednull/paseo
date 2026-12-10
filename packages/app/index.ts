@@ -11,6 +11,9 @@ import "expo-router/build/fast-refresh";
 import { renderRootComponent } from "expo-router/build/renderRootComponent";
 import { startWatchdog } from "./src/watchdog";
 import { RootApp } from "./src/root-app";
+import { registerStayConnectedTask } from "./src/stay-connected/register";
 
 startWatchdog();
+// Fork: Android's stay-connected service runs this headless task with or without the UI.
+registerStayConnectedTask();
 renderRootComponent(RootApp);

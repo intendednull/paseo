@@ -2,6 +2,7 @@ import { Asset } from "expo-asset";
 import { getDesktopHost } from "@/desktop/host";
 import { parseNotificationOpenTarget, WEB_NOTIFICATION_CLICK_EVENT } from "@/notification-open";
 import { isNative } from "@/constants/platform";
+import { raiseSessionAlert } from "@/stay-connected/session-alert";
 
 interface OsNotificationPayload {
   title: string;
@@ -142,9 +143,10 @@ function attachWebClickHandler(
 }
 
 export async function sendOsNotification(payload: OsNotificationPayload): Promise<boolean> {
-  // Mobile/native notifications should be remote push only.
+  // Mobile/native notifications are remote push only, except that a phone in the fork's
+  // stay-connected mode raises them itself while in the background.
   if (isNative) {
-    return false;
+    return await raiseSessionAlert(payload);
   }
 
   const desktopNotificationSender = getDesktopNotificationSender();

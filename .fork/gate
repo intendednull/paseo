@@ -56,6 +56,7 @@ npm run typecheck --workspace=@getpaseo/server --workspace=@getpaseo/client --wo
   src/voice/voice-runtime.test.ts src/composer/input/state.test.ts \
   src/audio/play-audio.test.ts src/audio/playback.test.ts src/audio/native-audio-engine.test.ts \
   src/components/live-caption src/file-panels/html-preview-resources.test.ts \
-  src/hosts/ephemeral.test.ts src/components/hosts src/types/host-connection.test.ts)
+  src/hosts/ephemeral.test.ts src/components/hosts src/types/host-connection.test.ts \
+  src/stay-connected src/notification-open src/utils/os-notifications.test.ts)
 npm run test --workspace=@getpaseo/desktop
 '

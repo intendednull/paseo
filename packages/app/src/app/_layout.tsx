@@ -31,6 +31,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import { AppState, useWindowDimensions, View } from "react-native";
+import { startStayConnected } from "@/stay-connected";
 import { GestureDetector, GestureHandlerRootView } from "react-native-gesture-handler";
 import { KeyboardProvider } from "react-native-keyboard-controller";
 import { StyleSheet, useUnistyles } from "react-native-unistyles";
@@ -291,6 +292,8 @@ function HostRuntimeBootstrapProvider({ children }: { children: ReactNode }) {
       daemonStartService,
       shouldStartDaemon: shouldStartBuiltInDaemon,
     });
+    // Fork: operator notifications, and Android's stay-connected service.
+    startStayConnected();
   }, []);
 
   const anyOnlineHostServerId = useEarliestOnlineHostServerId();

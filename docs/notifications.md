@@ -53,6 +53,31 @@ An arbitrary Activity launch with data extras does not exercise Expo's FCM path.
 Foreground pushes remain in Notification Center without a banner or sound.
 This preserves notifications sent with stale presence information.
 
+## Stay connected (fork)
+
+The fork's Android APK has no Firebase project, so it never gets an Expo push token. Instead it
+can keep its daemon connections open and raise notifications itself:
+
+- The daemon adds its push decision to attention events as `push`, and sends
+  `operator.notification` events (`notify_operator`, `paseo.operator.notify`). Urgent ones set
+  `push` while another client is present. See the
+  [plugin reference](../public-docs/plugins/reference.md#notify-the-operator).
+- `packages/app/src/stay-connected/` watches every host at module level, so it also runs
+  headless. While the app is in the background it raises an event that is `push` or
+  `shouldNotify` through expo-notifications. Taps reuse the agent and terminal payloads above.
+- `modules/paseo-stay-connected` is a `specialUse` foreground service. It runs the
+  `PaseoStayConnected` headless JS task, which holds a partial wake lock so sockets survive
+  screen-off. A boot receiver restarts it after a reboot or an app update.
+
+Android lets an app start a foreground service only from the foreground or at boot. In "While on
+call" mode, an on-call flag that turns on while the app is in the background therefore raises an
+"open Paseo" notification instead of starting the service. The daemon keeps the flag in memory;
+the phone falls back to the last flag it saw until a host reports.
+
+Two paths can raise the same event: the session's in-app pick (`sendOsNotification`) and the
+watcher. They share notification identifiers, and `alerts.android.ts` drops a repeat within
+10 seconds.
+
 ## Startup and verification
 
 Wait for the root navigator, host registry, remembered selection, and startup
