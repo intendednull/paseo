@@ -17,6 +17,12 @@ export async function resolveSessionAdmission(input: {
   credential: WSHelloMessage["auth"];
   passwordHash: string | undefined;
   localCredential: string | null;
+  /**
+   * The local credential proves only that the caller can read the daemon's home.
+   * It is accepted from loopback and local IPC peers, never through the relay or a
+   * remote peer, where the password is the only credential.
+   */
+  localPeer: boolean;
 }): Promise<AdmissionResolution> {
   const { credential, passwordHash, localCredential } = input;
   if (!passwordHash) {
@@ -26,7 +32,11 @@ export async function resolveSessionAdmission(input: {
     return { rejection: "password_required" };
   }
   if (credential.kind === "localCredential") {
-    if (localCredential && matchesLocalCredential(localCredential, credential.token)) {
+    if (
+      input.localPeer &&
+      localCredential &&
+      matchesLocalCredential(localCredential, credential.token)
+    ) {
       return { admission: { principalId: "owner", permissions: OWNER_PERMISSIONS } };
     }
     return { rejection: "incorrect_password" };

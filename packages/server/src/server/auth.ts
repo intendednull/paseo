@@ -94,7 +94,10 @@ export function createRequireBearerMiddleware(
     void (async () => {
       try {
         const token = extractHttpBearerToken(req.header("authorization"));
-        const localCredential = req.path === "/api/status" ? auth?.localCredential?.() : null;
+        const localCredential =
+          req.path === "/api/status" && isLocalHttpPeer(req.socket.remoteAddress)
+            ? auth?.localCredential?.()
+            : null;
         const isLocal =
           localCredential !== null &&
           localCredential !== undefined &&
@@ -122,6 +125,21 @@ export function createRequireBearerMiddleware(
       }
     })();
   };
+}
+
+/**
+ * The local credential proves only that the caller can read the daemon's home, so it
+ * is accepted from loopback and unix-socket peers (no remote address) only.
+ */
+export function isLocalHttpPeer(remoteAddress: string | undefined): boolean {
+  return remoteAddress === undefined || isLoopbackAddress(remoteAddress);
+}
+
+export function isLoopbackAddress(address: string): boolean {
+  const normalized = address.toLowerCase();
+  if (normalized === "::1" || normalized === "0:0:0:0:0:0:0:1") return true;
+  const ipv4 = normalized.startsWith("::ffff:") ? normalized.slice("::ffff:".length) : normalized;
+  return ipv4.startsWith("127.");
 }
 
 const SELF_AUTHENTICATING_ROUTES = new Set(["/api/files/download", "/mcp/agents"]);

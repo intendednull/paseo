@@ -23,7 +23,7 @@ import path from "node:path";
 import { spawn, type ChildProcess } from "node:child_process";
 import { Buffer } from "node:buffer";
 import { createHash, randomBytes } from "node:crypto";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 
 import { generateLocalPairingOffer } from "../pairing-offer.js";
@@ -586,6 +586,56 @@ async function waitForCapturedLog(
 
       await connectOverRelay("relay-password");
       expect((await createPaseoApi(clients.at(-1)!).workspaces.list()).entries).toEqual([]);
+    } finally {
+      try {
+        await Promise.all(clients.map((client) => client.close()));
+        await daemon?.close();
+      } finally {
+        await stopRelay();
+      }
+    }
+  }, 90000);
+
+  test("a relay client cannot use the daemon's local credential", async () => {
+    let daemon: Awaited<ReturnType<typeof createTestPaseoDaemon>> | undefined;
+    const clients: HostClient[] = [];
+    try {
+      await startRelay({ useLocalRelay: true });
+      daemon = await createTestPaseoDaemon({
+        relayEnabled: true,
+        relayEndpoint: `127.0.0.1:${relayPort}`,
+        relayUseTls: false,
+        relayPublicUseTls: false,
+        auth: { password: hashSync("relay-password", 4) },
+      });
+      const localCredential = (
+        await readFile(path.join(daemon.paseoHome, "local-credential"), "utf8")
+      ).trim();
+      const offerUrl = await getPairingOfferUrl({
+        paseoHome: daemon.paseoHome,
+        relayEnabled: true,
+        relayEndpoint: daemon.config.relayEndpoint,
+      });
+      const { serverId, daemonPublicKeyB64 } = decodeOfferFromFragmentUrl(offerUrl);
+      const connection = new URL(`relay://127.0.0.1:${relayPort}/${serverId}`);
+      connection.searchParams.set("key", daemonPublicKeyB64);
+      const relayClient = createHostClient(connection.toString(), {
+        clientId: crypto.randomUUID(),
+        reconnect: { enabled: false },
+        localCredential: () => localCredential,
+      });
+      clients.push(relayClient);
+      await expect(relayClient.connect()).rejects.toThrow("Incorrect password");
+
+      // The same credential still admits a loopback client.
+      const localClient = createHostClient(`127.0.0.1:${daemon.port}`, {
+        clientId: crypto.randomUUID(),
+        reconnect: { enabled: false },
+        localCredential: () => localCredential,
+      });
+      clients.push(localClient);
+      await localClient.connect();
+      expect((await createPaseoApi(localClient).workspaces.list()).entries).toEqual([]);
     } finally {
       try {
         await Promise.all(clients.map((client) => client.close()));

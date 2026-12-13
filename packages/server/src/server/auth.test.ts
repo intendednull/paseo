@@ -10,6 +10,7 @@ import {
   checkBearerToken,
   createRequireBearerMiddleware,
   extractHttpBearerToken,
+  isLocalHttpPeer,
   extractWsBearerProtocol,
   extractWsBearerToken,
   hashDaemonPassword,
@@ -198,6 +199,32 @@ describe("HTTP bearer middleware", () => {
       await http.close();
     }
   });
+
+  test("accepts the local credential on /api/status from a loopback peer", async () => {
+    const http = await serve(
+      createRequireBearerMiddleware({
+        password: CORRECT_PASSWORD_HASH,
+        localCredential: () => "local-credential-token",
+      }),
+    );
+    try {
+      const response = await fetch(`${http.url}/api/status`, {
+        headers: { authorization: "Bearer local-credential-token" },
+      });
+      expect(response.status).toBe(200);
+    } finally {
+      await http.close();
+    }
+  });
+
+  test("treats only loopback and unix-socket peers as local", () => {
+    expect(isLocalHttpPeer(undefined)).toBe(true);
+    expect(isLocalHttpPeer("127.0.0.1")).toBe(true);
+    expect(isLocalHttpPeer("::ffff:127.0.0.1")).toBe(true);
+    expect(isLocalHttpPeer("::1")).toBe(true);
+    expect(isLocalHttpPeer("10.0.0.2")).toBe(false);
+    expect(isLocalHttpPeer("::ffff:192.168.1.5")).toBe(false);
+  });
 });
 
 describe("hello admission", () => {
@@ -207,6 +234,7 @@ describe("hello admission", () => {
         credential: { kind: "localCredential", token: "stale" },
         passwordHash: undefined,
         localCredential: "current",
+        localPeer: false,
       }),
     ).toMatchObject({ admission: { principalId: "owner" } });
   });
@@ -218,6 +246,7 @@ describe("hello admission", () => {
       const input = {
         passwordHash: CORRECT_PASSWORD_HASH,
         localCredential: second,
+        localPeer: true,
       };
       expect(
         await resolveSessionAdmission({
@@ -253,7 +282,7 @@ describe("hello admission", () => {
   });
 
   test("bounds concurrent password guesses and still admits a password that already verified", async () => {
-    const input = { passwordHash: CORRECT_PASSWORD_HASH, localCredential: null };
+    const input = { passwordHash: CORRECT_PASSWORD_HASH, localCredential: null, localPeer: false };
     const correct = { kind: "password" as const, password: "correct-password" };
     expect(await resolveSessionAdmission({ ...input, credential: correct })).toMatchObject({
       admission: { principalId: "owner" },
@@ -276,6 +305,20 @@ describe("hello admission", () => {
     ]);
   });
 
+  test("refuses the local credential from a relay or remote peer", async () => {
+    const input = {
+      passwordHash: CORRECT_PASSWORD_HASH,
+      localCredential: "current-local-credential",
+      credential: { kind: "localCredential" as const, token: "current-local-credential" },
+    };
+    expect(await resolveSessionAdmission({ ...input, localPeer: true })).toMatchObject({
+      admission: { principalId: "owner" },
+    });
+    expect(await resolveSessionAdmission({ ...input, localPeer: false })).toEqual({
+      rejection: "incorrect_password",
+    });
+  });
+
   test("header, HTTP and MCP password checks share the hello's bounded queue", async () => {
     const guesses = Array.from({ length: 12 }, (_, index) =>
       index % 2 === 0
@@ -291,6 +334,7 @@ describe("hello admission", () => {
       await resolveSessionAdmission({
         passwordHash: CORRECT_PASSWORD_HASH,
         localCredential: null,
+        localPeer: false,
         credential: { kind: "password", password: "hello-guess" },
       }),
     ).toEqual({ rejection: "busy" });
