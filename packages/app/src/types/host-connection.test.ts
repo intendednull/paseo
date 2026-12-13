@@ -429,6 +429,26 @@ describe("saved password and the relay daemon key", () => {
     expect(profile?.connections).toEqual([relay("pk_other")]);
   });
 
+  it("replaces every relay connection with another key, through any relay", () => {
+    const direct: HostConnection = {
+      id: "direct:host.example.com:6767",
+      type: "directTcp",
+      endpoint: "host.example.com:6767",
+    };
+    const withDirect = upsertHostConnectionInProfiles({
+      profiles: saved(),
+      serverId: "srv_a",
+      connection: direct,
+    });
+    const [profile] = upsertHostConnectionInProfiles({
+      profiles: withDirect,
+      serverId: "srv_a",
+      connection: relay("pk_other", "relay2.example.com:443"),
+    });
+    expect(profile?.password).toBeUndefined();
+    expect(profile?.connections).toEqual([direct, relay("pk_other", "relay2.example.com:443")]);
+  });
+
   it("takes a password given with the new key", () => {
     const [profile] = upsertHostConnectionInProfiles({
       profiles: saved(),

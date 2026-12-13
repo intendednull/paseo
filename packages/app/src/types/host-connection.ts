@@ -344,20 +344,24 @@ export function upsertHostConnectionInProfiles(input: {
 
   const matchedProfiles = matchingIndexes.map((index) => existing[index]);
   const prev = matchedProfiles.find((daemon) => daemon.serverId === serverId) ?? matchedProfiles[0];
-  // A saved password goes only to a daemon key the user entered it for. A relay key this
-  // host has never had (a rotated key, or a forged pairing link) starts without one.
-  const keepsPassword =
-    normalizedConnection.type !== "relay" ||
-    matchedProfiles.some((daemon) =>
+  // A daemon has one key, so a host's relay connections all name the same one. A relay key
+  // this host has never had (a rotated key, or a forged pairing link) replaces every relay
+  // connection with another key and starts without the saved password: the password then
+  // only ever goes to the one key it is entered for.
+  const replacesRelayKey =
+    normalizedConnection.type === "relay" &&
+    !matchedProfiles.some((daemon) =>
       daemon.connections.some(
         (connection) =>
           connection.type === "relay" &&
           connection.daemonPublicKeyB64 === normalizedConnection.daemonPublicKeyB64,
       ),
     );
-  const nextPassword = password || (keepsPassword ? prev.password : undefined);
+  const nextPassword = password || (replacesRelayKey ? undefined : prev.password);
   const nextConnections = upsertHostConnectionById(
-    matchedProfiles.flatMap((daemon) => daemon.connections),
+    matchedProfiles
+      .flatMap((daemon) => daemon.connections)
+      .filter((connection) => !replacesRelayKey || connection.type !== "relay"),
     normalizedConnection,
   );
   const nextLifecycle = prev.lifecycle;

@@ -610,8 +610,11 @@ function createDefaultDeps(
       if (connection.type === "routed") {
         const origin = resolveOrigin(connection.originServerId);
         if (!origin) throw new Error(`Origin host ${connection.originServerId} is unavailable`);
+        // The destination admits a routed session under the origin's own link, and the origin
+        // reads everything sent through it, so the host's saved password never goes this way.
+        const { password: _savedPassword, ...routedBase } = base;
         return new DaemonClient({
-          ...base,
+          ...routedBase,
           url: "ws://routed-host/ws",
           transportFactory: createHostChannelTransport(origin, host.serverId, clientId, null),
         });

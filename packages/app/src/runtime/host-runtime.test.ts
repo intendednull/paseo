@@ -5511,8 +5511,24 @@ describe("HostRuntimeStore", () => {
     // So does the pairing modal, whose probe a forged daemon can admit without a password.
     await store.beginLinkPairing().submit(offer("pk_forged_again"));
     expect(passwordOf()).toBeUndefined();
+
+    // A forged key through another relay replaces the saved key instead of sitting next to it,
+    // so a password entered afterwards never also goes to a key it wasn't entered for.
+    await store.importConnectionLink(offer("pk_real"), "openProject");
+    await store.setHostPassword("srv_saved", "saved-password");
+    await store.importConnectionLink(offer("pk_forged", "relay2.example.com:443"), "openProject");
+    expect(passwordOf()).toBeUndefined();
+    const relayKeys = store
+      .getHosts()
+      .find((host) => host.serverId === "srv_saved")
+      ?.connections.map((connection) =>
+        connection.type === "relay" ? connection.daemonPublicKeyB64 : connection.type,
+      );
+    expect(relayKeys).toEqual(["pk_forged"]);
     expect(requests.map((request) => request.kind)).toEqual([
       "newHost",
+      "changedConnection",
+      "changedConnection",
       "changedConnection",
       "changedConnection",
       "changedConnection",
