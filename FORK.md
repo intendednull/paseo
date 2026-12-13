@@ -125,6 +125,10 @@ The commit trailers are authoritative; this is the summary.
 | fix(server): only a finish wake that woke the host uses up the absence     | upstream wakes offline connected hosts before routing work            |
 | feat(server): notify the operator from agents and plugins                  | upstream ships operator notifications over client connections         |
 | feat(app): Android "stay connected" alerts without Firebase                | upstream's Android app gets alerts without Firebase                   |
+| fix(server): every password check shares the bounded queue                 | upstream bounds every daemon password check, not only the hello       |
+| fix(server): accept the local credential only from local peers             | upstream ties the local credential to local transports                |
+| fix(client): keep reconnecting after an endpoint security close            | upstream stops treating unauthenticated handshake failures as final   |
+| fix(app): a pairing link with a new daemon key drops the saved password    | upstream binds saved host credentials to the daemon key               |
 
 ## Branches
 

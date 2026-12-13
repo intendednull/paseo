@@ -22,7 +22,7 @@ npm run typecheck --workspace=@getpaseo/server --workspace=@getpaseo/client --wo
   src/server/agent/agent-compact.test.ts src/server/agent/idle-compaction \
   src/server/agent/providers/claude/runtime-safety.test.ts \
   src/server/agent/providers/claude/agent.background-subagent.test.ts \
-  src/server/auth.test.ts src/server/relay-transport.test.ts \
+  src/server/auth.test.ts src/server/bootstrap-auth.test.ts src/server/relay-transport.test.ts \
   src/server/agent/agent-messages src/server/agent/mcp-server.test.ts \
   src/server/agent/agent-run-state.test.ts src/server/agent/runtime-mcp-config.test.ts \
   src/server/agent/provider-registry-wrap.test.ts \
@@ -44,10 +44,12 @@ npm run typecheck --workspace=@getpaseo/server --workspace=@getpaseo/client --wo
   src/server/websocket-server.terminal-notifications.test.ts)
 (cd packages/server && npx vitest run \
   src/server/agent/agent-manager.test.ts -t "collected resumes it")
+(cd packages/server && npx vitest run \
+  src/server/daemon-e2e/relay-transport.e2e.test.ts -t "local credential|refuses a relay client without")
 (cd packages/cli && npx vitest run src/commands/permit)
 (cd plugins && npx vitest run voice-transcript)
 (cd packages/client && npx vitest run \
-  src/daemon-client.test.ts -t "streamFile|readFile|reconnect backoff|backs off normally|advertises no wait|resetHostLinks")
+  src/daemon-client.test.ts -t "streamFile|readFile|reconnect backoff|backs off normally|advertises no wait|resetHostLinks|endpoint security|forged e2ee_ready|protected-capable daemon")
 (cd packages/app && npx vitest run --project unit \
   src/utils/workspace-agent-activity.test.ts src/plugins/client-state/snapshots.test.ts \
   src/components/sidebar src/components/sidebar-workspace-list.test.tsx \
