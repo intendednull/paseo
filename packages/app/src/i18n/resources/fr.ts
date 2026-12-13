@@ -1932,7 +1932,7 @@ export const fr: TranslationResources = {
       description:
         "Cet hôte pourra exécuter du code dans cette app et accéder à vos autres hôtes connectés. Ne vous connectez que si vous le reconnaissez.",
       descriptionChanged:
-        "Ce lien modifie la façon dont vous vous connectez à cet hôte. L’hôte pourra exécuter du code dans cette app et accéder à vos autres hôtes connectés. Ne vous connectez que si vous le reconnaissez.",
+        "Ce lien modifie la façon dont vous vous connectez à cet hôte. L’hôte pourra exécuter du code dans cette app et accéder à vos autres hôtes connectés. Ne vous connectez que si vous le reconnaissez. Si sa clé a changé, vous devrez saisir à nouveau son mot de passe.",
       hostLabel: "Hôte",
       fingerprintLabel: "Empreinte de la clé",
       relayLabel: "Relais",

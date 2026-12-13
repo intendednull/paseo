@@ -1914,7 +1914,7 @@ export const en = {
       description:
         "This host will be able to run code in this app and reach your other connected hosts. Only connect if you recognize it.",
       descriptionChanged:
-        "This link changes how you connect to this host. The host will be able to run code in this app and reach your other connected hosts. Only connect if you recognize it.",
+        "This link changes how you connect to this host. The host will be able to run code in this app and reach your other connected hosts. Only connect if you recognize it. If its key changed, you will need to enter its password again.",
       hostLabel: "Host",
       fingerprintLabel: "Key fingerprint",
       relayLabel: "Relay",

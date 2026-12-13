@@ -5487,6 +5487,40 @@ describe("HostRuntimeStore", () => {
     store.syncHosts([]);
   });
 
+  it("forgets the saved password when a pairing link brings a key the host never had", async () => {
+    const store = createPairingStore();
+    const requests = answerHostConfirmations(store, true);
+    const offer = (daemonPublicKeyB64: string, endpoint = "relay.example.com:443") =>
+      encodeOfferUrl(makeOffer({ serverId: "srv_saved", daemonPublicKeyB64, relay: { endpoint } }));
+    const passwordOf = () =>
+      store.getHosts().find((host) => host.serverId === "srv_saved")?.password;
+
+    await store.importConnectionLink(offer("pk_real"), "openProject");
+    await store.setHostPassword("srv_saved", "saved-password");
+    expect(passwordOf()).toBe("saved-password");
+
+    // The same key through another relay keeps it.
+    await store.importConnectionLink(offer("pk_real", "relay2.example.com:443"), "openProject");
+    expect(passwordOf()).toBe("saved-password");
+
+    // A deep link that swaps in another key loses it, so the app never sends it there.
+    await store.importConnectionLink(offer("pk_forged"), "openProject");
+    expect(passwordOf()).toBeUndefined();
+
+    await store.setHostPassword("srv_saved", "saved-password");
+    // So does the pairing modal, whose probe a forged daemon can admit without a password.
+    await store.beginLinkPairing().submit(offer("pk_forged_again"));
+    expect(passwordOf()).toBeUndefined();
+    expect(requests.map((request) => request.kind)).toEqual([
+      "newHost",
+      "changedConnection",
+      "changedConnection",
+      "changedConnection",
+    ]);
+
+    store.syncHosts([]);
+  });
+
   it("keeps a strict offer's security pin through both pairing paths and a reload", async () => {
     const storage = createMemoryHostRuntimeStorage();
     const store = createPairingStore({ storage });

@@ -1933,7 +1933,7 @@ export const es: TranslationResources = {
       description:
         "Este host podrá ejecutar código en esta app y acceder a tus otros hosts conectados. Conéctate solo si lo reconoces.",
       descriptionChanged:
-        "Este enlace cambia cómo te conectas a este host. El host podrá ejecutar código en esta app y acceder a tus otros hosts conectados. Conéctate solo si lo reconoces.",
+        "Este enlace cambia cómo te conectas a este host. El host podrá ejecutar código en esta app y acceder a tus otros hosts conectados. Conéctate solo si lo reconoces. Si su clave cambió, tendrás que volver a introducir su contraseña.",
       hostLabel: "Host",
       fingerprintLabel: "Huella de la clave",
       relayLabel: "Relay",

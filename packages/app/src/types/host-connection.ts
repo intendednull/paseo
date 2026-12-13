@@ -278,7 +278,7 @@ function hasProfileChanged(input: {
   return (
     input.matchingCount > 1 ||
     previous.serverId !== input.serverId ||
-    (input.password !== undefined && input.password !== previous.password) ||
+    input.password !== previous.password ||
     input.createdAt !== previous.createdAt ||
     input.label !== previous.label ||
     input.preferredConnectionId !== previous.preferredConnectionId ||
@@ -344,6 +344,18 @@ export function upsertHostConnectionInProfiles(input: {
 
   const matchedProfiles = matchingIndexes.map((index) => existing[index]);
   const prev = matchedProfiles.find((daemon) => daemon.serverId === serverId) ?? matchedProfiles[0];
+  // A saved password goes only to a daemon key the user entered it for. A relay key this
+  // host has never had (a rotated key, or a forged pairing link) starts without one.
+  const keepsPassword =
+    normalizedConnection.type !== "relay" ||
+    matchedProfiles.some((daemon) =>
+      daemon.connections.some(
+        (connection) =>
+          connection.type === "relay" &&
+          connection.daemonPublicKeyB64 === normalizedConnection.daemonPublicKeyB64,
+      ),
+    );
+  const nextPassword = password || (keepsPassword ? prev.password : undefined);
   const nextConnections = upsertHostConnectionById(
     matchedProfiles.flatMap((daemon) => daemon.connections),
     normalizedConnection,
@@ -363,7 +375,7 @@ export function upsertHostConnectionInProfiles(input: {
     matchingCount: matchingIndexes.length,
     previous: prev,
     serverId,
-    password,
+    password: nextPassword,
     createdAt: nextCreatedAt,
     label: nextLabel,
     preferredConnectionId: nextPreferredConnectionId,
@@ -375,9 +387,10 @@ export function upsertHostConnectionInProfiles(input: {
     return existing;
   }
 
+  const { password: _previousPassword, ...prevWithoutPassword } = prev;
   const nextProfile: HostProfile = {
-    ...prev,
-    ...(password ? { password } : {}),
+    ...prevWithoutPassword,
+    ...(nextPassword ? { password: nextPassword } : {}),
     serverId,
     label: nextLabel,
     lifecycle: nextLifecycle,

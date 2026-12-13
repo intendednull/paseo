@@ -1918,7 +1918,7 @@ export const ptBR: TranslationResources = {
       description:
         "Este host poderá executar código neste app e acessar seus outros hosts conectados. Conecte apenas se você o reconhecer.",
       descriptionChanged:
-        "Este link muda como você se conecta a este host. O host poderá executar código neste app e acessar seus outros hosts conectados. Conecte apenas se você o reconhecer.",
+        "Este link muda como você se conecta a este host. O host poderá executar código neste app e acessar seus outros hosts conectados. Conecte apenas se você o reconhecer. Se a chave dele mudou, você precisará digitar a senha novamente.",
       hostLabel: "Host",
       fingerprintLabel: "Impressão da chave",
       relayLabel: "Relay",

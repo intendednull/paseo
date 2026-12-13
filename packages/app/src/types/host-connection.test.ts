@@ -392,6 +392,54 @@ describe("upsertHostConnectionInProfiles", () => {
   });
 });
 
+describe("saved password and the relay daemon key", () => {
+  const relay = (daemonPublicKeyB64: string, relayEndpoint = "relay.example.com:443") =>
+    ({
+      id: `relay:wss:${relayEndpoint}`,
+      type: "relay",
+      relayEndpoint,
+      useTls: true,
+      daemonPublicKeyB64,
+    }) satisfies HostConnection;
+  const saved = (): HostProfile[] =>
+    upsertHostConnectionInProfiles({
+      profiles: [],
+      serverId: "srv_a",
+      connection: relay("pk_real"),
+      password: "saved-password",
+      now: "2026-01-01T00:00:00.000Z",
+    });
+
+  it("is kept when a relay connection to the same key changes", () => {
+    const [profile] = upsertHostConnectionInProfiles({
+      profiles: saved(),
+      serverId: "srv_a",
+      connection: relay("pk_real", "relay2.example.com:443"),
+    });
+    expect(profile?.password).toBe("saved-password");
+  });
+
+  it("is dropped when a relay connection brings a key the host never had", () => {
+    const [profile] = upsertHostConnectionInProfiles({
+      profiles: saved(),
+      serverId: "srv_a",
+      connection: relay("pk_other"),
+    });
+    expect(profile?.password).toBeUndefined();
+    expect(profile?.connections).toEqual([relay("pk_other")]);
+  });
+
+  it("takes a password given with the new key", () => {
+    const [profile] = upsertHostConnectionInProfiles({
+      profiles: saved(),
+      serverId: "srv_a",
+      connection: relay("pk_other"),
+      password: "new-password",
+    });
+    expect(profile?.password).toBe("new-password");
+  });
+});
+
 describe("relay endpoint security pin", () => {
   const pinned: HostConnection = {
     id: "relay:wss:relay.example.com:443",
