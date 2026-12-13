@@ -7,6 +7,7 @@ import type { AddressInfo } from "node:net";
 import express from "express";
 
 import {
+  type BearerAuthRejectContext,
   checkBearerToken,
   createRequireBearerMiddleware,
   extractHttpBearerToken,
@@ -214,6 +215,26 @@ describe("HTTP bearer middleware", () => {
         headers: { authorization: "Bearer local-credential-token" },
       });
       expect(response.status).toBe(200);
+    } finally {
+      await http.close();
+    }
+  });
+
+  test("reports a rejected password with the caller's address", async () => {
+    const rejections: BearerAuthRejectContext[] = [];
+    const http = await serve(
+      createRequireBearerMiddleware({ password: CORRECT_PASSWORD_HASH }, (context) =>
+        rejections.push(context),
+      ),
+    );
+    try {
+      const response = await fetch(`${http.url}/api/status`, {
+        headers: { authorization: "Bearer wrong" },
+      });
+      expect(response.status).toBe(401);
+      expect(rejections).toEqual([
+        { path: "/api/status", method: "GET", hasToken: true, remoteAddress: "127.0.0.1" },
+      ]);
     } finally {
       await http.close();
     }

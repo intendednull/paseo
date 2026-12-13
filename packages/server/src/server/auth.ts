@@ -16,6 +16,7 @@ export interface BearerAuthRejectContext {
   path: string;
   method: string;
   hasToken: boolean;
+  remoteAddress?: string;
 }
 
 interface BearerValidationInput {
@@ -120,6 +121,7 @@ export function createRequireBearerMiddleware(
             path: req.path,
             method: req.method,
             hasToken: token !== null,
+            ...(req.socket.remoteAddress ? { remoteAddress: req.socket.remoteAddress } : {}),
           });
           res.status(401).json({ error: "Unauthorized" });
           return;

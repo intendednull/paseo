@@ -2016,6 +2016,12 @@ export class VoiceAssistantWebSocketServer {
           this.closeBusyHello(ws);
           return false;
         }
+        if (resolved.rejection === "incorrect_password") {
+          pending.connectionLogger.warn(
+            { credential: message.auth?.kind },
+            "Rejected hello with an incorrect credential",
+          );
+        }
         await this.rejectHello(ws, message, resolved.rejection);
         return false;
       }
