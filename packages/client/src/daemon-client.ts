@@ -191,6 +191,7 @@ import {
   decodeMessageData,
   defaultWebSocketFactory,
   describeEndpointSecurityClose,
+  isRelayCarriedClose,
   describeTransportClose,
   describeTransportError,
   type DaemonTransport,
@@ -1928,7 +1929,10 @@ export class DaemonClient {
             clearTimeout(this.pendingGenericTransportErrorTimeout);
             this.pendingGenericTransportErrorTimeout = null;
           }
-          this.authFailureReasonValue ??= authFailureFromLegacyClose(event);
+          // A relay-carried close reason is not the daemon's verdict; see isRelayCarriedClose.
+          if (!isRelayCarriedClose(event)) {
+            this.authFailureReasonValue ??= authFailureFromLegacyClose(event);
+          }
           // An endpoint security close keeps reconnecting with backoff: the e2ee_ready
           // that caused it is unauthenticated, so anyone who can reach the relay could
           // forge one and otherwise stop this client for good. The client still never

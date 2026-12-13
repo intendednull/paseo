@@ -60,6 +60,32 @@ export function describeEndpointSecurityClose(event: unknown): string | null {
 }
 
 /**
+ * A close this transport reports came over the relay socket, or from the channel itself.
+ * Its reason is never the daemon's: the daemon's own verdicts arrive encrypted, so a
+ * reason such as "Incorrect password" here is the relay's (or anyone's who can answer
+ * at the relay) and must not be read as an authentication failure.
+ */
+export interface RelayCarriedClose {
+  code?: number;
+  reason?: string;
+  relayCarried: true;
+}
+
+function markRelayCarriedClose(event: unknown): unknown {
+  if (event instanceof Error) return event;
+  const record = (event ?? {}) as { code?: unknown; reason?: unknown };
+  return {
+    ...(typeof record.code === "number" ? { code: record.code } : {}),
+    ...(typeof record.reason === "string" ? { reason: record.reason } : {}),
+    relayCarried: true,
+  } satisfies RelayCarriedClose;
+}
+
+export function isRelayCarriedClose(event: unknown): event is RelayCarriedClose {
+  return typeof event === "object" && event !== null && "relayCarried" in event;
+}
+
+/**
  * The first session message from the daemon is `server_info`. A daemon that can
  * negotiate protected security advertises it there, so a legacy session with such
  * a daemon was downgraded in transit and must not proceed to admission.
@@ -122,7 +148,7 @@ export function createEncryptedTransport(
       return;
     }
     closed = true;
-    emitHandlers(closeHandlers, event);
+    emitHandlers(closeHandlers, markRelayCarriedClose(event));
   };
 
   const emitError = (event?: unknown) => {

@@ -19,6 +19,7 @@ export {
   createRelayE2eeTransportFactory,
   createRelayUpgradeTransportFactory,
   describeEndpointSecurityClose,
+  isRelayCarriedClose,
 } from "./daemon-client-relay-e2ee-transport.js";
 export {
   bindWsHandler,
