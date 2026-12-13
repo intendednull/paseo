@@ -131,7 +131,7 @@ import {
   extractHttpBearerToken,
   extractWsBearerProtocol,
   extractWsBearerToken,
-  isBearerTokenValidAsync,
+  checkBearerToken,
   type DaemonAuthConfig,
 } from "./auth.js";
 import { resolveSessionAdmission } from "./session-admission-auth.js";
@@ -1086,8 +1086,13 @@ export class VoiceAssistantWebSocketServer {
       const hasHeaderCredential = token !== null;
       if (password && hasHeaderCredential) {
         const requestMetadata = extractSocketRequestMetadata(request);
-        const isAuthorized = await isBearerTokenValidAsync({ password, token });
-        if (!isAuthorized) {
+        const check = await checkBearerToken({ password, token });
+        if (check === "busy") {
+          this.logger.warn({ ...requestMetadata }, "header_password_check_busy");
+          this.closeBusyHello(ws);
+          return;
+        }
+        if (check === "mismatch") {
           const reason = "Incorrect password";
           this.logger.warn(
             { ...requestMetadata, hasToken: true },

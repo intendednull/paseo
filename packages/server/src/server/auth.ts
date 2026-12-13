@@ -1,7 +1,8 @@
-import { compare, hashSync } from "bcryptjs";
+import { hashSync } from "bcryptjs";
 import { timingSafeEqual } from "node:crypto";
 import type { RequestHandler } from "express";
 import { matchesLocalCredential } from "./local-credential.js";
+import { checkDaemonPassword, type PasswordCheck } from "./password-check.js";
 
 export const DAEMON_PASSWORD_BCRYPT_COST = 12;
 
@@ -21,15 +22,20 @@ interface BearerValidationInput {
   token: string | null;
 }
 
-export async function isBearerTokenValidAsync(input: BearerValidationInput): Promise<boolean> {
+/** Checks a bearer token against the daemon password through the shared, bounded queue. */
+export async function checkBearerToken(input: BearerValidationInput): Promise<PasswordCheck> {
   if (!input.password) {
-    return true;
+    return "match";
   }
   if (input.token === null) {
-    return false;
+    return "mismatch";
   }
+  return checkDaemonPassword(input.token, input.password);
+}
 
-  return compare(input.token, input.password);
+/** `busy` counts as invalid here; callers that can answer "retry" use {@link checkBearerToken}. */
+export async function isBearerTokenValidAsync(input: BearerValidationInput): Promise<boolean> {
+  return (await checkBearerToken(input)) === "match";
 }
 
 export function hashDaemonPassword(password: string): string {
@@ -94,7 +100,13 @@ export function createRequireBearerMiddleware(
           localCredential !== undefined &&
           token !== null &&
           matchesLocalCredential(localCredential, token);
-        if (!isLocal && !(await isBearerTokenValidAsync({ password, token }))) {
+        const check = isLocal ? "match" : await checkBearerToken({ password, token });
+        if (check === "busy") {
+          res.setHeader("Retry-After", "1");
+          res.status(503).json({ error: "Daemon busy" });
+          return;
+        }
+        if (check === "mismatch") {
           onReject?.({
             path: req.path,
             method: req.method,
@@ -137,9 +149,9 @@ export async function isAgentMcpRequestAuthorized(input: {
   password: string | undefined;
   capabilityToken: string | null;
   authorizationHeader: string | undefined;
-}): Promise<boolean> {
+}): Promise<PasswordCheck> {
   if (!input.password) {
-    return true;
+    return "match";
   }
   const token = extractHttpBearerToken(input.authorizationHeader);
   if (input.capabilityToken !== null && token !== null) {
@@ -148,8 +160,8 @@ export async function isAgentMcpRequestAuthorized(input: {
     const provided = Buffer.from(token);
     const expected = Buffer.from(input.capabilityToken);
     if (provided.length === expected.length && timingSafeEqual(provided, expected)) {
-      return true;
+      return "match";
     }
   }
-  return isBearerTokenValidAsync({ password: input.password, token });
+  return checkBearerToken({ password: input.password, token });
 }

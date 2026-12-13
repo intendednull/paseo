@@ -1,9 +1,14 @@
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { once } from "node:events";
+import type { AddressInfo } from "node:net";
+import express from "express";
 
 import {
+  checkBearerToken,
+  createRequireBearerMiddleware,
   extractHttpBearerToken,
   extractWsBearerProtocol,
   extractWsBearerToken,
@@ -18,6 +23,30 @@ import {
   readLocalCredentialForTarget,
   writeLocalCredential,
 } from "./local-credential.js";
+
+const bcryptGate = vi.hoisted(() => ({ hold: null as Promise<void> | null }));
+vi.mock("bcryptjs", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("bcryptjs")>();
+  return {
+    ...actual,
+    // Lets a test hold password compares in flight so the queue stays full.
+    compare: async (...args: Parameters<typeof actual.compare>) => {
+      await bcryptGate.hold;
+      return actual.compare(...args);
+    },
+  };
+});
+
+function holdPasswordCompares(): () => void {
+  let release = () => {};
+  bcryptGate.hold = new Promise<void>((resolve) => {
+    release = () => {
+      bcryptGate.hold = null;
+      resolve();
+    };
+  });
+  return release;
+}
 
 const CORRECT_PASSWORD_HASH = "$2b$12$OLxyuuP9uLK30Uzc4wQX0O6liuU/Q1t5P2b0Ebf36mULvpVK3DRZW";
 
@@ -86,7 +115,7 @@ describe("agent MCP request authorizer", () => {
         capabilityToken: CAPABILITY_TOKEN,
         authorizationHeader: undefined,
       }),
-    ).toBe(true);
+    ).toBe("match");
   });
 
   test("accepts the injected capability token", async () => {
@@ -96,7 +125,7 @@ describe("agent MCP request authorizer", () => {
         capabilityToken: CAPABILITY_TOKEN,
         authorizationHeader: `Bearer ${CAPABILITY_TOKEN}`,
       }),
-    ).toBe(true);
+    ).toBe("match");
   });
 
   test("still accepts a valid daemon-password bearer", async () => {
@@ -106,7 +135,7 @@ describe("agent MCP request authorizer", () => {
         capabilityToken: CAPABILITY_TOKEN,
         authorizationHeader: "Bearer correct-password",
       }),
-    ).toBe(true);
+    ).toBe("match");
   });
 
   test("rejects requests presenting neither the token nor a valid password", async () => {
@@ -116,14 +145,58 @@ describe("agent MCP request authorizer", () => {
         capabilityToken: CAPABILITY_TOKEN,
         authorizationHeader: undefined,
       }),
-    ).toBe(false);
+    ).toBe("mismatch");
     expect(
       await isAgentMcpRequestAuthorized({
         password: CORRECT_PASSWORD_HASH,
         capabilityToken: CAPABILITY_TOKEN,
         authorizationHeader: "Bearer wrong-token",
       }),
-    ).toBe(false);
+    ).toBe("mismatch");
+  });
+});
+
+describe("HTTP bearer middleware", () => {
+  async function serve(
+    middleware: ReturnType<typeof createRequireBearerMiddleware>,
+  ): Promise<{ url: string; close: () => Promise<void> }> {
+    const app = express();
+    app.use(middleware);
+    app.get("/api/status", (_req, res) => {
+      res.json({ ok: true });
+    });
+    const server = app.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    const { port } = server.address() as AddressInfo;
+    return {
+      url: `http://127.0.0.1:${port}`,
+      close: () => new Promise((resolve) => server.close(() => resolve())),
+    };
+  }
+
+  test("answers 503 instead of 401 while guessers fill the password queue", async () => {
+    const http = await serve(createRequireBearerMiddleware({ password: CORRECT_PASSWORD_HASH }));
+    try {
+      // Fill the shared queue, then guess over HTTP while it is full.
+      const release = holdPasswordCompares();
+      const queued = Array.from({ length: 8 }, (_, index) =>
+        checkBearerToken({ password: CORRECT_PASSWORD_HASH, token: `queued-${index}` }),
+      );
+      const busy = await fetch(`${http.url}/api/status`, {
+        headers: { authorization: "Bearer http-guess" },
+      });
+      expect(busy.status).toBe(503);
+      expect(busy.headers.get("retry-after")).toBe("1");
+      release();
+      expect(await Promise.all(queued)).toEqual(Array(8).fill("mismatch"));
+
+      const wrong = await fetch(`${http.url}/api/status`, {
+        headers: { authorization: "Bearer http-guess" },
+      });
+      expect(wrong.status).toBe(401);
+    } finally {
+      await http.close();
+    }
   });
 });
 
@@ -200,6 +273,30 @@ describe("hello admission", () => {
     expect(await Promise.all(guesses)).toEqual([
       ...Array.from({ length: 8 }, () => ({ rejection: "incorrect_password" })),
       ...Array.from({ length: 4 }, () => ({ rejection: "busy" })),
+    ]);
+  });
+
+  test("header, HTTP and MCP password checks share the hello's bounded queue", async () => {
+    const guesses = Array.from({ length: 12 }, (_, index) =>
+      index % 2 === 0
+        ? checkBearerToken({ password: CORRECT_PASSWORD_HASH, token: `guess-${index}` })
+        : isAgentMcpRequestAuthorized({
+            password: CORRECT_PASSWORD_HASH,
+            capabilityToken: "capability-token",
+            authorizationHeader: `Bearer guess-${index}`,
+          }),
+    );
+    // A hello guess that arrives while header and HTTP guesses fill the queue is busy too.
+    expect(
+      await resolveSessionAdmission({
+        passwordHash: CORRECT_PASSWORD_HASH,
+        localCredential: null,
+        credential: { kind: "password", password: "hello-guess" },
+      }),
+    ).toEqual({ rejection: "busy" });
+    expect(await Promise.all(guesses)).toEqual([
+      ...Array.from({ length: 8 }, () => "mismatch"),
+      ...Array.from({ length: 4 }, () => "busy"),
     ]);
   });
 

@@ -7,6 +7,31 @@ import { beforeEach, describe, expect, test, vi } from "vitest";
 import { createTestPaseoDaemon } from "./test-utils/paseo-daemon.js";
 import { DaemonAuthenticationError, DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import { readLocalCredentialForTarget } from "./local-credential.js";
+import { checkDaemonPassword } from "./password-check.js";
+
+const bcryptGate = vi.hoisted(() => ({ hold: null as Promise<void> | null }));
+vi.mock("bcryptjs", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("bcryptjs")>();
+  return {
+    ...actual,
+    // Lets a test hold password compares in flight so the queue stays full.
+    compare: async (...args: Parameters<typeof actual.compare>) => {
+      await bcryptGate.hold;
+      return actual.compare(...args);
+    },
+  };
+});
+
+function holdPasswordCompares(): () => void {
+  let release = () => {};
+  bcryptGate.hold = new Promise<void>((resolve) => {
+    release = () => {
+      bcryptGate.hold = null;
+      resolve();
+    };
+  });
+  return release;
+}
 
 const originalEnv = { ...process.env };
 const CORRECT_PASSWORD_HASH = "$2b$12$OLxyuuP9uLK30Uzc4wQX0O6liuU/Q1t5P2b0Ebf36mULvpVK3DRZW";
@@ -178,6 +203,34 @@ describe("daemon bearer auth", () => {
         message: { payload: { status: "server_info" } },
       });
       ws.close();
+    } finally {
+      await daemonHandle.close();
+    }
+  });
+
+  test("closes a header-password socket as busy, not incorrect, while the password queue is full", async () => {
+    const daemonHandle = await createTestPaseoDaemon({
+      auth: { password: CORRECT_PASSWORD_HASH },
+    });
+    try {
+      const release = holdPasswordCompares();
+      const queued = Array.from({ length: 8 }, (_, index) =>
+        checkDaemonPassword(`queued-${index}`, CORRECT_PASSWORD_HASH),
+      );
+      const [response] = await Promise.all([
+        fetch(`http://127.0.0.1:${daemonHandle.port}/api/status`, {
+          headers: { authorization: "Bearer http-guess" },
+        }),
+        expectWebSocketCloses({
+          port: daemonHandle.port,
+          protocol: "paseo.bearer.header-guess",
+          code: 1013,
+          reason: "Daemon busy",
+        }),
+      ]);
+      expect(response.status).toBe(503);
+      release();
+      expect(await Promise.all(queued)).toEqual(Array(8).fill("mismatch"));
     } finally {
       await daemonHandle.close();
     }

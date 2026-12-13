@@ -1769,13 +1769,17 @@ export async function createPaseoDaemon(
       // authenticates here using the injected capability token (or a valid
       // daemon password). Without this, a password-protected daemon would be
       // wide open on its agent control plane.
-      if (
-        !(await isAgentMcpRequestAuthorized({
-          password: config.auth?.password,
-          capabilityToken: agentMcpAuthToken,
-          authorizationHeader: req.header("authorization"),
-        }))
-      ) {
+      const authorization = await isAgentMcpRequestAuthorized({
+        password: config.auth?.password,
+        capabilityToken: agentMcpAuthToken,
+        authorizationHeader: req.header("authorization"),
+      });
+      if (authorization === "busy") {
+        res.setHeader("Retry-After", "1");
+        res.status(503).json({ error: "Daemon busy" });
+        return;
+      }
+      if (authorization === "mismatch") {
         res.status(401).json({ error: "Unauthorized" });
         return;
       }
