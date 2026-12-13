@@ -10071,11 +10071,13 @@ test("reconnects to the real daemon after a forged e2ee_ready", async () => {
       const link = createRelayLink();
       if (attempts === 1) {
         // Someone holding the serverId answers first with a ready they cannot authenticate.
-        link.wire.onmessage = () => {
-          link.wire.send(
-            JSON.stringify({ type: "e2ee_ready", protected: { v: 1, message: "AAAA" } }),
-          );
-        };
+        Object.assign(link.wire, {
+          onmessage: () => {
+            link.wire.send(
+              JSON.stringify({ type: "e2ee_ready", protected: { v: 1, message: "AAAA" } }),
+            );
+          },
+        });
       } else {
         serveProtectedDaemon(link, keys, { relayProtectedSecurity: true });
       }
