@@ -24,7 +24,7 @@ import type { CreationSnapshot } from "@getpaseo/protocol/messages";
 import { CreationService } from "./creation/index.js";
 import { MessageReceipts } from "./message-receipts/index.js";
 import { WebSocket, WebSocketServer } from "ws";
-import type { IncomingMessage, Server as HTTPServer } from "http";
+import type { IncomingHttpHeaders, IncomingMessage, Server as HTTPServer } from "http";
 import { join } from "path";
 import { getHostName } from "./host-name.js";
 import { randomUUID } from "node:crypto";
@@ -132,6 +132,8 @@ import {
   extractWsBearerProtocol,
   extractWsBearerToken,
   checkBearerToken,
+  hasForwardingHeaders,
+  isLocalCredentialPeer,
   isLoopbackAddress,
   type DaemonAuthConfig,
 } from "./auth.js";
@@ -193,6 +195,8 @@ interface WebSocketConnectionIdentity {
   connectionId: string;
   transport: "direct" | "relay" | "hub";
   peer: "loopback" | "local_ipc" | "external";
+  /** A direct socket from this machine that was not forwarded; see isLocalCredentialPeer. */
+  localCredentialPeer: boolean;
   browserOrigin: boolean;
   host?: string;
   origin?: string;
@@ -2002,7 +2006,7 @@ export class VoiceAssistantWebSocketServer {
         credential: message.auth,
         passwordHash: this.passwordHash,
         localCredential: this.credentialSource?.localCredential?.() ?? null,
-        localPeer: pending.identity.transport === "direct" && pending.identity.peer !== "external",
+        localPeer: pending.identity.localCredentialPeer,
       });
       if (this.pendingConnections.get(ws) !== pending) return false;
       if ("rejection" in resolved) {
@@ -3359,6 +3363,8 @@ interface SocketRequestMetadata {
   origin?: string;
   userAgent?: string;
   remoteAddress?: string;
+  localAddress?: string;
+  forwarded?: boolean;
 }
 
 function createWebSocketConnectionIdentity(
@@ -3369,6 +3375,13 @@ function createWebSocketConnectionIdentity(
     connectionId: `conn_${randomUUID().replaceAll("-", "")}`,
     transport: metadata?.transport ?? "direct",
     peer: resolveConnectionPeer(requestMetadata, metadata),
+    localCredentialPeer:
+      metadata === undefined &&
+      isLocalCredentialPeer({
+        ...(requestMetadata.remoteAddress ? { remoteAddress: requestMetadata.remoteAddress } : {}),
+        ...(requestMetadata.localAddress ? { localAddress: requestMetadata.localAddress } : {}),
+        forwarded: requestMetadata.forwarded === true,
+      }),
     browserOrigin: requestMetadata.origin !== undefined,
     ...(requestMetadata.host ? { host: requestMetadata.host } : {}),
     ...(requestMetadata.origin ? { origin: requestMetadata.origin } : {}),
@@ -3425,6 +3438,7 @@ function extractSocketRequestMetadata(request: unknown): SocketRequestMetadata {
     url?: unknown;
     socket?: {
       remoteAddress?: unknown;
+      localAddress?: unknown;
     };
   };
 
@@ -3434,12 +3448,18 @@ function extractSocketRequestMetadata(request: unknown): SocketRequestMetadata {
     typeof record.headers?.["user-agent"] === "string" ? record.headers["user-agent"] : undefined;
   const remoteAddress =
     typeof record.socket?.remoteAddress === "string" ? record.socket.remoteAddress : undefined;
+  const localAddress =
+    typeof record.socket?.localAddress === "string" ? record.socket.localAddress : undefined;
+  const forwarded =
+    record.headers !== undefined && hasForwardingHeaders(record.headers as IncomingHttpHeaders);
 
   return {
     ...(host ? { host } : {}),
     ...(origin ? { origin } : {}),
     ...(userAgent ? { userAgent } : {}),
     ...(remoteAddress ? { remoteAddress } : {}),
+    ...(localAddress ? { localAddress } : {}),
+    ...(forwarded ? { forwarded } : {}),
   };
 }
 

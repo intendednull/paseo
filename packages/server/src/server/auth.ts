@@ -1,6 +1,7 @@
 import { hashSync } from "bcryptjs";
 import { timingSafeEqual } from "node:crypto";
 import type { RequestHandler } from "express";
+import type { IncomingHttpHeaders } from "node:http";
 import { matchesLocalCredential } from "./local-credential.js";
 import { checkDaemonPassword, type PasswordCheck } from "./password-check.js";
 
@@ -95,7 +96,12 @@ export function createRequireBearerMiddleware(
       try {
         const token = extractHttpBearerToken(req.header("authorization"));
         const localCredential =
-          req.path === "/api/status" && isLocalHttpPeer(req.socket.remoteAddress)
+          req.path === "/api/status" &&
+          isLocalCredentialPeer({
+            remoteAddress: req.socket.remoteAddress,
+            localAddress: req.socket.localAddress,
+            forwarded: hasForwardingHeaders(req.headers),
+          })
             ? auth?.localCredential?.()
             : null;
         const isLocal =
@@ -127,12 +133,31 @@ export function createRequireBearerMiddleware(
   };
 }
 
+export interface LocalCredentialPeer {
+  remoteAddress?: string;
+  localAddress?: string;
+  forwarded: boolean;
+}
+
 /**
  * The local credential proves only that the caller can read the daemon's home, so it
- * is accepted from loopback and unix-socket peers (no remote address) only.
+ * is accepted only from this machine: a unix socket or pipe (no remote address), a
+ * loopback address, or the daemon's own listen address (a non-loopback listen the CLI
+ * and desktop dial directly). A request a reverse proxy forwarded is refused even when
+ * the proxy connects over loopback; a proxy that adds no forwarding header looks local.
  */
-export function isLocalHttpPeer(remoteAddress: string | undefined): boolean {
-  return remoteAddress === undefined || isLoopbackAddress(remoteAddress);
+export function isLocalCredentialPeer(peer: LocalCredentialPeer): boolean {
+  if (peer.forwarded) return false;
+  if (peer.remoteAddress === undefined) return true;
+  return isLoopbackAddress(peer.remoteAddress) || peer.remoteAddress === peer.localAddress;
+}
+
+export function hasForwardingHeaders(headers: IncomingHttpHeaders): boolean {
+  return (
+    headers.forwarded !== undefined ||
+    headers["x-forwarded-for"] !== undefined ||
+    headers["x-real-ip"] !== undefined
+  );
 }
 
 export function isLoopbackAddress(address: string): boolean {

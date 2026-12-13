@@ -281,6 +281,37 @@ describe("daemon bearer auth", () => {
     ).rejects.toThrow();
   });
 
+  test("refuses the local credential on a socket a reverse proxy forwarded", async () => {
+    const daemonHandle = await createTestPaseoDaemon({ auth: { password: CORRECT_PASSWORD_HASH } });
+    try {
+      const token = (
+        await readFile(join(daemonHandle.paseoHome, "local-credential"), "utf8")
+      ).trim();
+      const ws = new WebSocket(`ws://127.0.0.1:${daemonHandle.port}/ws`, {
+        headers: { "x-forwarded-for": "203.0.113.7" },
+      });
+      await new Promise((resolve, reject) => {
+        ws.once("open", resolve);
+        ws.once("error", reject);
+      });
+      const closed = new Promise<{ code: number; reason: string }>((resolve) => {
+        ws.once("close", (code, reason) => resolve({ code, reason: reason.toString() }));
+      });
+      ws.send(
+        JSON.stringify({
+          type: "hello",
+          clientId: "proxied",
+          clientType: "cli",
+          protocolVersion: 1,
+          auth: { kind: "localCredential", token },
+        }),
+      );
+      await expect(closed).resolves.toEqual({ code: 4401, reason: "Incorrect password" });
+    } finally {
+      await daemonHandle.close();
+    }
+  });
+
   test("uses the per-run credential in memory after the file changes", async () => {
     const daemonHandle = await createTestPaseoDaemon({ auth: { password: CORRECT_PASSWORD_HASH } });
     try {

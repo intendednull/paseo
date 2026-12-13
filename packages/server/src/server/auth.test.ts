@@ -10,7 +10,9 @@ import {
   checkBearerToken,
   createRequireBearerMiddleware,
   extractHttpBearerToken,
-  isLocalHttpPeer,
+  hasForwardingHeaders,
+  isLocalCredentialPeer,
+  type LocalCredentialPeer,
   extractWsBearerProtocol,
   extractWsBearerToken,
   hashDaemonPassword,
@@ -217,13 +219,43 @@ describe("HTTP bearer middleware", () => {
     }
   });
 
-  test("treats only loopback and unix-socket peers as local", () => {
-    expect(isLocalHttpPeer(undefined)).toBe(true);
-    expect(isLocalHttpPeer("127.0.0.1")).toBe(true);
-    expect(isLocalHttpPeer("::ffff:127.0.0.1")).toBe(true);
-    expect(isLocalHttpPeer("::1")).toBe(true);
-    expect(isLocalHttpPeer("10.0.0.2")).toBe(false);
-    expect(isLocalHttpPeer("::ffff:192.168.1.5")).toBe(false);
+  test("refuses the local credential on /api/status when a proxy forwarded the request", async () => {
+    const http = await serve(
+      createRequireBearerMiddleware({
+        password: CORRECT_PASSWORD_HASH,
+        localCredential: () => "local-credential-token",
+      }),
+    );
+    try {
+      const response = await fetch(`${http.url}/api/status`, {
+        headers: {
+          authorization: "Bearer local-credential-token",
+          "x-forwarded-for": "203.0.113.7",
+        },
+      });
+      expect(response.status).toBe(401);
+    } finally {
+      await http.close();
+    }
+  });
+
+  test("treats unix sockets, loopback and the daemon's own address as local, unless forwarded", () => {
+    const local = (peer: Partial<LocalCredentialPeer>) =>
+      isLocalCredentialPeer({ forwarded: false, ...peer });
+    expect(local({})).toBe(true);
+    expect(local({ remoteAddress: "127.0.0.1", localAddress: "127.0.0.1" })).toBe(true);
+    expect(local({ remoteAddress: "::ffff:127.0.0.1" })).toBe(true);
+    expect(local({ remoteAddress: "::1" })).toBe(true);
+    // A non-loopback listen address the CLI and desktop dial directly.
+    expect(local({ remoteAddress: "192.168.1.5", localAddress: "192.168.1.5" })).toBe(true);
+    expect(local({ remoteAddress: "10.0.0.2", localAddress: "10.0.0.1" })).toBe(false);
+    expect(local({ remoteAddress: "::ffff:192.168.1.5", localAddress: "::ffff:192.168.1.9" })).toBe(
+      false,
+    );
+    expect(local({ remoteAddress: "127.0.0.1", forwarded: true })).toBe(false);
+    expect(hasForwardingHeaders({ "x-forwarded-for": "203.0.113.7" })).toBe(true);
+    expect(hasForwardingHeaders({ forwarded: "for=203.0.113.7" })).toBe(true);
+    expect(hasForwardingHeaders({ host: "localhost:6767" })).toBe(false);
   });
 });
 
