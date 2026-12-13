@@ -129,6 +129,10 @@ The commit trailers are authoritative; this is the summary.
 | fix(server): accept the local credential only from local peers             | upstream ties the local credential to local transports                |
 | fix(client): keep reconnecting after an endpoint security close            | upstream stops treating unauthenticated handshake failures as final   |
 | fix(app): a pairing link with a new daemon key drops the saved password    | upstream binds saved host credentials to the daemon key               |
+| fix(app): one relay key per host; no password over routed links            | upstream binds saved host credentials to the daemon key               |
+| fix(client): a relay close reason is never a password verdict              | upstream stops reading relay close reasons as auth failures           |
+| fix(server): the local credential works from this machine, not a proxy     | upstream ties the local credential to local transports                |
+| fix(server): log rejected passwords with where they came from              | upstream logs rejected daemon credentials with their source           |
 
 ## Branches
 
