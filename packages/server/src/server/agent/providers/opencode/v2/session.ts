@@ -604,6 +604,7 @@ export class OpenCodeV2Session implements AgentSession {
     return latest;
   }
   private async checkRemoteRuntimeSafe(options?: {
+    forCompaction?: boolean;
     checkRunningCompaction?: boolean;
   }): Promise<boolean> {
     const request = { signal: AbortSignal.timeout(10_000) };
@@ -622,7 +623,7 @@ export class OpenCodeV2Session implements AgentSession {
         this.client.session.form.list({ sessionID: info.id }, request),
       ]);
       if (perms.length > 0 || forms.length > 0) return false;
-      directories.add(info.location.directory);
+      if (!options?.forCompaction) directories.add(info.location.directory);
       let cursor: string | undefined;
       do {
         const page = await this.client.session.list(
@@ -677,9 +678,10 @@ export class OpenCodeV2Session implements AgentSession {
       if (baselineSeq === null) {
         throw new AgentCompactionAdmitError("OpenCode session log probe failed before compaction");
       }
-      const remoteSafe = await this.checkRemoteRuntimeSafe({ checkRunningCompaction: true }).catch(
-        () => false,
-      );
+      const remoteSafe = await this.checkRemoteRuntimeSafe({
+        forCompaction: true,
+        checkRunningCompaction: true,
+      }).catch(() => false);
       if (!remoteSafe || this.refreshTimer !== null) {
         throw new AgentCompactionAdmitError("OpenCode remote runtime reported active work");
       }
@@ -949,6 +951,13 @@ export class OpenCodeV2Session implements AgentSession {
       consumeAbort.dispose();
     }
   }
+  async canCompact(): Promise<boolean> {
+    if (!this.isLocallySafeForCompaction()) return false;
+    // Compaction queues an inbox operation on the existing server. A running shell
+    // keeps its server lease, while concurrent executions still block admission.
+    return this.checkRemoteRuntimeSafe({ forCompaction: true });
+  }
+
   async canStopRuntime(): Promise<boolean> {
     if (!this.isLocallySafeForCompaction()) return false;
     return this.checkRemoteRuntimeSafe();

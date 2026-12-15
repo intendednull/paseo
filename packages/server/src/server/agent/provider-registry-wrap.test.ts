@@ -145,6 +145,11 @@ class FakeSession implements AgentSession {
 
   readonly supportsCompactionInstructions = true;
 
+  async canCompact() {
+    this.recordedCalls.push("canCompact");
+    return true;
+  }
+
   supportsCompaction() {
     this.recordedCalls.push("supportsCompaction");
     return true;
@@ -207,6 +212,7 @@ describe("wrapSessionProvider", () => {
 
     await wrapped.steerActiveTurn?.("follow-up", { expectedTurnId: "turn-1" });
     expect(wrapped.supportsCompaction?.()).toBe(true);
+    expect(await wrapped.canCompact?.()).toBe(true);
     expect(wrapped.supportsCompactionInstructions).toBe(true);
     expect(wrapped.isCompactionQuarantined?.()).toBe(false);
     await wrapped.listCommands?.();
@@ -225,6 +231,7 @@ describe("wrapSessionProvider", () => {
     expect(session.recordedCalls).toEqual([
       "steerActiveTurn",
       "supportsCompaction",
+      "canCompact",
       "isCompactionQuarantined",
       "listCommands",
       "setModel",
@@ -268,10 +275,12 @@ describe("wrapSessionProvider", () => {
     const session: AgentSession = new FakeSession();
     session.steerActiveTurn = undefined;
     session.supportsCompaction = undefined;
+    session.canCompact = undefined;
     session.isCompactionQuarantined = undefined;
     const wrapped = wrapSessionProvider("custom-claude", session);
     expect(wrapped.steerActiveTurn).toBeUndefined();
     expect(wrapped.supportsCompaction).toBeUndefined();
+    expect(wrapped.canCompact).toBeUndefined();
     expect(wrapped.isCompactionQuarantined).toBeUndefined();
   });
 });

@@ -2982,7 +2982,7 @@ class ClaudeAgentSession implements AgentSession {
   private assertAdmittedForCompaction(admitBeforeDispatch: () => boolean, message: string): void {
     let admitted = false;
     try {
-      admitted = this.isRuntimeSafeSync() && admitBeforeDispatch() === true;
+      admitted = this.isCompactionIdleSync() && admitBeforeDispatch() === true;
     } catch {
       admitted = false;
     }
@@ -3039,7 +3039,7 @@ class ClaudeAgentSession implements AgentSession {
         admitBeforeDispatch,
         "Claude session is no longer idle for compaction",
       );
-      await this.ensureQuery();
+      await this.ensureQuery(this.currentMode, { preserveBackgroundWork: true });
       alreadyEnsuredQuery = true;
       // Final synchronous check inline in startTurn after its last await: zero microtask
       // gap before mutating foreground state or calling this.input.push(sdkMessage).
@@ -3657,7 +3657,7 @@ class ClaudeAgentSession implements AgentSession {
     return true;
   }
 
-  private isRuntimeSafeSync(): boolean {
+  private isCompactionIdleSync(): boolean {
     return (
       !this.closed &&
       !this.compacting &&
@@ -3667,13 +3667,16 @@ class ClaudeAgentSession implements AgentSession {
       !this.mainTurnInFlight &&
       this.unstartedMessages.size === 0 &&
       this.pendingPermissions.size === 0 &&
-      this.processingSdkMessages === 0 &&
-      this.runtimeSafety.canStopRuntime()
+      this.processingSdkMessages === 0
     );
   }
 
+  async canCompact(): Promise<boolean> {
+    return this.isCompactionIdleSync();
+  }
+
   async canStopRuntime(): Promise<boolean> {
-    return this.isRuntimeSafeSync();
+    return this.isCompactionIdleSync() && this.runtimeSafety.canStopRuntime();
   }
 
   async close(): Promise<void> {
@@ -4280,7 +4283,10 @@ class ClaudeAgentSession implements AgentSession {
     }
   }
 
-  private async ensureQuery(launchMode: PermissionMode = this.currentMode): Promise<Query> {
+  private async ensureQuery(
+    launchMode: PermissionMode = this.currentMode,
+    queryOptions?: { preserveBackgroundWork: boolean },
+  ): Promise<Query> {
     await this.ensureHistoryReady();
     for (;;) {
       if (this.closed) {
@@ -4392,6 +4398,11 @@ class ClaudeAgentSession implements AgentSession {
     skipExternalMcp?: { version?: string },
   ): Promise<Query> {
     if (this.queryRestartNeeded && this.query) {
+      if (queryOptions?.preserveBackgroundWork && !this.runtimeSafety.canStopRuntime()) {
+        throw new AgentCompactionAdmitError(
+          "Claude cannot compact with pending launch settings while its current process may still own background work",
+        );
+      }
       await this.retireQuery();
     }
 
@@ -6089,22 +6100,22 @@ class ClaudeAgentSession implements AgentSession {
     if (isSyntheticUserEntry(message)) {
       return;
     }
-    if (this.compacting) {
-      this.compacting = false;
-      return;
-    }
     const messageId =
       typeof message.uuid === "string" && message.uuid.length > 0 ? message.uuid : undefined;
     if (messageId && this.emittedUserMessageIds.has(messageId)) {
       return;
     }
-    this.rememberUserMessageId(messageId);
-    this.rememberEmittedUserMessageId(messageId);
     const content = message.message?.content;
     const taskNotificationItem = mapTaskNotificationUserContentToToolCall({
       content,
       messageId,
     });
+    if (this.compacting && !taskNotificationItem) {
+      this.compacting = false;
+      return;
+    }
+    this.rememberUserMessageId(messageId);
+    this.rememberEmittedUserMessageId(messageId);
     if (taskNotificationItem) {
       this.appendUserTaskNotificationEvent(taskNotificationItem, events);
       return;

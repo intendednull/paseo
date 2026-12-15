@@ -4031,13 +4031,10 @@ export class CodexAppServerAgentSession implements AgentSession {
     sawCompactionStarted: boolean;
     sawCompactionCompleted: boolean;
     sawLoadingItem: boolean;
-    timedOut: boolean;
-    tearingDown: boolean;
     postCompactionUsage: AgentUsage | undefined;
     timer: ReturnType<typeof setTimeout> | null;
   } | null = null;
-  // Set when uncorrelated compaction ambiguity cannot be cleared by process teardown;
-  // blocks all normal turns (with AgentTurnBusyError), steering, compaction, and stopping.
+  // Blocks new work after a compaction timeout until the original turn is identified and settles.
   private compactionQuarantined = false;
   private connectionState: "disconnected" | "history-ready" | "connected" = "disconnected";
   private connectionPromise: Promise<void> | null = null;
@@ -5227,53 +5224,20 @@ export class CodexAppServerAgentSession implements AgentSession {
     }
   }
 
-  private async terminateAmbiguousCompaction(
+  private quarantineAmbiguousCompaction(
     compaction: NonNullable<CodexAppServerAgentSession["activeCompaction"]>,
-    errorMessage: string,
-  ): Promise<void> {
-    if (this.activeCompaction !== compaction || compaction.tearingDown) {
-      return;
-    }
-    compaction.tearingDown = true;
+    error: string,
+  ): void {
+    // Keep the app server and notification stream alive. Killing it here would
+    // also kill terminals on the root thread and its children.
+    this.compactionQuarantined = true;
     this.clearActiveCompactionTimer(compaction);
     this.pendingForegroundTurnIdentification?.resolve(null);
     this.pendingForegroundTurnIdentification = null;
-    // Quarantine immediately while teardown kills the app-server process so no
-    // normal turn can slip through. Only clear quarantine if process exit succeeds.
-    if (!this.closed) {
-      this.compactionQuarantined = true;
-    }
-    let disposedCleanly = false;
-    try {
-      await this.disposeClient();
-      disposedCleanly = true;
-    } catch (disposeError) {
-      this.logger.warn(
-        { err: disposeError, agentId: this.agentId, threadId: compaction.threadId },
-        "Failed to terminate Codex app-server after ambiguous compaction; keeping session quarantined",
-      );
-    }
-    if (this.activeCompaction === compaction) {
-      this.activeCompaction = null;
-    }
-    if (disposedCleanly) {
-      this.compactionQuarantined = false;
-    }
-    if (compaction.sawLoadingItem && !compaction.sawCompactionCompleted) {
-      this.emitEvent({
-        type: "timeline",
-        provider: CODEX_PROVIDER,
-        item: { type: "compaction", status: "completed" },
-        turnId: compaction.foregroundTurnId,
-      });
-    }
-    this.activeForegroundTurnId = null;
-    this.activeClientMessageId = null;
-    this.currentTurnId = null;
     this.emitEvent({
       type: "turn_failed",
       provider: CODEX_PROVIDER,
-      error: errorMessage,
+      error: `${error}; waiting for Codex to confirm the compaction turn before accepting another prompt`,
       turnId: compaction.foregroundTurnId,
     });
   }
@@ -5281,11 +5245,10 @@ export class CodexAppServerAgentSession implements AgentSession {
   private handleCompactionTimeout(
     compaction: NonNullable<CodexAppServerAgentSession["activeCompaction"]>,
   ): void {
-    if (this.activeCompaction !== compaction || compaction.tearingDown) {
+    if (this.activeCompaction !== compaction || this.compactionQuarantined) {
       return;
     }
     compaction.timer = null;
-    compaction.timedOut = true;
     if (compaction.nativeTurnId !== null) {
       // The provider acknowledged the compaction turn via turn/started. Do not release
       // the foreground run slot while Codex may still be compacting; keep waiting for
@@ -5301,7 +5264,7 @@ export class CodexAppServerAgentSession implements AgentSession {
       );
       return;
     }
-    void this.terminateAmbiguousCompaction(
+    this.quarantineAmbiguousCompaction(
       compaction,
       "Codex compaction timed out before turn/started",
     );
@@ -5311,13 +5274,14 @@ export class CodexAppServerAgentSession implements AgentSession {
     compaction: NonNullable<CodexAppServerAgentSession["activeCompaction"]>,
     error: unknown,
   ): void {
-    if (this.activeCompaction !== compaction || compaction.tearingDown) {
+    if (this.activeCompaction !== compaction) {
       return;
     }
     const message = error instanceof Error ? error.message : "Codex thread/compact/start failed";
     if (error instanceof CodexAppServerRpcError) {
       this.clearActiveCompactionTimer(compaction);
       this.activeCompaction = null;
+      this.compactionQuarantined = false;
       this.activeForegroundTurnId = null;
       this.activeClientMessageId = null;
       this.currentTurnId = null;
@@ -5331,6 +5295,7 @@ export class CodexAppServerAgentSession implements AgentSession {
       });
       return;
     }
+    if (this.compactionQuarantined) return;
     if (compaction.nativeTurnId !== null) {
       this.logger.warn(
         {
@@ -5343,7 +5308,7 @@ export class CodexAppServerAgentSession implements AgentSession {
       );
       return;
     }
-    void this.terminateAmbiguousCompaction(compaction, message);
+    this.quarantineAmbiguousCompaction(compaction, message);
   }
 
   private armAndDispatchCompaction(client: CodexAppServerClient, threadId: string): string {
@@ -5358,8 +5323,6 @@ export class CodexAppServerAgentSession implements AgentSession {
       sawCompactionStarted: false,
       sawCompactionCompleted: false,
       sawLoadingItem: false,
-      timedOut: false,
-      tearingDown: false,
       postCompactionUsage: undefined,
       timer: null,
     };
@@ -5386,31 +5349,13 @@ export class CodexAppServerAgentSession implements AgentSession {
       void rpcPromise.catch((error: unknown) => {
         this.handleCompactionRpcFailure(compaction, error);
       });
-      return turnId;
     } catch (error) {
-      if (this.activeCompaction === compaction) {
-        this.clearActiveCompactionTimer(compaction);
-        this.activeCompaction = null;
-        this.activeForegroundTurnId = null;
-        this.activeClientMessageId = null;
-        this.currentTurnId = null;
-        this.pendingForegroundTurnIdentification?.resolve(null);
-        this.pendingForegroundTurnIdentification = null;
-        if (
-          !(error instanceof CodexAppServerRpcError) &&
-          !this.closed &&
-          this.connectionState === "connected"
-        ) {
-          this.compactionQuarantined = true;
-        }
-      }
-      throw error;
+      queueMicrotask(() => this.handleCompactionRpcFailure(compaction, error));
     }
+    return turnId;
   }
 
   private async verifyCompactionRemotePreconditions(): Promise<boolean> {
-    const terminalsClear = await this.areBackgroundTerminalsClear().catch(() => false);
-    if (!terminalsClear) return false;
     const threadIdle = await this.isRootThreadIdleForCompaction();
     if (!threadIdle) return false;
     return this.isGoalInactiveForCompaction();
@@ -6308,6 +6253,7 @@ export class CodexAppServerAgentSession implements AgentSession {
     if (compaction) {
       this.clearActiveCompactionTimer(compaction);
       this.activeCompaction = null;
+      this.compactionQuarantined = false;
     }
     this.activeForegroundTurnId = null;
     this.activeClientMessageId = null;
@@ -6577,6 +6523,10 @@ export class CodexAppServerAgentSession implements AgentSession {
     return !this.client.hasPendingRequests();
   }
 
+  async canCompact(): Promise<boolean> {
+    return this.isCompactionLocallySafeSync();
+  }
+
   async canStopRuntime(): Promise<boolean> {
     // A history session released its app-server once it read the thread, so nothing runs.
     if (this.connectionState === "history-ready") return true;
@@ -6761,9 +6711,7 @@ export class CodexAppServerAgentSession implements AgentSession {
     this.runningShellTurnIds.clear();
     if (this.activeCompaction) {
       this.clearActiveCompactionTimer(this.activeCompaction);
-      if (!this.activeCompaction.tearingDown) {
-        this.activeCompaction = null;
-      }
+      this.activeCompaction = null;
     }
     const client = this.client;
     this.connectionState = "disconnected";
@@ -8073,6 +8021,7 @@ export class CodexAppServerAgentSession implements AgentSession {
     }
     this.clearActiveCompactionTimer(compaction);
     this.activeCompaction = null;
+    this.compactionQuarantined = false;
     if (parsed.status !== "interrupted" && this.currentTurnId) {
       this.terminalProcessIdsByTurnId.delete(this.currentTurnId);
     }
@@ -8123,8 +8072,6 @@ export class CodexAppServerAgentSession implements AgentSession {
     this.currentTurnId = null;
     this.pendingForegroundTurnIdentification?.resolve(null);
     this.pendingForegroundTurnIdentification = null;
-    this.pendingSubAgentNotificationsByThreadId.clear();
-    this.resetTurnTrackingState();
   }
 
   private closePendingRootCompactionsWithoutConfirm(): void {

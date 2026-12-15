@@ -935,6 +935,8 @@ export interface AgentSession {
    * background task that reports back when it ends. Recurring triggers do not count.
    */
   hasPendingWakeup?(): boolean;
+  /** Whether compaction may run in the live session. Defaults to the runtime release probe. */
+  canCompact?(): Promise<boolean>;
   /** Release live runtime resources without archiving or deleting the durable native session. */
   close(): Promise<void>;
   /**

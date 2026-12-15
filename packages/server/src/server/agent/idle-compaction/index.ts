@@ -92,7 +92,7 @@ export interface IdleCompactionCandidate {
   hasLiveDescendant?(): boolean;
   supportsCompaction?(): Promise<boolean> | boolean;
   readonly supportsCompactionInstructions?: boolean;
-  canStopRuntime?(): Promise<boolean>;
+  canCompact?(): Promise<boolean>;
   compactIfEligible(
     revalidate: () => boolean,
     options?: { instructions?: string },
@@ -298,11 +298,11 @@ export function createIdleCompaction(options: Options) {
     isCurrent: () => boolean,
   ): Promise<boolean> {
     // Fail closed: the target runtime must expose a safety probe.
-    if (typeof runtime.canStopRuntime !== "function") {
+    if (typeof runtime.canCompact !== "function") {
       return false;
     }
     const allowed = await withTimeout(
-      runtime.canStopRuntime(),
+      runtime.canCompact(),
       PROBE_TIMEOUT_MS,
       `Runtime safety probe timed out for ${runtime.agentId}`,
     ).then(
