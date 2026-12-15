@@ -2263,8 +2263,8 @@ export class AgentManager {
         this.agents.get(agent.id) === agent &&
         agent.updatedAt === updatedAt &&
         !this.collectingRuntimes.has(agent.id) &&
-        !this.hasRunningBackgroundWork(agent.id) &&
         this.runtimeHasNoPendingWork(agent, {
+          forCompaction: true,
           allowRunToken:
             this.compactionAdmitRun?.agentId === agent.id
               ? this.compactionAdmitRun.token
@@ -2282,7 +2282,7 @@ export class AgentManager {
         hasLiveDescendant: () => this.findLiveDescendantBlockerSync(agent) !== null,
         supportsCompaction: agent.session.supportsCompaction?.bind(agent.session),
         supportsCompactionInstructions: agent.session.supportsCompactionInstructions === true,
-        canStopRuntime: agent.session.canStopRuntime?.bind(agent.session),
+        canCompact: (agent.session.canCompact ?? agent.session.canStopRuntime)?.bind(agent.session),
         compactIfEligible: async (revalidate, options) => {
           try {
             const instructions =
@@ -2323,15 +2323,9 @@ export class AgentManager {
     return candidates;
   }
 
-  private hasRunningBackgroundWork(agentId: string): boolean {
-    const summary = this.backgroundWork.summary(agentId);
-    if (!summary) return false;
-    return (summary.runningCount ?? summary.count) > 0;
-  }
-
   private runtimeHasNoPendingWork(
     agent: LiveManagedAgent,
-    options?: { allowRunToken?: string },
+    options?: { allowRunToken?: string; forCompaction?: boolean },
   ): boolean {
     const activeRun = this.runs.getRun(agent.id);
     const blockedByRun =
@@ -2349,7 +2343,8 @@ export class AgentManager {
       !this.foregroundMutationTails.has(agent.id) &&
       !this.replacementMutationTails.has(agent.id) &&
       !this.sessionEventTails.has(agent.id) &&
-      !this.providerSubagents.list(agent.id).some((child) => child.status === "running")
+      (options?.forCompaction ||
+        !this.providerSubagents.list(agent.id).some((child) => child.status === "running"))
     );
   }
 
@@ -3463,15 +3458,6 @@ export class AgentManager {
         `Cannot compact agent ${agent.id}: agent has pending lifecycle or session activity`,
       );
     }
-    if (
-      this.hasRunningBackgroundWork(agent.id) ||
-      this.providerSubagents.list(agent.id).some((child) => child.status === "running")
-    ) {
-      throw new AgentCompactionRefusedError(
-        "not_eligible",
-        `Cannot compact agent ${agent.id}: agent has active background work`,
-      );
-    }
     if (options.trigger === "auto") {
       const descendantBlocker = this.findLiveDescendantBlockerSync(agent);
       if (descendantBlocker) {
@@ -3504,7 +3490,8 @@ export class AgentManager {
   }
 
   private async verifyRootProviderSafety(agent: LiveManagedAgent): Promise<void> {
-    if (typeof agent.session.canStopRuntime !== "function") {
+    const canCompact = agent.session.canCompact ?? agent.session.canStopRuntime;
+    if (!canCompact) {
       throw new AgentCompactionRefusedError(
         "not_eligible",
         `Cannot compact agent ${agent.id}: provider ${agent.provider} cannot verify runtime safety`,
@@ -3514,7 +3501,7 @@ export class AgentManager {
     try {
       safe =
         (await withTimeout(
-          agent.session.canStopRuntime(),
+          canCompact.call(agent.session),
           10_000,
           `Runtime safety probe timed out for ${agent.id}`,
         )) === true;

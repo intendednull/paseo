@@ -91,7 +91,7 @@ class FakeCandidateRuntime {
       isEligible: () => !this.busy && this.activity === activity,
       supportsCompaction: () => this.supportsCompaction,
       supportsCompactionInstructions: this.supportsCompactionInstructions,
-      canStopRuntime: this.probe,
+      canCompact: this.probe,
       compactIfEligible: async (revalidate, options) => {
         await this.admitCompact?.();
         if (!revalidate()) return null;
@@ -438,7 +438,7 @@ describe("idle auto-compaction per-provider policy", () => {
     expect(s.runtime.compactions).toBe(1);
   });
 
-  test("fails closed when a candidate or child omits canStopRuntime", async () => {
+  test("fails closed when a candidate or child omits canCompact", async () => {
     const s = createScenario();
     s.runtime.probe = undefined;
     expect((await s.sweepAtMinutes(55)).compacted).toEqual([]);
@@ -654,7 +654,7 @@ describe("idle auto-compaction per-provider policy", () => {
 });
 
 describe("AgentManager + daemon config integration", () => {
-  test("auto-compaction records a timeline notification, blocks on running background work, and allows standing heartbeats", async () => {
+  test("auto-compaction records a timeline notification with a running daemon watch and a standing heartbeat", async () => {
     const root = await mkdtemp(path.join(tmpdir(), "paseo-idle-compact-mgr-"));
     tempDirs.push(root);
     const logger = createTestLogger();
@@ -678,7 +678,7 @@ describe("AgentManager + daemon config integration", () => {
       } satisfies AgentCapabilityFlags,
       supportsCompaction: () => true,
       supportsCompactionInstructions: true,
-      canStopRuntime: async () => true,
+      canCompact: async () => true,
       run: async (): Promise<AgentRunResult> => ({
         sessionId: "sess-claude",
         finalText: "",
@@ -764,7 +764,6 @@ describe("AgentManager + daemon config integration", () => {
     });
     await manager.flush();
 
-    // Running daemon background work (countsAsRunning: true) blocks idle compaction.
     manager.setDaemonBackgroundWork({
       agentId: agent.id,
       namespace: "change-request-watch",
@@ -776,26 +775,6 @@ describe("AgentManager + daemon config integration", () => {
       stop: async () => {},
     });
 
-    // First sweep at +1m while running watch is active -> blocked (sets protectedAt).
-    // Remove watch and add standing heartbeat (countsAsRunning: false); sweep at +2m observes
-    // protection cleared; at +56m (54m after cleared AND <60m from root activity) -> compacts!
-    let nowMs = Date.now() + 1 * 60_000;
-    const idleCompaction = createIdleCompaction({
-      settings: DEFAULT_IDLE_COMPACTION_SETTINGS,
-      runtimes: () => manager.getIdleCompactionCandidates(),
-      logger,
-      now: () => nowMs,
-      schedule: () => () => {},
-    });
-    onTestFinished(() => idleCompaction.close());
-
-    expect((await idleCompaction.sweep()).compacted).toEqual([]);
-
-    manager.removeDaemonBackgroundWork({
-      agentId: agent.id,
-      namespace: "change-request-watch",
-      id: "pr-1",
-    });
     manager.setDaemonBackgroundWork({
       agentId: agent.id,
       namespace: "heartbeat",
@@ -807,14 +786,22 @@ describe("AgentManager + daemon config integration", () => {
       stop: async () => {},
     });
 
-    // Sweep after protection clears starts the 54-minute cooldown (root cache still warm until +60m).
-    nowMs += 1 * 60_000;
-    expect((await idleCompaction.sweep()).compacted).toEqual([]);
+    let nowMs = Date.now() + 1 * 60_000;
+    const idleCompaction = createIdleCompaction({
+      settings: DEFAULT_IDLE_COMPACTION_SETTINGS,
+      runtimes: () => manager.getIdleCompactionCandidates(),
+      logger,
+      now: () => nowMs,
+      schedule: () => () => {},
+    });
+    onTestFinished(() => idleCompaction.close());
 
+    expect((await idleCompaction.sweep()).compacted).toEqual([]);
     nowMs += 54 * 60_000;
     const sweepResult = await idleCompaction.sweep();
     expect(sweepResult.compacted).toHaveLength(1);
     expect(prompts).toEqual([`/compact ${DEFAULT_IDLE_COMPACTION_INSTRUCTIONS}`]);
+    expect(manager.getAgentBackgroundWorkSummary(agent.id)).toEqual({ count: 2, runningCount: 1 });
 
     const timeline = await manager.fetchTimeline(agent.id, { direction: "tail", limit: 20 });
     expect(timeline.rows.map((row) => row.item)).toContainEqual({
@@ -849,7 +836,7 @@ describe("AgentManager + daemon config integration", () => {
         supportsToolInvocations: false,
       } satisfies AgentCapabilityFlags,
       supportsCompaction: () => true,
-      canStopRuntime: async () => {
+      canCompact: async () => {
         probeCount++;
         // First probe (idle-compaction sweep) succeeds; then provider-local state flips
         // before final admission without any daemon event.
@@ -952,7 +939,7 @@ describe("AgentManager + daemon config integration", () => {
       capabilities,
       supportsCompaction: () => provider === "claude",
       supportsCompactionInstructions: provider === "claude",
-      canStopRuntime: async () => true,
+      canCompact: async () => true,
       run: async (): Promise<AgentRunResult> => ({ sessionId: id, finalText: "", timeline: [] }),
       startTurn: async (prompt) => {
         prompts.push(prompt);
@@ -1092,7 +1079,7 @@ describe("AgentManager + daemon config integration", () => {
         capabilities,
         supportsCompaction: () => true,
         supportsCompactionInstructions: true,
-        canStopRuntime: async () => true,
+        canCompact: async () => true,
         run: async (): Promise<AgentRunResult> => ({ sessionId: id, finalText: "", timeline: [] }),
         startTurn: async (prompt) => {
           prompts.push(prompt);
@@ -1278,7 +1265,7 @@ describe("AgentManager + daemon config integration", () => {
         capabilities,
         supportsCompaction: () => true,
         supportsCompactionInstructions,
-        canStopRuntime: async () => true,
+        canCompact: async () => true,
         run: async (): Promise<AgentRunResult> => ({ sessionId: id, finalText: "", timeline: [] }),
         startTurn: async (prompt) => {
           prompts.push(prompt);

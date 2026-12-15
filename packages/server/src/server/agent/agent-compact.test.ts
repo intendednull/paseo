@@ -44,6 +44,7 @@ import {
   type AgentStreamEvent,
 } from "./agent-sdk-types.js";
 import { ClaudeAgentClient } from "./providers/claude/agent.js";
+import type { ClaudeRuntimeSafety } from "./providers/claude/runtime-safety.js";
 import { wrapSessionProvider } from "./provider-registry.js";
 import { CodexAppServerAgentSession } from "./providers/codex-app-server-agent.js";
 import { CodexAppServerRpcError } from "./providers/codex/app-server-transport.js";
@@ -642,7 +643,7 @@ describe("AgentManager.compactAgent", () => {
     await storage.flush();
   });
 
-  test("enforces shared work protections: queued messages, background work, throwing/missing probe, and rolls back run lock", async () => {
+  test("enforces shared work protections: queued messages and throwing/missing probes, and rolls back run lock", async () => {
     const root = await createTempDir("paseo-compact-safe-");
     const logger = createTestLogger();
     const sessions: CompactTestSession[] = [];
@@ -681,29 +682,7 @@ describe("AgentManager.compactAgent", () => {
     );
     protectedIds = new Set();
 
-    // 2. Running daemon background work is refused.
-    manager.setDaemonBackgroundWork({
-      agentId: parent.id,
-      namespace: "change-request-watch",
-      id: "pr-1",
-      kind: "monitor",
-      description: "Watching PR #1",
-      startedAt: new Date().toISOString(),
-      countsAsRunning: true,
-      stop: async () => {},
-    });
-    await expect(manager.compactAgent(parent.id)).rejects.toSatisfy(
-      (error: unknown) =>
-        error instanceof AgentCompactionRefusedError &&
-        error.message.includes("active background work"),
-    );
-    manager.removeDaemonBackgroundWork({
-      agentId: parent.id,
-      namespace: "change-request-watch",
-      id: "pr-1",
-    });
-
-    // 3. Throwing provider probe fails closed and rolls back run lock.
+    // 2. Throwing provider probe fails closed and rolls back run lock.
     parentSession.canStopRuntime = async () => {
       throw new Error("probe boom");
     };
@@ -715,7 +694,7 @@ describe("AgentManager.compactAgent", () => {
     expect(manager.hasInFlightRun(parent.id)).toBe(false);
     parentSession.canStopRuntime = async () => true;
 
-    // 4. Missing canStopRuntime on root fails closed and rolls back lock.
+    // 3. Missing canStopRuntime on root fails closed and rolls back lock.
     omitNextProbe = true;
     const noProbe = await manager.createAgent({ provider: "claude", cwd: root }, randomUUID(), {
       workspaceId: "ws-1",
@@ -1092,6 +1071,67 @@ describe("ClaudeAgentSession compaction safety & dispatch gate", () => {
       internals.compactionMarkerOpen = false;
 
       expect(await session.canStopRuntime?.()).toBe(true);
+    } finally {
+      await session.close();
+    }
+  });
+
+  test("uses the live Claude query for compaction and preserves task notifications", async () => {
+    const client = new ClaudeAgentClient({ logger: createTestLogger() });
+    const session = await client.createSession({ provider: "claude", cwd: "/tmp" });
+    try {
+      const internals = session as unknown as {
+        query: object;
+        queryRestartNeeded: boolean;
+        runtimeSafety: ClaudeRuntimeSafety;
+        compacting: boolean;
+        input: { push: (message: unknown) => void; end: () => void };
+        startQueryPump: () => void;
+        appendUserMessageEvents: (message: unknown, events: AgentStreamEvent[]) => Promise<void>;
+      };
+      const push = vi.fn();
+      const query = {};
+      internals.query = query;
+      internals.input = { push, end: () => {} };
+      internals.startQueryPump = () => {};
+      internals.runtimeSafety.observe({
+        type: "system",
+        subtype: "background_tasks_changed",
+        tasks: [{ task_id: "task-1", task_type: "local_bash", description: "Check release" }],
+      } as Parameters<ClaudeRuntimeSafety["observe"]>[0]);
+
+      expect(await session.canStopRuntime?.()).toBe(false);
+      internals.queryRestartNeeded = true;
+      await expect(
+        session.startTurn("/compact", { admitBeforeDispatch: () => true }),
+      ).rejects.toThrow("pending launch settings");
+      expect(internals.query).toBe(query);
+      expect(push).not.toHaveBeenCalled();
+
+      internals.queryRestartNeeded = false;
+      await session.startTurn("/compact", { admitBeforeDispatch: () => true });
+      expect(internals.query).toBe(query);
+      expect(push).toHaveBeenCalledTimes(1);
+
+      internals.compacting = true;
+      const events: AgentStreamEvent[] = [];
+      await internals.appendUserMessageEvents(
+        {
+          uuid: randomUUID(),
+          message: {
+            content:
+              "<task-notification><task-id>task-1</task-id><status>completed</status><summary>Release checked</summary></task-notification>",
+          },
+        },
+        events,
+      );
+      expect(events).toMatchObject([
+        {
+          type: "timeline",
+          item: { type: "tool_call", metadata: { taskId: "task-1", status: "completed" } },
+        },
+      ]);
+      expect(internals.compacting).toBe(true);
     } finally {
       await session.close();
     }
@@ -1481,9 +1521,7 @@ interface FakeCodexClientController {
   setThreadStatus(status: unknown): void;
   setGoal(goal: unknown): void;
   onCompactStart: ((params: unknown) => Promise<unknown>) | null;
-  onBackgroundTerminalsList:
-    | ((params: unknown) => Promise<{ data: unknown[]; nextCursor: string | null }>)
-    | null;
+  onGoalRead: (() => void) | null;
   onTurnStart: ((params: unknown) => Promise<unknown>) | null;
   onTurnInterrupt: ((params: unknown) => Promise<unknown>) | null;
 }
@@ -1521,7 +1559,7 @@ async function createCodexCompactHarness(options?: {
       goal = nextGoal;
     },
     onCompactStart: null,
-    onBackgroundTerminalsList: null,
+    onGoalRead: null,
     onTurnStart: null,
     onTurnInterrupt: null,
   };
@@ -1545,12 +1583,12 @@ async function createCodexCompactHarness(options?: {
     "skills/list": () => ({ data: [] }),
     "thread/resume": () => ({ thread: { id: "thread-root", status: threadStatus, turns: [] } }),
     "thread/read": () => ({ thread: { id: "thread-root", status: threadStatus, turns: [] } }),
-    "thread/goal/get": () => ({ goal }),
+    "thread/goal/get": () => {
+      controller.onGoalRead?.();
+      return { goal };
+    },
     "thread/loaded/list": () => ({ data: ["thread-root"] }),
-    "thread/backgroundTerminals/list": (params) =>
-      controller.onBackgroundTerminalsList
-        ? controller.onBackgroundTerminalsList(params)
-        : { data: backgroundTerminals, nextCursor: null },
+    "thread/backgroundTerminals/list": () => ({ data: backgroundTerminals, nextCursor: null }),
     "thread/compact/start": (params) =>
       controller.onCompactStart ? controller.onCompactStart(params) : {},
     "turn/start": (params) => (controller.onTurnStart ? controller.onTurnStart(params) : {}),
@@ -1705,6 +1743,66 @@ describe("CodexAppServerAgentSession compaction", () => {
     }
   });
 
+  test("compacts with live Codex terminals and still records command completion", async () => {
+    const { manager, agent, session, controller, cleanup } = await createCodexCompactHarness();
+    try {
+      controller.setBackgroundTerminals([{ processId: "proc-1", command: "sleep 60" }]);
+      expect(await session.canStopRuntime()).toBe(false);
+      controller.onCompactStart = () => {
+        controller.emitNotification("turn/started", {
+          threadId: "thread-root",
+          turn: { id: "compact-with-terminal" },
+        });
+        controller.emitNotification("item/completed", {
+          threadId: "thread-root",
+          turnId: "compact-with-terminal",
+          item: { id: "compact-with-terminal-item", type: "contextCompaction" },
+        });
+        controller.emitNotification("turn/completed", {
+          threadId: "thread-root",
+          turn: { id: "compact-with-terminal", status: "completed", error: null },
+        });
+        return {};
+      };
+
+      await expect(manager.compactAgent(agent.id)).resolves.toMatchObject({ provider: "codex" });
+      expect(controller.killed).toBe(false);
+      expect(await session.canStopRuntime()).toBe(false);
+
+      controller.setBackgroundTerminals([]);
+      controller.emitNotification("item/completed", {
+        threadId: "thread-root",
+        turnId: "original-turn",
+        item: {
+          id: "background-command",
+          type: "commandExecution",
+          processId: "proc-1",
+          command: "sleep 60",
+          aggregatedOutput: "Release checks passed",
+          status: "completed",
+          exitCode: 0,
+        },
+      });
+      await vi.waitFor(async () => {
+        const timeline = await manager.fetchTimeline(agent.id, { direction: "tail", limit: 20 });
+        expect(timeline.rows).toContainEqual(
+          expect.objectContaining({
+            item: expect.objectContaining({ type: "tool_call", callId: "background-command" }),
+          }),
+        );
+      });
+      expect(
+        controller.requests.some(
+          ({ method }) =>
+            method.startsWith("thread/backgroundTerminals/") &&
+            method !== "thread/backgroundTerminals/list",
+        ),
+      ).toBe(false);
+    } finally {
+      await cleanup();
+    }
+  });
+
   test("ignores wrong-turn or missing-turnId compaction events and fails when turn completes without positive confirmation", async () => {
     const { manager, agent, session, controller, cleanup } = await createCodexCompactHarness();
     try {
@@ -1781,7 +1879,7 @@ describe("CodexAppServerAgentSession compaction", () => {
     }
   });
 
-  test("handles deterministic RPC error cleanly, keeps bound timeout active until late completion with message requeue, and tears down on uncorrelated timeout", async () => {
+  test("handles deterministic RPC error cleanly, keeps bound timeouts active and preserves the runtime on uncorrelated timeouts", async () => {
     // 1. Deterministic JSON-RPC error -> fails without tearing down or quarantining.
     const h1 = await createCodexCompactHarness({ compactionTimeoutMs: 40 });
     try {
@@ -1870,6 +1968,17 @@ describe("CodexAppServerAgentSession compaction", () => {
         return {};
       };
 
+      const watch = { agentId: h2.agent.id, namespace: "change-request-watch", id: "pr-1" };
+      const stopWatch = vi.fn(async () => {});
+      h2.manager.setDaemonBackgroundWork({
+        ...watch,
+        kind: "monitor",
+        description: "Watching PR #1",
+        startedAt: new Date().toISOString(),
+        countsAsRunning: true,
+        stop: stopWatch,
+      });
+
       const compactPromise = h2.manager.compactAgent(h2.agent.id);
       await bound.promise;
       // Wait past compactionTimeoutMs (30ms): compaction must stay active, NOT release!
@@ -1879,9 +1988,13 @@ describe("CodexAppServerAgentSession compaction", () => {
       // Out-of-band /compact must be declined while compaction is active (B3c).
       expect(h2.session.tryHandleOutOfBand("/compact")).toBeNull();
       // Normal turn & queued agent message must hit AgentTurnBusyError and requeue without touching Codex.
+      expect(h2.manager.getAgentBackgroundWorkSummary(h2.agent.id)).toEqual({ count: 1 });
+      expect(stopWatch).not.toHaveBeenCalled();
+      h2.manager.removeDaemonBackgroundWork(watch);
       const queuedMsg = delivery.enqueue({
         recipientId: h2.agent.id,
-        prompt: "Child report during slow Codex compaction",
+        source: { kind: "change-request-update", url: "https://github.com/owner/repo/pull/1" },
+        prompt: "PR #1 was merged during compaction",
         activeTurnBehavior: "steer",
       });
       for (const t of timers.splice(0)) if (!t.canceled) t.fn();
@@ -1923,12 +2036,13 @@ describe("CodexAppServerAgentSession compaction", () => {
       await h2.cleanup();
     }
 
-    // 3. Uncorrelated timeout (turn/started never arrives) or RPC timeout -> tears down app-server process.
+    // 3. Uncorrelated timeouts keep the runtime alive and block overlapping turns.
     const h3 = await createCodexCompactHarness({ compactionTimeoutMs: 40 });
     try {
       h3.controller.onCompactStart = async () => ({});
       await expect(h3.manager.compactAgent(h3.agent.id)).rejects.toThrow("timed out");
-      expect(h3.controller.killed).toBe(true);
+      expect(h3.controller.killed).toBe(false);
+      expect(h3.session.isCompactionQuarantined()).toBe(true);
     } finally {
       await h3.cleanup();
     }
@@ -1938,15 +2052,34 @@ describe("CodexAppServerAgentSession compaction", () => {
       compactionRpcTimeoutMs: 40,
     });
     try {
+      h4.controller.setBackgroundTerminals([{ processId: "proc-1", command: "sleep 60" }]);
       h4.controller.onCompactStart = () => new Promise(() => {});
       await expect(h4.manager.compactAgent(h4.agent.id)).rejects.toThrow("timed out");
-      expect(h4.controller.killed).toBe(true);
+      expect(h4.controller.killed).toBe(false);
+      expect(h4.session.isCompactionQuarantined()).toBe(true);
+
+      // A late correlated turn resolves the quarantine without losing terminal results.
+      h4.controller.emitNotification("turn/started", {
+        threadId: "thread-root",
+        turn: { id: "compact-late" },
+      });
+      h4.controller.emitNotification("item/completed", {
+        threadId: "thread-root",
+        turnId: "compact-late",
+        item: { id: "compact-late-item", type: "contextCompaction" },
+      });
+      h4.controller.emitNotification("turn/completed", {
+        threadId: "thread-root",
+        turn: { id: "compact-late", status: "completed", error: null },
+      });
+      await vi.waitFor(() => expect(h4.session.isCompactionQuarantined()).toBe(false));
+      expect(h4.controller.killed).toBe(false);
     } finally {
       await h4.cleanup();
     }
   });
 
-  test("refuses compaction on non-idle thread, active goal, background terminals, or flip before dispatch; binds only on turn/started and supports interrupt before turn/started", async () => {
+  test("refuses compaction on non-idle thread, active goal, or flip before dispatch; binds only on turn/started and supports interrupt before turn/started", async () => {
     const { manager, agent, session, controller, cleanup } = await createCodexCompactHarness();
     try {
       // Non-idle thread/read status refuses compaction (B3a).
@@ -1963,28 +2096,15 @@ describe("CodexAppServerAgentSession compaction", () => {
       );
       controller.setGoal({ objective: "Ship it", status: "paused" });
 
-      // Background terminals refuse compaction.
-      controller.setBackgroundTerminals([{ processId: "proc-1", command: "sleep 60" }]);
-      await expect(manager.compactAgent(agent.id)).rejects.toBeInstanceOf(
-        AgentCompactionRefusedError,
-      );
-      expect(controller.requests.filter((r) => r.method === "thread/compact/start")).toHaveLength(
-        0,
-      );
-
-      // Flip admitBeforeDispatch right before dispatch refuses cleanly.
-      controller.setBackgroundTerminals([]);
+      // Flip admitBeforeDispatch during the final provider preflight.
       let admit = true;
-      let calls = 0;
-      controller.onBackgroundTerminalsList = async () => {
-        calls += 1;
-        if (calls === 2) admit = false;
-        return { data: [], nextCursor: null };
+      controller.onGoalRead = () => {
+        admit = false;
       };
       await expect(manager.compactAgent(agent.id, { admit: () => admit })).rejects.toBeInstanceOf(
         AgentCompactionRefusedError,
       );
-      controller.onBackgroundTerminalsList = null;
+      controller.onGoalRead = null;
       expect(controller.requests.filter((r) => r.method === "thread/compact/start")).toHaveLength(
         0,
       );
