@@ -1645,6 +1645,11 @@ const HOST_WAKE_ROUTE_TIMEOUT_MS = 270_000;
 const DEFAULT_RECONNECT_BASE_DELAY_MS = 1500;
 const DEFAULT_RECONNECT_MAX_DELAY_MS = 30000;
 const DEFAULT_RECONNECT_JITTER = 0.2;
+/**
+ * A reset pass redials at most 4 links at a time, each for at most 15 s: 128 hosts (the registry's
+ * limit) take 8 minutes at worst.
+ */
+const HOST_LINK_RESET_TIMEOUT_MS = 10 * 60_000;
 const FOREGROUND_STALE_CONNECT_MS = 3_000;
 const DEFAULT_SESSION_RPC_TIMEOUT_MS = 60_000;
 // Allow the daemon's 120-second run-start wait to finish and return its result.
@@ -2596,6 +2601,7 @@ export class DaemonClientCore {
     await this.sendCorrelatedSessionRequest({
       message: { type: "hosts.reset.request" },
       responseType: "hosts.reset.response",
+      timeout: HOST_LINK_RESET_TIMEOUT_MS,
     });
   }
   /**

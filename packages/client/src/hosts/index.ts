@@ -14,7 +14,8 @@ export interface PaseoHostActions {
   remove(registrationId: string): Promise<void>;
   /**
    * After a resume or a network change: the daemon redials its offline host links now (a few at a
-   * time) and verifies the online ones. Resolves when the pass is done. Never wakes a host.
+   * time) and verifies the online ones. Resolves when the pass is done (bounded at 10 minutes: a
+   * pass over every host takes 8 at worst). Never wakes a host.
    */
   resetLinks(): Promise<void>;
   /** `wake: true` wakes a sleeping host first; use it only to carry work, never to poll. */
