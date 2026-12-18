@@ -1,5 +1,6 @@
 import * as Notifications from "expo-notifications";
 import type { NotificationOpenSource, NotificationTap } from "./source";
+import { LOCAL_ALERT_MARKER } from "@/stay-connected/alert-marker";
 
 function toTap(response: Notifications.NotificationResponse): NotificationTap {
   return {
@@ -10,13 +11,18 @@ function toTap(response: Notifications.NotificationResponse): NotificationTap {
 
 export function createNotificationOpenSource(): NotificationOpenSource {
   Notifications.setNotificationHandler({
-    handleNotification: async () => ({
-      shouldShowAlert: false,
-      shouldShowBanner: false,
-      shouldShowList: true,
-      shouldPlaySound: false,
-      shouldSetBadge: false,
-    }),
+    // Fork: alerts the stay-connected mode raises itself are meant to interrupt; Android may
+    // still count the app as foreground while its service runs.
+    handleNotification: async (notification) => {
+      const local = notification.request.content.data?.[LOCAL_ALERT_MARKER] === true;
+      return {
+        shouldShowAlert: false,
+        shouldShowBanner: local,
+        shouldShowList: true,
+        shouldPlaySound: local,
+        shouldSetBadge: false,
+      };
+    },
   });
   return {
     subscribe(onTap) {

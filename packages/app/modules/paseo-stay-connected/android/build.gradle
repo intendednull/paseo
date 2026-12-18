@@ -1,0 +1,17 @@
+apply plugin: 'com.android.library'
+apply plugin: 'expo-module-gradle-plugin'
+
+group = 'sh.paseo.stayconnected'
+version = '0.1.0'
+android {
+  namespace 'sh.paseo.stayconnected'
+  defaultConfig {
+    versionCode 1
+    versionName '0.1.0'
+  }
+}
+
+dependencies {
+  // HeadlessJsTaskService: the service runs the app's JS without an Activity (after a reboot).
+  implementation 'com.facebook.react:react-android'
+}

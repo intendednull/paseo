@@ -39,6 +39,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import { AppState, View } from "react-native";
+import { startStayConnected } from "@/stay-connected";
 import { GestureDetector, GestureHandlerRootView } from "react-native-gesture-handler";
 import { KeyboardProvider } from "react-native-keyboard-controller";
 import { StyleSheet, useUnistyles } from "react-native-unistyles";
@@ -308,6 +309,8 @@ function HostRuntimeBootstrapProvider({ children }: { children: ReactNode }) {
       }
       return;
     });
+    // Fork: operator notifications, and Android's stay-connected service.
+    startStayConnected();
     return () => {
       isMounted = false;
     };
