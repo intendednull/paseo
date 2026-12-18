@@ -13,7 +13,6 @@ import {
   AgentCompactionUnsupportedError,
   AgentManager,
 } from "./agent-manager.js";
-import { ensureAgentLoaded } from "./agent-loading.js";
 import { AgentStorage } from "./agent-storage.js";
 import { createAgentMcpServer } from "./mcp-server.js";
 import { createProviderSnapshotManagerStub } from "../test-utils/session-stubs.js";

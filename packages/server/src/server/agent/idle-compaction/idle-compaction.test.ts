@@ -6,8 +6,6 @@ import { afterEach, describe, expect, onTestFinished, test } from "vitest";
 
 import { createTestLogger } from "../../../test-utils/test-logger.js";
 import { AgentManager } from "../agent-manager.js";
-import { ensureAgentLoaded } from "../agent-loading.js";
-import { AgentStorage } from "../agent-storage.js";
 import type {
   AgentCapabilityFlags,
   AgentClient,
