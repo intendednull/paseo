@@ -126,6 +126,7 @@ The commit trailers are authoritative; this is the summary.
 | fix(server): only a finish wake that woke the host uses up the absence     | upstream wakes offline connected hosts before routing work            |
 | feat(server): notify the operator from agents and plugins                  | upstream ships operator notifications over client connections         |
 | feat(app): Android "stay connected" alerts without Firebase                | upstream's Android app gets alerts without Firebase                   |
+| fix(server): show images from Codex code-mode exec output                  | Codex sends exec output images as items, or upstream reads them       |
 
 ## Branches
 

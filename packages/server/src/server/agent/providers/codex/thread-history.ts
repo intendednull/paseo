@@ -28,6 +28,8 @@ export interface CodexHistoryRow {
 interface CodexThreadHistoryRead {
   rows: Iterable<CodexHistoryRow> | AsyncIterable<CodexHistoryRow>;
   status: CodexHistoryStatus | null;
+  /** The thread's rollout file. Codex marks `thread.path` unstable. */
+  path: string | null;
 }
 
 /** A history reply over the line cap; the rows before it were already read. */
@@ -44,6 +46,7 @@ const CodexThreadMetadataSchema = z
       .object({
         historyMode: z.enum(["legacy", "paginated"]).optional(),
         status: z.unknown().optional(),
+        path: z.unknown().optional(),
       })
       .passthrough(),
   })
@@ -142,12 +145,14 @@ export async function readCodexThreadHistory(
   options?: { readLatestTurn?: boolean },
 ): Promise<CodexThreadHistoryRead> {
   const metadata = await readThreadMetadata(client, threadId);
+  const path = typeof metadata.path === "string" && metadata.path ? metadata.path : null;
   if (metadata.historyMode === "paginated") {
     const active = readHistoryStatus(metadata.status);
     return {
       rows: readPaginatedHistory(client, threadId),
       status:
         active ?? (options?.readLatestTurn ? await readLatestTurnStatus(client, threadId) : null),
+      path,
     };
   }
   const response = await requestHistory(
@@ -163,6 +168,7 @@ export async function readCodexThreadHistory(
   return {
     rows: readLegacyRows(thread.turns),
     status: readHistoryStatus(thread.status, thread.turns.at(-1)?.status),
+    path,
   };
 }
 

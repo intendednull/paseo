@@ -137,6 +137,14 @@ import {
   renderProviderImageOutputAsAssistantMarkdown,
   type ProviderImageOutput,
 } from "./provider-image-output.js";
+import {
+  type CodexRolloutHistoryImage,
+  CodexRolloutReader,
+  isViewedImageCopy,
+  readCodexRolloutHistoryImages,
+  readCodexThreadPath,
+  renderCodexRolloutImage,
+} from "./codex/rollout-images.js";
 import { normalizeProviderReplayTimestamp } from "../provider-history-timestamps.js";
 import { limitAgentTimelineItemContent } from "../agent-timeline-content.js";
 import {
@@ -229,6 +237,7 @@ const CODEX_NON_ORIGINATING_APP_SERVER_CLIENT_INFO = {
   version: "0.0.0",
 } as const;
 const ASSISTANT_MESSAGE_BOUNDARY_MARKDOWN = "\n\n---\n\n";
+const CODEX_ROLLOUT_PATH_TIMEOUT_MS = 10_000;
 const MAX_PENDING_SUB_AGENT_THREADS = 32;
 const MAX_PENDING_SUB_AGENT_NOTIFICATIONS_PER_THREAD = 128;
 // COMPAT(codexLegacyCollabAgentToolCall): Codex <0.143 emits this shape. Added in
@@ -2412,6 +2421,7 @@ async function loadCodexThreadHistoryTimeline(params: {
   threadId: string;
   cwd: string | null;
   readLatestTurn?: boolean;
+  logger?: Logger;
 }): Promise<CodexThreadHistoryProjection> {
   const timeline: PersistedTimelineEntry[] = [];
   const subAgentsByThreadId = new Map<string, HistoricalCodexSubAgent>();
@@ -2422,7 +2432,11 @@ async function loadCodexThreadHistoryTimeline(params: {
     });
     status = history.status;
     await projectCodexThreadHistory(
-      { cwd: params.cwd, rows: history.rows },
+      {
+        cwd: params.cwd,
+        rows: history.rows,
+        rolloutImages: await readRolloutHistoryImagesSoftly(history.path, params.logger),
+      },
       {
         timeline,
         subAgentsByThreadId,
@@ -2444,63 +2458,133 @@ async function loadCodexThreadHistoryTimeline(params: {
   return { timeline, subAgentRoutes, status };
 }
 
+// Images from exec and other tool outputs exist only in the rollout (see codex/rollout-images.ts).
+// Each goes after the thread item Codex completed just before it in the same turn, or at the
+// end of its turn when that item is not in the history. A turn the history lacks, such as
+// one rolled back, drops its images.
+async function readRolloutHistoryImagesSoftly(
+  rolloutPath: string | null,
+  logger: Logger | undefined,
+): Promise<Map<string, CodexRolloutHistoryImage[]>> {
+  if (!rolloutPath) return new Map();
+  try {
+    return await readCodexRolloutHistoryImages(rolloutPath);
+  } catch (error) {
+    logger?.debug({ err: error, rolloutPath }, "Skipped Codex rollout images in history");
+    return new Map();
+  }
+}
+
+function takeRolloutHistoryImages(
+  rolloutImages: Map<string, CodexRolloutHistoryImage[]>,
+  turnId: string | undefined,
+  afterItemId?: string | null,
+): CodexRolloutHistoryImage[] {
+  if (turnId === undefined) return [];
+  const images = rolloutImages.get(turnId);
+  if (!images) return [];
+  if (afterItemId === undefined) {
+    rolloutImages.delete(turnId);
+    return images;
+  }
+  if (afterItemId === null) return [];
+  const taken = images.filter((image) => image.afterItemId === afterItemId);
+  if (taken.length > 0) {
+    rolloutImages.set(
+      turnId,
+      images.filter((image) => image.afterItemId !== afterItemId),
+    );
+  }
+  return taken;
+}
+
 async function projectCodexThreadHistory(
-  params: { rows: Iterable<CodexHistoryRow> | AsyncIterable<CodexHistoryRow>; cwd: string | null },
+  params: {
+    rows: Iterable<CodexHistoryRow> | AsyncIterable<CodexHistoryRow>;
+    cwd: string | null;
+    rolloutImages?: Map<string, CodexRolloutHistoryImage[]>;
+  },
+  projection: {
+    timeline: PersistedTimelineEntry[];
+    subAgentsByThreadId: Map<string, HistoricalCodexSubAgent>;
+  },
+): Promise<void> {
+  const { timeline } = projection;
+  const rolloutImages = params.rolloutImages ?? new Map<string, CodexRolloutHistoryImage[]>();
+  const pushImages = (images: CodexRolloutHistoryImage[]) => {
+    for (const image of images) {
+      timeline.push({ item: image.item, timestamp: image.timestamp ?? undefined });
+    }
+  };
+  let rowTurnId: string | undefined;
+  for await (const row of params.rows) {
+    if (row.turnId !== rowTurnId) {
+      pushImages(takeRolloutHistoryImages(rolloutImages, rowTurnId));
+      rowTurnId = row.turnId;
+    }
+    await projectCodexHistoryRow(row, params.cwd, projection);
+    const itemId = nonEmptyString(toObjectRecord(row.item)?.id);
+    pushImages(takeRolloutHistoryImages(rolloutImages, row.turnId, itemId));
+  }
+  pushImages(takeRolloutHistoryImages(rolloutImages, rowTurnId));
+}
+
+async function projectCodexHistoryRow(
+  row: CodexHistoryRow,
+  cwd: string | null,
   projection: {
     timeline: PersistedTimelineEntry[];
     subAgentsByThreadId: Map<string, HistoricalCodexSubAgent>;
   },
 ): Promise<void> {
   const { timeline, subAgentsByThreadId } = projection;
-  for await (const row of params.rows) {
-    const { item } = row;
-    if (updateHistoricalCollabAgentCalls(timeline, subAgentsByThreadId, item)) {
-      continue;
+  const { item } = row;
+  if (updateHistoricalCollabAgentCalls(timeline, subAgentsByThreadId, item)) {
+    return;
+  }
+  const historicalSubAgentActivity = readCodexSubAgentActivity(item);
+  if (historicalSubAgentActivity) {
+    const existingIndex = subAgentsByThreadId.get(
+      historicalSubAgentActivity.agentThreadId,
+    )?.timelineIndex;
+    if (existingIndex !== undefined) {
+      const activityTimelineItem = await threadItemToTimeline(item, { cwd });
+      updateHistoricalSubAgentActivity(
+        timeline,
+        existingIndex,
+        historicalSubAgentActivity.kind,
+        activityTimelineItem?.type === "tool_call" &&
+          activityTimelineItem.detail.type === "sub_agent"
+          ? activityTimelineItem.detail.subAgentType
+          : undefined,
+      );
+      return;
     }
-    const historicalSubAgentActivity = readCodexSubAgentActivity(item);
-    if (historicalSubAgentActivity) {
-      const existingIndex = subAgentsByThreadId.get(
-        historicalSubAgentActivity.agentThreadId,
-      )?.timelineIndex;
-      if (existingIndex !== undefined) {
-        const activityTimelineItem = await threadItemToTimeline(item, { cwd: params.cwd });
-        updateHistoricalSubAgentActivity(
-          timeline,
-          existingIndex,
-          historicalSubAgentActivity.kind,
-          activityTimelineItem?.type === "tool_call" &&
-            activityTimelineItem.detail.type === "sub_agent"
-            ? activityTimelineItem.detail.subAgentType
-            : undefined,
-        );
-        continue;
-      }
-    }
-    for (const timelineItem of await threadItemToTimelineEntries(item, {
-      cwd: params.cwd,
-      inFlight: row.inFlight,
-    })) {
-      const timestamp =
-        readCodexHistoryTimestamp(item) ?? readCodexHistoryRowTimestamp(row, timelineItem);
-      const settledTimelineItem =
-        historicalSubAgentActivity && timelineItem.type === "tool_call"
-          ? settleHistoricalSubAgentActivity(timelineItem, historicalSubAgentActivity.kind)
-          : timelineItem;
-      timeline.push({
-        // Cap each item as it is projected so a large history is never held uncapped.
-        item: limitAgentTimelineItemContent(settledTimelineItem),
-        timestamp: timestamp ?? undefined,
-        ...(timelineItem.type === "user_message" && row.turnId !== undefined
-          ? { providerTurnId: row.turnId }
-          : {}),
+  }
+  for (const timelineItem of await threadItemToTimelineEntries(item, {
+    cwd,
+    inFlight: row.inFlight,
+  })) {
+    const timestamp =
+      readCodexHistoryTimestamp(item) ?? readCodexHistoryRowTimestamp(row, timelineItem);
+    const settledTimelineItem =
+      historicalSubAgentActivity && timelineItem.type === "tool_call"
+        ? settleHistoricalSubAgentActivity(timelineItem, historicalSubAgentActivity.kind)
+        : timelineItem;
+    timeline.push({
+      // Cap each item as it is projected so a large history is never held uncapped.
+      item: limitAgentTimelineItemContent(settledTimelineItem),
+      timestamp: timestamp ?? undefined,
+      ...(timelineItem.type === "user_message" && row.turnId !== undefined
+        ? { providerTurnId: row.turnId }
+        : {}),
+    });
+    for (const childThreadId of readCodexSpawnedSubAgentThreadIds(item)) {
+      subAgentsByThreadId.set(childThreadId, {
+        timelineIndex: timeline.length - 1,
+        pendingFollowUp: false,
+        legacyCollaboration: historicalSubAgentActivity === null,
       });
-      for (const childThreadId of readCodexSpawnedSubAgentThreadIds(item)) {
-        subAgentsByThreadId.set(childThreadId, {
-          timelineIndex: timeline.length - 1,
-          pendingFollowUp: false,
-          legacyCollaboration: historicalSubAgentActivity === null,
-        });
-      }
     }
   }
 }
@@ -4000,6 +4084,9 @@ export class CodexAppServerAgentSession implements AgentSession {
   private emittedExecCommandCompletedCallIds = new Set<string>();
   private emittedItemStartedIds = new Set<string>();
   private emittedItemCompletedIds = new Set<string>();
+  // Codex sends exec tool output as no thread item; its images are read from the rollout.
+  private rolloutImageTail: { threadId: string; reader: CodexRolloutReader } | null = null;
+  private rolloutPathLookup: { threadId: string; done: Promise<void> } | null = null;
   private emittedProviderSubagentUserMessageKeys = new Set<string>();
   private subAgentCallsByCallId = new Map<string, CodexSubAgentCallState>();
   private subAgentCallIdByChildThreadId = new Map<string, string>();
@@ -4686,6 +4773,7 @@ export class CodexAppServerAgentSession implements AgentSession {
       client,
       threadId,
       cwd: this.config.cwd ?? null,
+      logger: this.logger,
     });
     this.subAgentCallsByCallId.clear();
     this.subAgentCallIdByChildThreadId.clear();
@@ -4756,6 +4844,7 @@ export class CodexAppServerAgentSession implements AgentSession {
           client,
           threadId: next.route.childThreadId,
           cwd: this.config.cwd ?? null,
+          logger: this.logger,
           readLatestTurn:
             next.route.legacyCollaboration && !isTerminalSubAgentStatus(toolCall.status),
         });
@@ -4833,6 +4922,7 @@ export class CodexAppServerAgentSession implements AgentSession {
         this.rememberResolvedSandboxPolicy(response);
         this.rememberRestoredCollaborationMode(response);
         this.applyImportedThreadSettings(response);
+        await this.trackRolloutImages(this.currentThreadId, response, "resumed");
       }
     } catch (error) {
       const threadId = this.currentThreadId;
@@ -4849,6 +4939,7 @@ export class CodexAppServerAgentSession implements AgentSession {
         this.rememberResolvedSandboxPolicy(response);
         this.rememberRestoredCollaborationMode(response);
         this.applyImportedThreadSettings(response);
+        await this.trackRolloutImages(threadId, response, "resumed");
         this.logger.info({ threadId }, "Unarchived Codex thread to restore active Paseo agent");
       } else {
         this.logger.warn({ error, threadId }, "Failed to resume persisted Codex thread");
@@ -7008,6 +7099,7 @@ export class CodexAppServerAgentSession implements AgentSession {
     }
     this.currentThreadId = threadId;
     this.instructionSnapshot.recordNewThread(threadId);
+    await this.trackRolloutImages(threadId, rawResponse, "new");
   }
 
   private buildThreadStartRequest(model: string): {
@@ -7209,7 +7301,113 @@ export class CodexAppServerAgentSession implements AgentSession {
       this.settleStreamRetry({ status: "completed" });
     }
     this.observeBackgroundWork(parsed);
+    if (parsed.kind === "turn_started" && this.currentThreadId) {
+      this.lookUpRolloutPath(this.currentThreadId, parsed.turnId);
+    }
+    // Rollout lines read here were written before the item or turn end Codex announces.
+    if (parsed.kind === "item_started" || parsed.kind === "turn_completed") {
+      await this.drainRolloutImages();
+    }
     await this.dispatchParsedNotification(parsed);
+    if (parsed.kind === "item_completed") {
+      this.noteViewedRolloutImage(parsed);
+      await this.drainRolloutImages();
+    }
+  }
+
+  private async trackRolloutImages(
+    threadId: string,
+    response: unknown,
+    thread: "new" | "resumed",
+  ): Promise<void> {
+    const rolloutPath = readCodexThreadPath(response);
+    if (!rolloutPath) {
+      this.logger.debug({ threadId }, "Codex reported no rollout path; exec images stay hidden");
+      return;
+    }
+    try {
+      // A resumed thread's earlier images come from history, not from this tail.
+      const reader =
+        thread === "new"
+          ? new CodexRolloutReader(rolloutPath)
+          : await CodexRolloutReader.atEnd(rolloutPath);
+      this.rolloutImageTail = { threadId, reader };
+    } catch (error) {
+      this.logger.debug({ err: error, rolloutPath }, "Cannot tail the Codex rollout");
+    }
+  }
+
+  // A thread Codex already had loaded skips thread/resume, so its path is read once here.
+  private lookUpRolloutPath(threadId: string, turnId: string): void {
+    const client = this.client;
+    if (
+      !client ||
+      this.rolloutImageTail?.threadId === threadId ||
+      this.rolloutPathLookup?.threadId === threadId
+    ) {
+      return;
+    }
+    const done = this.tailRolloutFromLookup(client, threadId, turnId);
+    this.rolloutPathLookup = { threadId, done };
+  }
+
+  private async tailRolloutFromLookup(
+    client: CodexAppServerClientLike,
+    threadId: string,
+    turnId: string,
+  ): Promise<void> {
+    try {
+      const rolloutPath = readCodexThreadPath(
+        await client.request(
+          "thread/read",
+          { threadId, includeTurns: false },
+          CODEX_ROLLOUT_PATH_TIMEOUT_MS,
+        ),
+      );
+      if (!rolloutPath || this.rolloutImageTail?.threadId === threadId) return;
+      // Read from the start once, keeping only this turn and later ones.
+      this.rolloutImageTail = {
+        threadId,
+        reader: new CodexRolloutReader(rolloutPath, { fromTurnId: turnId }),
+      };
+    } catch (error) {
+      this.logger.debug({ err: error, threadId }, "Cannot read the Codex rollout path");
+    }
+  }
+
+  private noteViewedRolloutImage(
+    parsed: Extract<ParsedCodexNotification, { kind: "item_completed" }>,
+  ): void {
+    const tail = this.rolloutImageTail;
+    if (
+      !tail ||
+      normalizeCodexThreadItemType(parsed.item.type) !== "imageView" ||
+      typeof parsed.item.path !== "string"
+    ) {
+      return;
+    }
+    tail.reader.noteViewedImage(parsed.turnId, parsed.item.path);
+  }
+
+  private async drainRolloutImages(): Promise<void> {
+    const threadId = this.currentThreadId;
+    if (!threadId) return;
+    const lookup = this.rolloutPathLookup;
+    if (lookup?.threadId === threadId) await lookup.done;
+    const tail = this.rolloutImageTail;
+    if (tail?.threadId !== threadId) return;
+    try {
+      for await (const image of tail.reader.readNew()) {
+        if (await isViewedImageCopy(image.imageUrl, image.viewedPaths)) continue;
+        const item = await renderCodexRolloutImage(image);
+        if (item) this.emitEvent({ type: "timeline", provider: CODEX_PROVIDER, item });
+      }
+    } catch (error) {
+      this.logger.debug(
+        { err: error, rolloutPath: tail.reader.path },
+        "Stopped reading Codex rollout images",
+      );
+    }
   }
 
   private observeBackgroundWork(parsed: ParsedCodexNotification): void {
