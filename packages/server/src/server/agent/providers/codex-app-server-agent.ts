@@ -5411,6 +5411,19 @@ export class CodexAppServerAgentSession implements AgentSession {
     }
   }
 
+  private async resolveStartTurnPrompt(prompt: AgentPromptInput): Promise<CodexPromptInput> {
+    const isLiteralFollowUp =
+      typeof prompt === "string" &&
+      this.pendingLiteralFollowUpPrompt !== null &&
+      prompt === this.pendingLiteralFollowUpPrompt;
+    this.pendingLiteralFollowUpPrompt = null;
+    if (isLiteralFollowUp) return prompt;
+    const slashCommand = await this.resolveSlashCommandInvocation(prompt);
+    return slashCommand
+      ? await this.buildCommandPromptInput(slashCommand.commandName, slashCommand.args)
+      : (await this.resolveMentionedSkills(prompt)).prompt;
+  }
+
   async startTurn(
     prompt: AgentPromptInput,
     options?: AgentRunOptions,
@@ -5444,19 +5457,7 @@ export class CodexAppServerAgentSession implements AgentSession {
         throw new Error("Codex client not initialized");
       }
 
-      const isLiteralFollowUp =
-        typeof prompt === "string" &&
-        this.pendingLiteralFollowUpPrompt !== null &&
-        prompt === this.pendingLiteralFollowUpPrompt;
-      this.pendingLiteralFollowUpPrompt = null;
-
-      let effectivePrompt: CodexPromptInput = prompt;
-      if (!isLiteralFollowUp) {
-        const slashCommand = await this.resolveSlashCommandInvocation(prompt);
-        effectivePrompt = slashCommand
-          ? await this.buildCommandPromptInput(slashCommand.commandName, slashCommand.args)
-          : (await this.resolveMentionedSkills(prompt)).prompt;
-      }
+      const effectivePrompt = await this.resolveStartTurnPrompt(prompt);
 
       if (this.currentThreadId) {
         await this.ensureThreadLoaded();

@@ -57,6 +57,25 @@ export function buildWorkspaceAgentActivityIndex(
     });
   }
 
+  reconcilePreviousWorkspaceActivity(
+    agents,
+    activityByWorkspaceId,
+    newestAgentActivityByWorkspaceId,
+    previous,
+  );
+
+  if (previous && areWorkspaceAgentActivityIndexesIdentical(previous, activityByWorkspaceId)) {
+    return previous instanceof Map ? previous : new Map(previous);
+  }
+  return activityByWorkspaceId;
+}
+
+function reconcilePreviousWorkspaceActivity(
+  agents: ReadonlyMap<string, Agent>,
+  activityByWorkspaceId: Map<string, WorkspaceAgentActivity>,
+  newestAgentActivityByWorkspaceId: ReadonlyMap<string, number>,
+  previous?: ReadonlyMap<string, WorkspaceAgentActivity>,
+): void {
   for (const [workspaceId, activity] of activityByWorkspaceId) {
     activity.activityAt = newestAgentActivityByWorkspaceId.get(workspaceId) ?? 0;
     const previousActivity = previous?.get(workspaceId);
@@ -80,11 +99,6 @@ export function buildWorkspaceAgentActivityIndex(
       });
     }
   }
-
-  if (previous && areWorkspaceAgentActivityIndexesIdentical(previous, activityByWorkspaceId)) {
-    return previous instanceof Map ? previous : new Map(previous);
-  }
-  return activityByWorkspaceId;
 }
 
 /** Newest updatedAt, attentionTimestamp or lastUserMessageAt of any non-archived, non-background agent. */

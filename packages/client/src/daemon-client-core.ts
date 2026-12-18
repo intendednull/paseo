@@ -1705,6 +1705,26 @@ function toNotModifiedFileResult(
   };
 }
 
+function decodeLegacyConditionalFilePayload(
+  file: LegacyFileExplorerFilePayload | null | undefined,
+  maxBytes: number | undefined,
+): Extract<ConditionalFileReadResult, { status: "modified" }> {
+  if (!file) {
+    throw new Error("File unavailable.");
+  }
+  if (!isValidByteCount(file.size)) {
+    throw new Error("Invalid file size reported by daemon.");
+  }
+  if (maxBytes !== undefined && exceedsLegacyEncodedBudget(file, maxBytes)) {
+    throw new Error("File is too large to display");
+  }
+  const legacy = legacyExplorerFileToBytes(file);
+  if (maxBytes !== undefined && legacy.bytes.byteLength > maxBytes) {
+    throw new Error("File is too large to display");
+  }
+  return { status: "modified", ...legacy };
+}
+
 function legacyExplorerFileToBytes(file: LegacyFileExplorerFilePayload): FileReadResult {
   let bytes: Uint8Array;
   if (file.encoding === "base64" && file.content) {
@@ -6749,23 +6769,7 @@ export class DaemonClientCore {
       if (payload.notModified === true) {
         return toNotModifiedFileResult(payload, options?.ifRevision);
       }
-      if (!payload.file) {
-        throw new Error("File unavailable.");
-      }
-      if (!isValidByteCount(payload.file.size)) {
-        throw new Error("Invalid file size reported by daemon.");
-      }
-      if (
-        options?.maxBytes !== undefined &&
-        exceedsLegacyEncodedBudget(payload.file, options.maxBytes)
-      ) {
-        throw new Error("File is too large to display");
-      }
-      const legacy = legacyExplorerFileToBytes(payload.file);
-      if (options?.maxBytes !== undefined && legacy.bytes.byteLength > options.maxBytes) {
-        throw new Error("File is too large to display");
-      }
-      return { status: "modified", ...legacy };
+      return decodeLegacyConditionalFilePayload(payload.file, options?.maxBytes);
     } finally {
       this.pendingBinaryFileReads.delete(resolvedRequestId);
       this.activeBinaryFileTransfers.delete(resolvedRequestId);

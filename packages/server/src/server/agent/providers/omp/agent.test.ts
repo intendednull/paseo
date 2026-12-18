@@ -5,10 +5,7 @@ import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 
-import {
-  AgentCompactionRefusedError,
-  AgentManager,
-} from "../../agent-manager.js";
+import { AgentCompactionRefusedError, AgentManager } from "../../agent-manager.js";
 import type { AgentStreamEvent } from "../../agent-sdk-types.js";
 import type { PaseoToolCatalog } from "../../tools/types.js";
 import type { OmpAgentMessage } from "./rpc-types.js";
@@ -3078,6 +3075,15 @@ test("OMP resolves configured command and env for usage discovery and sessions",
   });
 });
 
+async function cleanupCompactionTestAgent(
+  manager: AgentManager,
+  agentId: string,
+  cwd: string,
+): Promise<void> {
+  await manager.closeAgent(agentId).catch(() => undefined);
+  await rm(cwd, { recursive: true, force: true });
+}
+
 describe("OMP programmatic compaction (compact_agent)", () => {
   test("compacts idle OMP agent with instructions and reports post-compaction usage", async () => {
     const runtime = new FakeOmp();
@@ -3090,10 +3096,7 @@ describe("OMP programmatic compaction (compact_agent)", () => {
     const manager = new AgentManager({ clients: { omp: client }, logger });
     const cwd = await mkdtemp(path.join(tmpdir(), "paseo-omp-compact-"));
     const agent = await manager.createAgent({ provider: "omp", cwd }, randomUUID(), { labels: {} });
-    onTestFinished(async () => {
-      await manager.closeAgent(agent.id).catch(() => undefined);
-      await rm(cwd, { recursive: true, force: true });
-    });
+    onTestFinished(() => cleanupCompactionTestAgent(manager, agent.id, cwd));
 
     const ompSession = runtime.latestSession();
     ompSession.state = { ...ompSession.state, isSettled: true, hasPendingAsyncWork: false };
@@ -3137,10 +3140,7 @@ describe("OMP programmatic compaction (compact_agent)", () => {
     const manager = new AgentManager({ clients: { omp: client }, logger });
     const cwd = await mkdtemp(path.join(tmpdir(), "paseo-omp-compact-refuse-"));
     const agent = await manager.createAgent({ provider: "omp", cwd }, randomUUID(), { labels: {} });
-    onTestFinished(async () => {
-      await manager.closeAgent(agent.id).catch(() => undefined);
-      await rm(cwd, { recursive: true, force: true });
-    });
+    onTestFinished(() => cleanupCompactionTestAgent(manager, agent.id, cwd));
 
     const ompSession = runtime.latestSession();
     ompSession.state = { ...ompSession.state, isSettled: true, hasPendingAsyncWork: true };
@@ -3174,10 +3174,7 @@ describe("OMP programmatic compaction (compact_agent)", () => {
     const manager = new AgentManager({ clients: { omp: client }, logger });
     const cwd = await mkdtemp(path.join(tmpdir(), "paseo-omp-compact-err-"));
     const agent = await manager.createAgent({ provider: "omp", cwd }, randomUUID(), { labels: {} });
-    onTestFinished(async () => {
-      await manager.closeAgent(agent.id).catch(() => undefined);
-      await rm(cwd, { recursive: true, force: true });
-    });
+    onTestFinished(() => cleanupCompactionTestAgent(manager, agent.id, cwd));
 
     const ompSession = runtime.latestSession();
     ompSession.state = { ...ompSession.state, isSettled: true, hasPendingAsyncWork: false };

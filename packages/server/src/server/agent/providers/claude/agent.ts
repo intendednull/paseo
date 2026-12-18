@@ -6285,39 +6285,7 @@ class ClaudeAgentSession implements AgentSession {
     const releasedErrorReply = this.withheldErrorReply.length > 0;
     this.releaseWithheldErrorReply(events);
     if (message.subtype === "success") {
-      if (this.activeTurnCompactError) {
-        const compactError = this.activeTurnCompactError;
-        this.activeTurnCompactError = null;
-        if (usage) events.push({ type: "usage_updated", provider: "claude", usage });
-        events.push(...this.sidechainTracker.finishAll("failed"));
-        events.push(this.buildTurnFailedEvent(compactError));
-        return;
-      }
-      events.push(...this.sidechainTracker.finishAll("completed"));
-      // Built-in slash commands (e.g. /voice, /usage, "Unknown command: …")
-      // run client-side in the Claude CLI with no model turn — output_tokens
-      // is 0 and the user-visible text is carried in `result`. Surface it only
-      // when the turn has not already emitted assistant text so zero-token
-      // accounting from provider gateways does not duplicate streamed output.
-      const resultText = typeof message.result === "string" ? message.result.trim() : "";
-      const outputTokens = message.usage?.output_tokens;
-      if (
-        resultText.length > 0 &&
-        outputTokens === 0 &&
-        !this.activeTurnHasAssistantText &&
-        !releasedErrorReply
-      ) {
-        events.push({
-          type: "timeline",
-          provider: "claude",
-          item: {
-            type: "assistant_message",
-            text: resultText,
-            messageId: message.uuid,
-          },
-        });
-      }
-      events.push({ type: "turn_completed", provider: "claude", usage, metrics: turnMetrics });
+      this.appendSuccessTurnOutcome(message, usage, turnMetrics, releasedErrorReply, events);
       return;
     }
     const errorMessage =
@@ -6332,6 +6300,48 @@ class ClaudeAgentSession implements AgentSession {
     }
     events.push(...this.sidechainTracker.finishAll("failed"));
     events.push(this.buildTurnFailedEvent(errorMessage));
+  }
+
+  private appendSuccessTurnOutcome(
+    message: Extract<SDKMessage, { type: "result"; subtype: "success" }>,
+    usage: AgentUsage | undefined,
+    turnMetrics: AgentMetric[],
+    releasedErrorReply: boolean,
+    events: AgentStreamEvent[],
+  ): void {
+    if (this.activeTurnCompactError) {
+      const compactError = this.activeTurnCompactError;
+      this.activeTurnCompactError = null;
+      if (usage) events.push({ type: "usage_updated", provider: "claude", usage });
+      events.push(...this.sidechainTracker.finishAll("failed"));
+      events.push(this.buildTurnFailedEvent(compactError));
+      return;
+    }
+    events.push(...this.sidechainTracker.finishAll("completed"));
+    // Built-in slash commands (e.g. /voice, /usage, "Unknown command: …")
+    // run client-side in the Claude CLI with no model turn — output_tokens
+    // is 0 and the user-visible text is carried in `result`. Surface it only
+    // when the turn has not already emitted assistant text so zero-token
+    // accounting from provider gateways does not duplicate streamed output.
+    const resultText = typeof message.result === "string" ? message.result.trim() : "";
+    const outputTokens = message.usage?.output_tokens;
+    if (
+      resultText.length > 0 &&
+      outputTokens === 0 &&
+      !this.activeTurnHasAssistantText &&
+      !releasedErrorReply
+    ) {
+      events.push({
+        type: "timeline",
+        provider: "claude",
+        item: {
+          type: "assistant_message",
+          text: resultText,
+          messageId: message.uuid,
+        },
+      });
+    }
+    events.push({ type: "turn_completed", provider: "claude", usage, metrics: turnMetrics });
   }
 
   private releaseWithheldErrorReply(events: AgentStreamEvent[]): void {

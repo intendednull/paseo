@@ -215,7 +215,8 @@ function buildWorkspaceGroups(
       );
       if (input.workspaceSort !== "activity") return groups;
       return groups.map((group) => ({
-        ...group,
+        key: group.key,
+        label: group.label,
         rows: [...group.rows].sort((left, right) =>
           compareByActivity(left, right, input.orderActivityAt),
         ),

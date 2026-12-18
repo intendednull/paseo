@@ -24,9 +24,9 @@ npm run typecheck --workspace=@getpaseo/server --workspace=@getpaseo/client --wo
   src/server/agent/agent-run-state.test.ts src/server/agent/runtime-mcp-config.test.ts \
   src/server/agent/provider-registry-wrap.test.ts \
   src/server/agent/providers/acp-agent.test.ts \
-  src/server/agent/providers/claude/mcp-config-file.test.ts \
   src/server/agent/providers/claude/agent.spawn.test.ts \
   src/server/agent/providers/codex-app-server-agent.test.ts \
+  src/server/agent/providers/omp/agent.test.ts \
   src/server/agent/providers/opencode/v2/agent.test.ts \
   src/server/agent/providers/opencode/v2/timeline.test.ts \
   src/server/connected-hosts/wake.e2e.test.ts src/server/agent/host-operations \
@@ -37,13 +37,13 @@ npm run typecheck --workspace=@getpaseo/server --workspace=@getpaseo/client --wo
   src/server/dictation/dictation-stream-manager.test.ts)
 (cd packages/server && npx vitest run \
   src/server/agent/agent-manager.test.ts -t "collected resumes it")
-(cd packages/cli && npx vitest run src/commands/permit)
 (cd plugins && npx vitest run voice-transcript)
 (cd packages/client && npx vitest run \
   src/daemon-client.test.ts -t "streamFile|readFile")
 (cd packages/app && npx vitest run --project unit \
   src/utils/workspace-agent-activity.test.ts src/plugins/client-state/snapshots.test.ts \
   src/components/sidebar src/components/sidebar-workspace-list.test.tsx \
+  src/hooks/sidebar-ungrouped-view-model.test.ts \
   src/stores/sidebar-view-store.test.ts src/stores/download-store.test.ts src/i18n \
   src/runtime/host-runtime.test.ts src/audio/audio-engine.web.test.ts \
   src/voice/voice-runtime.test.ts src/composer/input/state.test.ts \

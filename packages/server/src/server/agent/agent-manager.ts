@@ -5696,6 +5696,38 @@ export class AgentManager {
     throw error;
   }
 
+  private async recordRejectedSubmittedPrompt(
+    agent: ActiveManagedAgent,
+    effectivePrompt: AgentPromptInput,
+    options?: AgentPromptSubmissionOptions,
+  ): Promise<void> {
+    if (!options?.clientMessageId) return;
+    await this.recordSubmittedPrompt(agent, effectivePrompt, options.clientMessageId, "rejected", {
+      messageId: options.clientMessageId,
+      uploadedImages: options.uploadedImages,
+      uploadedImagesByMessageId: options.uploadedImagesByMessageId,
+    });
+  }
+
+  private async handleCanceledPendingTurnStart(
+    agent: ActiveManagedAgent,
+    agentId: string,
+    pendingRun: PendingForegroundRun,
+    effectivePrompt: AgentPromptInput,
+    options?: AgentPromptSubmissionOptions,
+  ): Promise<void> {
+    if (pendingRun.settled) return;
+    await this.recordRejectedSubmittedPrompt(agent, effectivePrompt, options);
+    await this.handleStreamEvent(agent, {
+      type: "turn_canceled",
+      provider: agent.provider,
+      reason: "interrupted",
+    });
+    const wakeFollowUp = this.finalizeForegroundTurn(agent);
+    this.runs.settleForegroundRun(agentId, pendingRun.token);
+    if (wakeFollowUp) this.queuedFollowUpHook?.onForegroundTurnFinalized(agent.id);
+  }
+
   private async startPendingForegroundTurn(params: {
     agent: ActiveManagedAgent;
     agentId: string;
@@ -5735,29 +5767,13 @@ export class AgentManager {
         this.abortPendingStartWithoutFailure(agent, agentId, pendingRun, error);
       }
       if (error instanceof AgentTurnStartCanceledError) {
-        if (!pendingRun.settled) {
-          if (options?.clientMessageId) {
-            await this.recordSubmittedPrompt(
-              agent,
-              effectivePrompt,
-              options.clientMessageId,
-              "rejected",
-              {
-                messageId: options.clientMessageId,
-                uploadedImages: options.uploadedImages,
-                uploadedImagesByMessageId: options.uploadedImagesByMessageId,
-              },
-            );
-          }
-          await this.handleStreamEvent(agent, {
-            type: "turn_canceled",
-            provider: agent.provider,
-            reason: "interrupted",
-          });
-          const wakeFollowUp = this.finalizeForegroundTurn(agent);
-          this.runs.settleForegroundRun(agentId, pendingRun.token);
-          if (wakeFollowUp) this.queuedFollowUpHook?.onForegroundTurnFinalized(agent.id);
-        }
+        await this.handleCanceledPendingTurnStart(
+          agent,
+          agentId,
+          pendingRun,
+          effectivePrompt,
+          options,
+        );
         return null;
       }
       if (pendingRun.settled) {
@@ -5779,19 +5795,7 @@ export class AgentManager {
       this.runs.settleForegroundStart(pendingRun, { status: "failed", error: errorMsg });
       try {
         // A terminal rejection belongs after the submitted prompt even though no provider turn exists.
-        if (options?.clientMessageId) {
-          await this.recordSubmittedPrompt(
-            agent,
-            effectivePrompt,
-            options.clientMessageId,
-            "rejected",
-            {
-              messageId: options.clientMessageId,
-              uploadedImages: options.uploadedImages,
-              uploadedImagesByMessageId: options.uploadedImagesByMessageId,
-            },
-          );
-        }
+        await this.recordRejectedSubmittedPrompt(agent, effectivePrompt, options);
         await this.handleStreamEvent(agent, {
           type: "turn_failed",
           provider: agent.provider,

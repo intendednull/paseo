@@ -634,14 +634,7 @@ export class OpenCodeV2Session implements AgentSession {
         cursor = page.cursor.next ?? undefined;
       } while (cursor);
     }
-    for (const directory of directories) {
-      try {
-        const shells = await this.client.shell.list({ location: { directory } }, request);
-        if (shells.data.some((shell) => shell.status === "running")) return false;
-      } catch (error) {
-        if (!isOpenCodeLocationNotFound(error)) throw error;
-      }
-    }
+    if (await this.hasRunningShells(directories, request)) return false;
     if (options?.checkRunningCompaction) {
       const currentMessages = await messages(this.client, this.id);
       if (
@@ -653,6 +646,20 @@ export class OpenCodeV2Session implements AgentSession {
       }
     }
     return this.isLocallySafeForCompaction();
+  }
+  private async hasRunningShells(
+    directories: ReadonlySet<string>,
+    request: { signal: AbortSignal },
+  ): Promise<boolean> {
+    for (const directory of directories) {
+      try {
+        const shells = await this.client.shell.list({ location: { directory } }, request);
+        if (shells.data.some((shell) => shell.status === "running")) return true;
+      } catch (error) {
+        if (!isOpenCodeLocationNotFound(error)) throw error;
+      }
+    }
+    return false;
   }
   async startTurn(prompt: AgentPromptInput, options?: AgentRunOptions) {
     if (options?.admitBeforeDispatch) {

@@ -15,7 +15,6 @@ import {
 } from "@/components/attachment-pill";
 import { MarkdownRenderer } from "@/components/markdown/renderer";
 import type { MarkdownImageContext } from "@/components/markdown/images";
-import { useRetainedPanelActive } from "@/components/retained-panel";
 import {
   isRewindableMessage,
   RewindMenu,
