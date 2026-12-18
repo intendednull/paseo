@@ -89,7 +89,7 @@ authentication failures stay in `error` until an update changes the connection, 
 
 Link retries are jittered (each wait up to 20 % shorter than its backoff step, never longer, so the
 first retry stays within 1.5 s) so that links dropped together don't redial together; the advertised
-`nextRetryAt` is the real retry. A link offline for more than 10 minutes backs off up to 10 minutes
+`nextRetryAt` is the real retry. A link offline for more than 10 minutes backs off up to 5 minutes
 instead of 30 s, so a stopped host isn't dialled every 30 s for days. `resetOffline` (SDK
 `hosts.resetLinks()`, also run by A itself when its wall clock jumps more than 30 s past its monotonic
 clock, i.e. after a suspend) redials every enabled offline or connecting link at once, at most four
@@ -97,8 +97,10 @@ at a time, each until it connects or fails (15 s at most), and has online links 
 A link a wake is bringing up is left to the wake. A call during a pass gets one more pass after it,
 shared by every such call. It never wakes a host.
 
-A route to an offline host fails at once with `host_offline`, unless a plugin registered
-`host.route.offline` and the route carries work: daemon-MCP `create_agent`, `create_workspace` and
+A route to an offline host fails at once with `host_offline`, unless it carries work: then a plugin
+that registered `host.route.offline` is offered the host, and when none wakes it, A redials it and
+waits up to 3 s before failing (a host back while its link sits out a long backoff is reached at
+once). Routes that carry work are daemon-MCP `create_agent`, `create_workspace` and
 `send_agent_prompt`, or a session route opened with `wake: true` (the app sets it only when it sends a
 message to a routed host that is offline). The registry then offers the host to the plugin, resets
 its link so the backoff doesn't delay the reconnect, and waits up to

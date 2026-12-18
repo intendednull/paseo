@@ -175,7 +175,7 @@ test("a resume while the saved hosts can't be read is logged, never an unhandled
   expect(unhandled).toEqual([]);
 });
 
-test("a link down for ten minutes backs off up to ten minutes; a fresh absence keeps the 30 s cap", async () => {
+test("a link down for ten minutes backs off up to five minutes; a fresh absence keeps the 30 s cap", async () => {
   vi.useFakeTimers({ toFake: ["Date"] });
   const caps: (number | undefined)[] = [];
   const setCap = DaemonClient.prototype.setReconnectMaxDelay;
@@ -190,13 +190,13 @@ test("a link down for ten minutes backs off up to ten minutes; a fresh absence k
   await expect.poll(() => caps.length).toBeGreaterThan(0);
   expect(new Set(caps)).toEqual(new Set([undefined]));
   vi.setSystemTime(Date.now() + 10 * 60_000);
-  await expect.poll(() => caps.at(-1), { timeout: 5_000 }).toBe(10 * 60_000);
+  await expect.poll(() => caps.at(-1), { timeout: 5_000 }).toBe(5 * 60_000);
   // A reset starts a fresh client; the link is still long gone, so it keeps the long cap after
   // its first (immediate) dial.
   const before = caps.length;
   await hosts.resetOffline();
   await expect.poll(() => caps.length, { timeout: 5_000 }).toBeGreaterThan(before);
-  expect(new Set(caps.slice(before))).toEqual(new Set([10 * 60_000]));
+  expect(new Set(caps.slice(before))).toEqual(new Set([5 * 60_000]));
 }, 20_000);
 
 test("the daemon resets its links on its own when the clocks say the machine slept", async () => {
