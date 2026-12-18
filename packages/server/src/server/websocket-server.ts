@@ -180,7 +180,7 @@ import {
   type DaemonAuthConfig,
 } from "./auth.js";
 import { DaemonPasswordStore } from "./auth/daemon-password-store.js";
-import { resolveSessionAdmission } from "./session-admission-auth.js";
+import { resolveSessionAdmission, type AdmissionFailure } from "./session-admission-auth.js";
 import {
   WebSocketRuntimeMetricsWindow,
   type WebSocketRuntimeCounters,
@@ -2446,6 +2446,7 @@ export class VoiceAssistantWebSocketServer {
         if (resolved.rejection === "throttled") {
           this.closeThrottledHello(ws);
         } else {
+          this.logRejectedHelloCredential(pending, message, resolved.rejection);
           await this.rejectHello(ws, message, {
             reason: resolved.rejection,
             accepts: ["password"],
@@ -2479,6 +2480,22 @@ export class VoiceAssistantWebSocketServer {
       }
       return false;
     }
+  }
+
+  /**
+   * A wrong credential is logged with the connection's identity fields (transport, relay
+   * connection id or remote address). The password limiter bounds how fast these arrive.
+   */
+  private logRejectedHelloCredential(
+    pending: PendingConnection,
+    message: WSHelloMessage,
+    rejection: AdmissionFailure,
+  ): void {
+    if (rejection !== "incorrect_password") return;
+    pending.connectionLogger.warn(
+      { credential: message.auth?.kind },
+      "Rejected hello with an incorrect credential",
+    );
   }
 
   private closeThrottledHello(ws: WebSocketLike): void {

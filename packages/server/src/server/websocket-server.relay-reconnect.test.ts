@@ -543,6 +543,43 @@ describe("relay external socket reconnect behavior", () => {
       await server.close();
     }
   });
+
+  test("logs a wrong relay hello password with the connection, never the password", async () => {
+    const logger = createLogger();
+    const server = createServer({
+      logger,
+      auth: {
+        password: "$2b$12$OLxyuuP9uLK30Uzc4wQX0O6liuU/Q1t5P2b0Ebf36mULvpVK3DRZW",
+        localCredential: () => null,
+      },
+    });
+    const socket = new MockSocket();
+    try {
+      await server.attachExternalSocket(socket, {
+        transport: "relay",
+        relayConnectionId: "conn_guesser",
+      });
+      socket.emit(
+        "message",
+        JSON.stringify({
+          ...createHelloMessage("relay-guesser"),
+          auth: { kind: "password", password: "guess-secret" },
+        }),
+      );
+      await vi.waitFor(() => expect(socket.readyState).toBe(3));
+      expect(logger.warn).toHaveBeenCalledWith(
+        { credential: "password" },
+        "Rejected hello with an incorrect credential",
+      );
+      expect(logger.child).toHaveBeenCalledWith(
+        expect.objectContaining({ transport: "relay", relayConnectionId: "conn_guesser" }),
+      );
+      expect(JSON.stringify(logger.warn.mock.calls)).not.toContain("guess-secret");
+    } finally {
+      await server.close();
+    }
+  });
+
   test("admits a relay hello password, but rejects a wrong or missing password", async () => {
     const server = createServer({
       auth: {

@@ -25,6 +25,7 @@ export interface BearerAuthRejectContext {
   path: string;
   method: string;
   hasToken: boolean;
+  remoteAddress?: string;
 }
 
 interface BearerValidationInput {
@@ -140,6 +141,7 @@ export function createRequireBearerMiddleware(
               path: req.path,
               method: req.method,
               hasToken: token !== null,
+              ...(req.socket?.remoteAddress ? { remoteAddress: req.socket.remoteAddress } : {}),
             });
             if (verification.throttled) {
               res.status(429).json({ error: "Too many authentication attempts" });

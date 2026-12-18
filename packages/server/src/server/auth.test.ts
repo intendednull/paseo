@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import {
+  type BearerAuthRejectContext,
   createRequireBearerMiddleware,
   extractHttpBearerToken,
   extractWsBearerProtocol,
@@ -108,6 +109,43 @@ describe("daemon bearer validator", () => {
     await settled;
     expect(statusCode).toBe(429);
     expect(body).toEqual({ error: "Too many authentication attempts" });
+  });
+
+  test("reports a rejected password with the caller's address", async () => {
+    const rejections: BearerAuthRejectContext[] = [];
+    const middleware = createRequireBearerMiddleware(
+      {
+        getPasswordHash: () => CORRECT_PASSWORD_HASH,
+        verifyPassword: async () => ({ ok: false, throttled: false }),
+      },
+      (context) => rejections.push(context),
+    );
+    const req = {
+      method: "GET",
+      path: "/api/agents",
+      headers: {},
+      socket: { remoteAddress: "203.0.113.7" },
+      header: (name: string) =>
+        name.toLowerCase() === "authorization" ? "Bearer guess" : undefined,
+    } as unknown as Parameters<typeof middleware>[0];
+    let statusCode: number | undefined;
+    await new Promise<void>((resolve) => {
+      const res = {
+        status(code: number) {
+          statusCode = code;
+          return this;
+        },
+        json() {
+          resolve();
+          return this;
+        },
+      } as unknown as Parameters<typeof middleware>[1];
+      middleware(req, res, () => resolve());
+    });
+    expect(statusCode).toBe(401);
+    expect(rejections).toEqual([
+      { path: "/api/agents", method: "GET", hasToken: true, remoteAddress: "203.0.113.7" },
+    ]);
   });
 });
 
