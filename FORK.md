@@ -106,6 +106,15 @@ The commit trailers are authoritative; this is the summary.
 | feat(app): group ephemeral hosts and hide inactive ones                    | upstream groups or hides short-lived connected hosts                  |
 | feat(voice): operator tone: a hint of how the user sounded                 | the voice agent hears the user's audio, or upstream passes tone       |
 | feat(app): forget routed hosts whose origin is no longer saved             | upstream prunes routed hosts whose origin is removed                  |
+| fix(server): bound relay password checks; remember a verified one          | upstream lets a verified password skip its attempt limiter            |
+| fix(server): cap relay data sockets and their message size                 | upstream caps relay data sockets and their message size               |
+| fix(server): accept the local credential only from local peers             | upstream ties the local credential to local transports                |
+| fix(client): keep reconnecting after an endpoint security close            | upstream stops treating unauthenticated handshake failures as final   |
+| fix(client): a relay close reason is never a password verdict              | upstream stops reading relay close reasons as auth failures           |
+| fix(app): a pairing link with a new daemon key drops the saved password    | upstream binds saved host credentials to the daemon key               |
+| fix(app): one relay key per host; no password over routed links            | upstream stops sending a host's saved password over routed links      |
+| fix(server): log rejected passwords with where they came from              | upstream logs rejected daemon credentials with their source           |
+| test(server): a throttled hello closes as retryable                        | upstream tests that a throttled hello closes as retryable             |
 
 ## Branches
 
