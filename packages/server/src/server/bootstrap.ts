@@ -224,6 +224,7 @@ import { withTimeout } from "../utils/promise-timeout.js";
 import { isHostnameAllowed, type HostnamesConfig } from "./hostnames.js";
 import {
   createRequireBearerMiddleware,
+  isLocalCredentialRequest,
   resolveAgentMcpCaller,
   type DaemonAuthConfig,
 } from "./auth.js";
@@ -1927,6 +1928,7 @@ async function assemblePaseoDaemon({
         queryCallerAgentId: parseQueryCallerAgentId(req.query.callerAgentId),
         resolveAgentToken: (token) => agentMcpTokens.resolve(token),
         localCredential,
+        localPeer: isLocalCredentialRequest(req),
         passwordHash: passwordStore.getPasswordHash(),
         verifyPassword: (token) => passwordStore.verify(token),
       });

@@ -12,13 +12,23 @@ export async function resolveSessionAdmission(input: {
   credential: WSHelloMessage["auth"];
   passwordHash: string | undefined;
   localCredential: string | null;
+  /**
+   * The local credential proves only that the caller can read the daemon's home.
+   * It is accepted from loopback and local IPC peers, never through the relay or a
+   * remote peer, where the password is the only credential.
+   */
+  localPeer: boolean;
   verifyPassword?: (candidate: string) => Promise<{ ok: boolean; throttled: boolean }>;
 }): Promise<AdmissionResolution> {
   const { credential, passwordHash, localCredential, verifyPassword } = input;
   // Check localCredential before returning early on !passwordHash so local desktop
   // and CLI sessions connected before a password exists carry authMethod: "local_credential".
   if (credential?.kind === "localCredential") {
-    if (localCredential && matchesLocalCredential(localCredential, credential.token)) {
+    if (
+      input.localPeer &&
+      localCredential &&
+      matchesLocalCredential(localCredential, credential.token)
+    ) {
       return {
         admission: {
           principalId: "owner",

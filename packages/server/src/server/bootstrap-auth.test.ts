@@ -627,21 +627,49 @@ describe("daemon bearer auth", () => {
     }
   });
 
-  test("admits matching localCredential even with forwarded external headers and falls back to password when stale", async () => {
+  test("admits matching localCredential from this machine, refuses it through a proxy, and falls back to password when stale", async () => {
     const daemonHandle = await createTestPaseoDaemon({ auth: { password: CORRECT_PASSWORD_HASH } });
     const target = `127.0.0.1:${daemonHandle.port}`;
     await writeFile(join(daemonHandle.paseoHome, "paseo.pid"), JSON.stringify({ listen: target }));
 
-    // Valid local-credential works with zero password prompt even when forwarded headers are present.
+    // Valid local-credential works with zero password prompt from this machine.
     const validLocalClient = new DaemonClient({
       url: `ws://${target}/ws`,
-      clientId: "desktop-nonloopback-local-cred",
+      clientId: "desktop-local-cred",
+      clientType: "browser",
+      localCredential: async () =>
+        readLocalCredentialForTarget(daemonHandle.paseoHome, target) ?? undefined,
+      webSocketFactory: (url, options) =>
+        new WebSocket(url, options?.protocols, { headers: options?.headers }),
+      reconnect: { enabled: false },
+    });
+
+    // A reverse proxy on this machine connects over loopback but forwards from anywhere.
+    const forwardedHeaders = { "X-Forwarded-For": "203.0.113.9" };
+    const forwardedLocalClient = new DaemonClient({
+      url: `ws://${target}/ws`,
+      clientId: "proxied-local-cred",
       clientType: "browser",
       localCredential: async () =>
         readLocalCredentialForTarget(daemonHandle.paseoHome, target) ?? undefined,
       webSocketFactory: (url, options) =>
         new WebSocket(url, options?.protocols, {
-          headers: { ...options?.headers, "X-Forwarded-For": "203.0.113.9" },
+          headers: { ...options?.headers, ...forwardedHeaders },
+        }),
+      reconnect: { enabled: false },
+    });
+
+    // Through the proxy, a client that also holds the password falls back to it.
+    const forwardedPasswordClient = new DaemonClient({
+      url: `ws://${target}/ws`,
+      clientId: "proxied-local-cred-password",
+      clientType: "browser",
+      password: "correct-password",
+      localCredential: async () =>
+        readLocalCredentialForTarget(daemonHandle.paseoHome, target) ?? undefined,
+      webSocketFactory: (url, options) =>
+        new WebSocket(url, options?.protocols, {
+          headers: { ...options?.headers, ...forwardedHeaders },
         }),
       reconnect: { enabled: false },
     });
@@ -673,6 +701,27 @@ describe("daemon bearer auth", () => {
       await validLocalClient.connect();
       expect(validLocalClient.getLastServerInfoMessage()?.localCredentialAuth).toBe(true);
 
+      await expect(forwardedLocalClient.connect()).rejects.toThrow(DaemonAuthenticationError);
+      expect(forwardedLocalClient.helloRejection).toEqual({
+        reason: "incorrect_password",
+        accepts: ["password"],
+      });
+
+      await forwardedPasswordClient.connect();
+      expect(forwardedPasswordClient.getLastServerInfoMessage()?.localCredentialAuth).toBe(false);
+
+      // The HTTP status route refuses the local credential through the proxy too.
+      const localCredential = readLocalCredentialForTarget(daemonHandle.paseoHome, target);
+      const statusUrl = `http://${target}/api/status`;
+      const direct = await fetch(statusUrl, {
+        headers: { Authorization: `Bearer ${localCredential}` },
+      });
+      expect(direct.status).toBe(200);
+      const proxied = await fetch(statusUrl, {
+        headers: { Authorization: `Bearer ${localCredential}`, ...forwardedHeaders },
+      });
+      expect(proxied.status).toBe(401);
+
       await fallbackClient.connect();
       expect(fallbackClient.getLastServerInfoMessage()?.serverId).toBe(
         daemonHandle.daemon.getServerId(),
@@ -686,6 +735,8 @@ describe("daemon bearer auth", () => {
       });
     } finally {
       await validLocalClient.close();
+      await forwardedLocalClient.close();
+      await forwardedPasswordClient.close();
       await fallbackClient.close();
       await wrongPasswordClient.close();
       await daemonHandle.close();

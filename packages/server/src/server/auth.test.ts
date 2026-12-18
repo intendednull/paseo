@@ -9,7 +9,9 @@ import {
   extractWsBearerProtocol,
   extractWsBearerToken,
   hashDaemonPassword,
+  hasForwardingHeaders,
   isBearerTokenValidAsync,
+  isLocalCredentialPeer,
   resolveAgentMcpCaller,
   shouldBypassBearerAuth,
 } from "./auth.js";
@@ -121,6 +123,7 @@ describe("agent MCP caller resolver", () => {
         queryCallerAgentId: undefined,
         resolveAgentToken,
         localCredential: LOCAL_CREDENTIAL,
+        localPeer: true,
         passwordHash: undefined,
       }),
     ).toEqual({ kind: "unauthorized" });
@@ -131,6 +134,7 @@ describe("agent MCP caller resolver", () => {
         queryCallerAgentId: undefined,
         resolveAgentToken,
         localCredential: LOCAL_CREDENTIAL,
+        localPeer: true,
         passwordHash: undefined,
       }),
     ).toEqual({ kind: "unauthorized" });
@@ -141,6 +145,7 @@ describe("agent MCP caller resolver", () => {
         queryCallerAgentId: "agent-1",
         resolveAgentToken,
         localCredential: LOCAL_CREDENTIAL,
+        localPeer: true,
         passwordHash: undefined,
       }),
     ).toEqual({ kind: "unauthorized" });
@@ -153,6 +158,7 @@ describe("agent MCP caller resolver", () => {
         queryCallerAgentId: undefined,
         resolveAgentToken,
         localCredential: LOCAL_CREDENTIAL,
+        localPeer: true,
         passwordHash: undefined,
       }),
     ).toEqual({ kind: "agent", agentId: "agent-1" });
@@ -163,6 +169,7 @@ describe("agent MCP caller resolver", () => {
         queryCallerAgentId: "agent-1",
         resolveAgentToken,
         localCredential: LOCAL_CREDENTIAL,
+        localPeer: true,
         passwordHash: CORRECT_PASSWORD_HASH,
       }),
     ).toEqual({ kind: "agent", agentId: "agent-1" });
@@ -175,6 +182,7 @@ describe("agent MCP caller resolver", () => {
         queryCallerAgentId: "agent-2",
         resolveAgentToken,
         localCredential: LOCAL_CREDENTIAL,
+        localPeer: true,
         passwordHash: undefined,
       }),
     ).toEqual({
@@ -188,6 +196,7 @@ describe("agent MCP caller resolver", () => {
         queryCallerAgentId: "",
         resolveAgentToken,
         localCredential: LOCAL_CREDENTIAL,
+        localPeer: true,
         passwordHash: undefined,
       }),
     ).toEqual({
@@ -203,6 +212,7 @@ describe("agent MCP caller resolver", () => {
         queryCallerAgentId: undefined,
         resolveAgentToken,
         localCredential: LOCAL_CREDENTIAL,
+        localPeer: true,
         passwordHash: undefined,
       }),
     ).toEqual({ kind: "owner", callerAgentId: undefined });
@@ -213,6 +223,7 @@ describe("agent MCP caller resolver", () => {
         queryCallerAgentId: "agent-2",
         resolveAgentToken,
         localCredential: LOCAL_CREDENTIAL,
+        localPeer: true,
         passwordHash: CORRECT_PASSWORD_HASH,
       }),
     ).toEqual({ kind: "owner", callerAgentId: "agent-2" });
@@ -225,6 +236,7 @@ describe("agent MCP caller resolver", () => {
         queryCallerAgentId: "agent-2",
         resolveAgentToken,
         localCredential: LOCAL_CREDENTIAL,
+        localPeer: true,
         passwordHash: CORRECT_PASSWORD_HASH,
       }),
     ).toEqual({ kind: "owner", callerAgentId: "agent-2" });
@@ -235,6 +247,7 @@ describe("agent MCP caller resolver", () => {
         queryCallerAgentId: undefined,
         resolveAgentToken,
         localCredential: LOCAL_CREDENTIAL,
+        localPeer: true,
         passwordHash: CORRECT_PASSWORD_HASH,
       }),
     ).toEqual({ kind: "unauthorized" });
@@ -245,20 +258,91 @@ describe("agent MCP caller resolver", () => {
         queryCallerAgentId: undefined,
         resolveAgentToken,
         localCredential: LOCAL_CREDENTIAL,
+        localPeer: true,
         passwordHash: CORRECT_PASSWORD_HASH,
         verifyPassword: async () => ({ ok: false, throttled: true }),
       }),
     ).toEqual({ kind: "throttled" });
   });
+
+  test("refuses localCredential from a peer that is not on this machine", async () => {
+    expect(
+      await resolveAgentMcpCaller({
+        authorizationHeader: `Bearer ${LOCAL_CREDENTIAL}`,
+        queryCallerAgentId: undefined,
+        resolveAgentToken,
+        localCredential: LOCAL_CREDENTIAL,
+        localPeer: false,
+        passwordHash: undefined,
+      }),
+    ).toEqual({ kind: "unauthorized" });
+  });
+});
+
+describe("local credential peers", () => {
+  test("accepts unix sockets, loopback and the daemon's own address, never a forwarded request", () => {
+    expect(isLocalCredentialPeer({ forwarded: false })).toBe(true);
+    expect(isLocalCredentialPeer({ remoteAddress: "127.0.0.1", forwarded: false })).toBe(true);
+    expect(isLocalCredentialPeer({ remoteAddress: "::ffff:127.0.0.1", forwarded: false })).toBe(
+      true,
+    );
+    expect(isLocalCredentialPeer({ remoteAddress: "::1", forwarded: false })).toBe(true);
+    expect(
+      isLocalCredentialPeer({
+        remoteAddress: "100.64.0.5",
+        localAddress: "100.64.0.5",
+        forwarded: false,
+      }),
+    ).toBe(true);
+    expect(
+      isLocalCredentialPeer({
+        remoteAddress: "10.0.0.2",
+        localAddress: "10.0.0.1",
+        forwarded: false,
+      }),
+    ).toBe(false);
+    expect(isLocalCredentialPeer({ remoteAddress: "::ffff:192.168.1.5", forwarded: false })).toBe(
+      false,
+    );
+    expect(isLocalCredentialPeer({ remoteAddress: "127.0.0.1", forwarded: true })).toBe(false);
+    expect(isLocalCredentialPeer({ forwarded: true })).toBe(false);
+  });
+
+  test("treats Forwarded, X-Forwarded-For and X-Real-IP as forwarding", () => {
+    expect(hasForwardingHeaders({})).toBe(false);
+    expect(hasForwardingHeaders({ forwarded: "for=203.0.113.7" })).toBe(true);
+    expect(hasForwardingHeaders({ "x-forwarded-for": "203.0.113.7" })).toBe(true);
+    expect(hasForwardingHeaders({ "x-real-ip": "203.0.113.7" })).toBe(true);
+  });
 });
 
 describe("hello admission", () => {
+  test("refuses a matching local credential from a relay or remote peer", async () => {
+    const input = {
+      localCredential: "current",
+      credential: { kind: "localCredential" as const, token: "current" },
+    };
+    expect(
+      await resolveSessionAdmission({
+        ...input,
+        passwordHash: CORRECT_PASSWORD_HASH,
+        localPeer: false,
+      }),
+    ).toEqual({ rejection: "incorrect_password" });
+    // Without a password the session is admitted, but never as a local-credential session,
+    // which may change the password without the current one.
+    expect(
+      await resolveSessionAdmission({ ...input, passwordHash: undefined, localPeer: false }),
+    ).toMatchObject({ admission: { principalId: "owner", authMethod: "unprotected" } });
+  });
+
   test("admits a stale local credential as unprotected when no password is configured", async () => {
     expect(
       await resolveSessionAdmission({
         credential: { kind: "localCredential", token: "stale" },
         passwordHash: undefined,
         localCredential: "current",
+        localPeer: true,
       }),
     ).toMatchObject({ admission: { principalId: "owner", authMethod: "unprotected" } });
   });
@@ -269,6 +353,7 @@ describe("hello admission", () => {
         credential: { kind: "localCredential", token: "current" },
         passwordHash: undefined,
         localCredential: "current",
+        localPeer: true,
       }),
     ).toMatchObject({ admission: { principalId: "owner", authMethod: "local_credential" } });
   });
@@ -280,6 +365,7 @@ describe("hello admission", () => {
       const input = {
         passwordHash: CORRECT_PASSWORD_HASH,
         localCredential: second,
+        localPeer: true,
       };
       expect(
         await resolveSessionAdmission({

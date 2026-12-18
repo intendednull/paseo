@@ -590,7 +590,7 @@ describe("relay external socket reconnect behavior", () => {
     }
   });
 
-  test("admits matching localCredential on non-loopback direct TCP and admits stale localCredential on passwordless daemons", async () => {
+  test("admits matching localCredential from this machine on a non-loopback listen and admits stale localCredential on passwordless daemons", async () => {
     const protectedServer = createServer({
       auth: {
         password: "$2b$12$OLxyuuP9uLK30Uzc4wQX0O6liuU/Q1t5P2b0Ebf36mULvpVK3DRZW",
@@ -610,7 +610,8 @@ describe("relay external socket reconnect behavior", () => {
           origin: "http://192.168.1.50:6767",
           "user-agent": "vitest",
         },
-        socket: { remoteAddress: "192.168.1.50" },
+        // The CLI and desktop dial the daemon's own listen address, so they arrive from it.
+        socket: { remoteAddress: "192.168.1.50", localAddress: "192.168.1.50" },
         url: "/ws",
       };
       const protectedSocket = new MockSocket();
@@ -656,6 +657,67 @@ describe("relay external socket reconnect behavior", () => {
       await passwordlessServer.close();
     }
   });
+
+  test("refuses the localCredential through the relay, from a remote peer, or through a proxy", async () => {
+    const server = createServer({
+      auth: {
+        password: "$2b$12$OLxyuuP9uLK30Uzc4wQX0O6liuU/Q1t5P2b0Ebf36mULvpVK3DRZW",
+        localCredential: () => "local-token",
+      },
+    });
+    const localCredentialHello = (clientId: string) =>
+      JSON.stringify({
+        ...createHelloMessage(clientId),
+        auth: { kind: "localCredential", token: "local-token" },
+      });
+    const expectRefused = async (socket: MockSocket) => {
+      await vi.waitFor(() => expect(socket.readyState).toBe(3));
+      expect(sentServerInfoEnvelopes(socket)).toHaveLength(0);
+      expect(socket.sent).toContain(
+        JSON.stringify({
+          type: "hello.rejected",
+          reason: "incorrect_password",
+          accepts: ["password"],
+        }),
+      );
+    };
+    try {
+      const relaySocket = new MockSocket();
+      await server.attachExternalSocket(relaySocket, { transport: "relay" });
+      relaySocket.emit("message", localCredentialHello("relay-local-cred"));
+      await expectRefused(relaySocket);
+
+      const remoteSocket = new MockSocket();
+      await asInternals<WebSocketServerInternals>(server).attachSocket(remoteSocket, {
+        headers: { host: "192.168.1.50:6767", "user-agent": "vitest" },
+        socket: { remoteAddress: "192.168.1.77", localAddress: "192.168.1.50" },
+        url: "/ws",
+      });
+      remoteSocket.emit("message", localCredentialHello("remote-local-cred"));
+      await expectRefused(remoteSocket);
+
+      const proxiedSocket = new MockSocket();
+      await asInternals<WebSocketServerInternals>(server).attachSocket(proxiedSocket, {
+        headers: { host: "127.0.0.1:6767", "x-forwarded-for": "203.0.113.9" },
+        socket: { remoteAddress: "127.0.0.1", localAddress: "127.0.0.1" },
+        url: "/ws",
+      });
+      proxiedSocket.emit("message", localCredentialHello("proxied-local-cred"));
+      await expectRefused(proxiedSocket);
+
+      const loopbackSocket = new MockSocket();
+      await asInternals<WebSocketServerInternals>(server).attachSocket(loopbackSocket, {
+        headers: { host: "127.0.0.1:6767" },
+        socket: { remoteAddress: "127.0.0.1", localAddress: "127.0.0.1" },
+        url: "/ws",
+      });
+      loopbackSocket.emit("message", localCredentialHello("loopback-local-cred"));
+      await vi.waitFor(() => expect(sentServerInfoEnvelopes(loopbackSocket)).toHaveLength(1));
+    } finally {
+      await server.close();
+    }
+  });
+
   beforeEach(() => {
     sessionMock.instances.length = 0;
     vi.useFakeTimers();

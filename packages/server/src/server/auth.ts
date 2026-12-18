@@ -1,5 +1,6 @@
 import { compare, hash, hashSync } from "bcryptjs";
-import type { RequestHandler } from "express";
+import type { Request, RequestHandler } from "express";
+import type { IncomingHttpHeaders } from "node:http";
 import type { DaemonPasswordStore } from "./auth/daemon-password-store.js";
 import { matchesLocalCredential } from "./local-credential.js";
 
@@ -123,7 +124,10 @@ export function createRequireBearerMiddleware(
     void (async () => {
       try {
         const token = extractHttpBearerToken(req.header("authorization"));
-        const localCredential = req.path === "/api/status" ? auth?.localCredential?.() : null;
+        const localCredential =
+          req.path === "/api/status" && auth?.localCredential && isLocalCredentialRequest(req)
+            ? auth.localCredential()
+            : null;
         const isLocal =
           localCredential !== null &&
           localCredential !== undefined &&
@@ -154,6 +158,49 @@ export function createRequireBearerMiddleware(
   };
 }
 
+export interface LocalCredentialPeer {
+  remoteAddress?: string;
+  localAddress?: string;
+  forwarded: boolean;
+}
+
+/**
+ * The local credential proves only that the caller can read the daemon's home, so it
+ * is accepted only from this machine: a unix socket or pipe (no remote address), a
+ * loopback address, or the daemon's own listen address (a non-loopback listen the CLI
+ * and desktop dial directly). A request a reverse proxy forwarded is refused even when
+ * the proxy connects over loopback; a proxy that adds no forwarding header looks local.
+ */
+export function isLocalCredentialPeer(peer: LocalCredentialPeer): boolean {
+  if (peer.forwarded) return false;
+  if (peer.remoteAddress === undefined) return true;
+  return isLoopbackAddress(peer.remoteAddress) || peer.remoteAddress === peer.localAddress;
+}
+
+export function hasForwardingHeaders(headers: IncomingHttpHeaders): boolean {
+  return (
+    headers.forwarded !== undefined ||
+    headers["x-forwarded-for"] !== undefined ||
+    headers["x-real-ip"] !== undefined
+  );
+}
+
+/** {@link isLocalCredentialPeer} for an HTTP request. */
+export function isLocalCredentialRequest(req: Request): boolean {
+  return isLocalCredentialPeer({
+    ...(req.socket.remoteAddress ? { remoteAddress: req.socket.remoteAddress } : {}),
+    ...(req.socket.localAddress ? { localAddress: req.socket.localAddress } : {}),
+    forwarded: hasForwardingHeaders(req.headers),
+  });
+}
+
+export function isLoopbackAddress(address: string): boolean {
+  const normalized = address.toLowerCase();
+  if (normalized === "::1" || normalized === "0:0:0:0:0:0:0:1") return true;
+  const ipv4 = normalized.startsWith("::ffff:") ? normalized.slice("::ffff:".length) : normalized;
+  return ipv4.startsWith("127.");
+}
+
 const SELF_AUTHENTICATING_ROUTES = new Set(["/api/files/download", "/mcp/agents"]);
 
 function isBearerFreeRoute(path: string): boolean {
@@ -179,6 +226,8 @@ export interface ResolveAgentMcpCallerInput {
   queryCallerAgentId: string | undefined;
   resolveAgentToken: (token: string) => string | null;
   localCredential: string | null;
+  /** Whether the request came from this machine; see {@link isLocalCredentialPeer}. */
+  localPeer: boolean;
   passwordHash: string | undefined;
   verifyPassword?: (token: string) => Promise<DaemonPasswordVerification>;
 }
@@ -192,7 +241,7 @@ export interface ResolveAgentMcpCallerInput {
  * Resolution order:
  * 1. Per-agent capability token -> agent caller strictly bound to its agentId
  *    (rejects mismatched `?callerAgentId=` with `forbidden`).
- * 2. Daemon `localCredential` (`$PASEO_HOME/local-credential`) -> owner caller.
+ * 2. Daemon `localCredential` (`$PASEO_HOME/local-credential`) from a local peer -> owner caller.
  * 3. Configured daemon password -> owner caller (or `throttled` under rate limit).
  * 4. Anything else -> `unauthorized`.
  */
@@ -215,7 +264,11 @@ export async function resolveAgentMcpCaller(
     return { kind: "agent", agentId: boundAgentId };
   }
 
-  if (input.localCredential !== null && matchesLocalCredential(input.localCredential, token)) {
+  if (
+    input.localPeer &&
+    input.localCredential !== null &&
+    matchesLocalCredential(input.localCredential, token)
+  ) {
     return { kind: "owner", callerAgentId: input.queryCallerAgentId || undefined };
   }
 
