@@ -646,6 +646,31 @@ export async function buildRoutedProbeClientConfig(params: {
   };
 }
 
+/**
+ * The client config for a session routed through `origin`. The destination admits a routed
+ * session under the origin's own link (docs/connected-hosts.md), and the origin reads
+ * everything sent through it, so the host's saved password never goes this way: any daemon
+ * that lists the host's serverId in its directory could otherwise collect it.
+ */
+export function buildRoutedClientConfig(params: {
+  base: Omit<DaemonClientConfig, "url">;
+  origin: DaemonClient;
+  serverId: string;
+  clientId: string;
+}): DaemonClientConfig {
+  const { password: _savedPassword, ...base } = params.base;
+  return {
+    ...base,
+    url: "ws://routed-host/ws",
+    transportFactory: createHostChannelTransport(
+      params.origin,
+      params.serverId,
+      params.clientId,
+      null,
+    ),
+  };
+}
+
 function createDefaultDeps(
   resolveOrigin: (serverId: string) => DaemonClient | null = () => null,
 ): HostRuntimeControllerDeps {
@@ -679,11 +704,9 @@ function createDefaultDeps(
       if (connection.type === "routed") {
         const origin = resolveOrigin(connection.originServerId);
         if (!origin) throw new Error(`Origin host ${connection.originServerId} is unavailable`);
-        return new DaemonClient({
-          ...base,
-          url: "ws://routed-host/ws",
-          transportFactory: createHostChannelTransport(origin, host.serverId, clientId, null),
-        });
+        return new DaemonClient(
+          buildRoutedClientConfig({ base, origin, serverId: host.serverId, clientId }),
+        );
       }
       if (connection.type === "directSocket" || connection.type === "directPipe") {
         return new DaemonClient({

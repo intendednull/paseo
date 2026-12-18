@@ -28,6 +28,7 @@ import { isAgentArchiving, setAgentArchiving } from "@/hooks/use-archive-agent";
 import { queryClient } from "@/data/query-client";
 import { checkoutStatusQueryKey } from "@/git/query-keys";
 import {
+  buildRoutedClientConfig,
   buildRoutedProbeClientConfig,
   HostRuntimeController,
   HostRuntimeStore,
@@ -6737,6 +6738,34 @@ describe("HostRuntimeStore initial connection hint bootstrap", () => {
     );
 
     store.syncHosts([]);
+  });
+
+  it("never sends the host's saved password over a routed link", () => {
+    const openedRoutes: string[] = [];
+    const origin = {
+      subscribeRawMessages: () => () => undefined,
+      subscribeHostFrames: () => () => undefined,
+      subscribeConnectionStatus: () => () => undefined,
+      openHostRoute: (serverId: string) => {
+        openedRoutes.push(serverId);
+        return new Promise<never>(() => undefined);
+      },
+      cancelHostRoute: () => undefined,
+      closeHostRoute: () => undefined,
+    } as unknown as DaemonClient;
+
+    const config = buildRoutedClientConfig({
+      base: { clientId: "cid_routed", password: "saved-password" },
+      origin,
+      serverId: "srv_routed_target",
+      clientId: "cid_routed",
+    });
+
+    expect(config).not.toHaveProperty("password");
+    expect(config.clientId).toBe("cid_routed");
+    expect(config.url).toBe("ws://routed-host/ws");
+    config.transportFactory!({ url: config.url }).close();
+    expect(openedRoutes).toEqual(["srv_routed_target"]);
   });
 
   it("uses persisted clientId and resolved app client identity on routed probes with an isolated route scope", async () => {
