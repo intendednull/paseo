@@ -46,6 +46,7 @@ import {
   type SteerResult,
   type ToolCallDetail,
   type ConversationRewindCut,
+  AgentCompactionAdmitError,
   RewindNotAppliedError,
   type McpToolIdentity,
 } from "../../agent-sdk-types.js";
@@ -753,6 +754,7 @@ class OmpHistorySession implements AgentSession {
 export class OmpAgentSession implements AgentSession {
   readonly provider: AgentProvider = OMP_PROVIDER;
   readonly capabilities: AgentCapabilityFlags = withOmpCapabilities();
+  readonly supportsCompactionInstructions = true;
 
   private readonly subscribers = new Set<(event: AgentStreamEvent) => void>();
   private pendingOutput: Promise<void> | null = null;
@@ -779,6 +781,7 @@ export class OmpAgentSession implements AgentSession {
   private pendingNoTurnCompletionAbort: AbortController | null = null;
   private lastKnownThinkingOptionId: string | null;
   private manualCompactionRunning = false;
+  private compactionAdmitting = false;
   private commandCache: AgentSlashCommand[] | null = null;
   private readonly subagentIndex = new OmpSubagentIndex();
   private readonly subagentCardTracker: OmpSubagentCardTracker;
@@ -993,7 +996,106 @@ export class OmpAgentSession implements AgentSession {
   }
 
   async startTurn(prompt: AgentPromptInput, options?: AgentRunOptions): Promise<StartTurnResult> {
+    if (options?.admitBeforeDispatch && typeof prompt === "string") {
+      const parsed = this.parseSlashCommandInput(prompt);
+      if (parsed?.commandName.toLowerCase() === "compact") {
+        return this.startProgrammaticCompaction(parsed.args, options.admitBeforeDispatch);
+      }
+    }
     return this.startPrompt({ prompt, options });
+  }
+
+  private async startProgrammaticCompaction(
+    customInstructions: string | undefined,
+    admitBeforeDispatch: () => boolean,
+  ): Promise<StartTurnResult> {
+    if (this.closed) {
+      throw new Error("OMP session is closed");
+    }
+    if (!this.isLocallyIdleForCompaction()) {
+      throw new AgentCompactionAdmitError("OMP session is not idle for compaction");
+    }
+    this.compactionAdmitting = true;
+    try {
+      if (this.runtimeDead) {
+        await this.replaceRuntime(this.currentModeId ?? "full");
+      }
+      if (this.closed) {
+        throw new Error("OMP session is closed");
+      }
+      if (!isOmpSessionSettled(await this.runtimeSession.getState())) {
+        throw new AgentCompactionAdmitError("OMP session has active work");
+      }
+      if (
+        this.closed ||
+        this.activeTurnId ||
+        this.manualCompactionRunning ||
+        this.activeToolCalls.size > 0 ||
+        this.pendingExtensionUiRequests.size > 0 ||
+        this.pendingClientMessages.length > 0 ||
+        this.pendingNoTurnOutputs.length > 0 ||
+        this.pendingNoTurnCompletionAbort !== null
+      ) {
+        throw new AgentCompactionAdmitError("OMP session is no longer idle for compaction");
+      }
+      if (!admitBeforeDispatch()) {
+        throw new AgentCompactionAdmitError("OMP compaction was not admitted before dispatch");
+      }
+
+      const turnId = randomUUID();
+      this.live = true;
+      this.activeTurnId = turnId;
+      this.manualCompactionRunning = true;
+      this.emit({ type: "turn_started", provider: this.provider, turnId });
+      this.emit({
+        type: "timeline",
+        provider: this.provider,
+        turnId,
+        item: { type: "compaction", status: "loading", trigger: "manual" },
+      });
+
+      void (async () => {
+        try {
+          await this.runtimeSession.compact(customInstructions);
+          if (this.closed || this.activeTurnId !== turnId) return;
+          this.emit({
+            type: "timeline",
+            provider: this.provider,
+            turnId,
+            item: { type: "compaction", status: "completed", trigger: "manual" },
+          });
+          await this.usagePoller.completeTurn(turnId);
+          if (this.closed || this.activeTurnId !== turnId) return;
+          this.activeTurnId = null;
+          this.emit({ type: "turn_completed", provider: this.provider, turnId });
+        } catch (error) {
+          if (this.closed || this.activeTurnId !== turnId) return;
+          const message = error instanceof Error ? error.message : String(error);
+          this.activeTurnId = null;
+          this.emit({
+            type: "timeline",
+            provider: this.provider,
+            turnId,
+            item: { type: "compaction", status: "completed", trigger: "manual" },
+          });
+          this.emit({
+            type: "turn_failed",
+            provider: this.provider,
+            turnId,
+            error: message,
+          });
+        } finally {
+          this.manualCompactionRunning = false;
+          if (this.activeTurnId === turnId) {
+            this.activeTurnId = null;
+          }
+        }
+      })();
+
+      return { turnId };
+    } finally {
+      this.compactionAdmitting = false;
+    }
   }
 
   private async startPrompt({
@@ -1007,7 +1109,7 @@ export class OmpAgentSession implements AgentSession {
     streamingBehavior?: "steer" | "followUp";
     announceTurn?: boolean;
   }): Promise<StartTurnResult> {
-    if (this.activeTurnId) {
+    if (this.activeTurnId || this.manualCompactionRunning || this.compactionAdmitting) {
       throw new Error("An OMP turn is already active");
     }
 
@@ -1441,17 +1543,32 @@ export class OmpAgentSession implements AgentSession {
     return { kind: "at_target" };
   }
 
+  supportsCompaction(): boolean {
+    return !this.closed;
+  }
+
+  private isLocallyIdleForCompaction(): boolean {
+    return (
+      !this.closed &&
+      !this.activeTurnId &&
+      !this.manualCompactionRunning &&
+      !this.compactionAdmitting &&
+      this.activeToolCalls.size === 0 &&
+      this.pendingExtensionUiRequests.size === 0 &&
+      this.pendingClientMessages.length === 0 &&
+      this.pendingNoTurnOutputs.length === 0 &&
+      !this.pendingNoTurnCompletionAbort
+    );
+  }
+
+  async canCompact(): Promise<boolean> {
+    if (!this.isLocallyIdleForCompaction()) return false;
+    if (this.runtimeDead) return true;
+    return isOmpSessionSettled(await this.runtimeSession.getState());
+  }
+
   async canStopRuntime(): Promise<boolean> {
-    if (
-      this.closed ||
-      this.activeTurnId ||
-      this.activeToolCalls.size ||
-      this.pendingExtensionUiRequests.size ||
-      this.pendingClientMessages.length ||
-      this.pendingNoTurnOutputs.length ||
-      this.pendingNoTurnCompletionAbort
-    )
-      return false;
+    if (!this.isLocallyIdleForCompaction()) return false;
     return isOmpSessionSettled(await this.runtimeSession.getState());
   }
 

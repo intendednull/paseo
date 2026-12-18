@@ -1,10 +1,14 @@
 import { describe, expect, onTestFinished, test, vi } from "vitest";
 import { setImmediate as waitForImmediate, setTimeout as delay } from "node:timers/promises";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 
+import {
+  AgentCompactionRefusedError,
+  AgentManager,
+} from "../../agent-manager.js";
 import type { AgentStreamEvent } from "../../agent-sdk-types.js";
 import type { PaseoToolCatalog } from "../../tools/types.js";
 import type { OmpAgentMessage } from "./rpc-types.js";
@@ -3071,5 +3075,131 @@ test("OMP resolves configured command and env for usage discovery and sessions",
       command: "/custom/bin/omp",
       args: ["--profile", "broker"],
     },
+  });
+});
+
+describe("OMP programmatic compaction (compact_agent)", () => {
+  test("compacts idle OMP agent with instructions and reports post-compaction usage", async () => {
+    const runtime = new FakeOmp();
+    const logger = createTestLogger();
+    const client = new OmpAgentClient({
+      logger,
+      runtime,
+      runtimeSettings: { command: { mode: "replace", argv: [process.execPath] } },
+    });
+    const manager = new AgentManager({ clients: { omp: client }, logger });
+    const cwd = await mkdtemp(path.join(tmpdir(), "paseo-omp-compact-"));
+    const agent = await manager.createAgent({ provider: "omp", cwd }, randomUUID(), { labels: {} });
+    onTestFinished(async () => {
+      await manager.closeAgent(agent.id).catch(() => undefined);
+      await rm(cwd, { recursive: true, force: true });
+    });
+
+    const ompSession = runtime.latestSession();
+    ompSession.state = { ...ompSession.state, isSettled: true, hasPendingAsyncWork: false };
+    ompSession.stats = { contextUsage: { tokens: 120_000, contextWindow: 272_000 } };
+    // Seed pre-compaction usage on the managed agent via a quick prompt turn.
+    const promptStarted = ompSession.nextPrompt();
+    const run = manager.runAgent(agent.id, "hello");
+    await promptStarted;
+    ompSession.beginTurn();
+    ompSession.acceptPrompt("hello", "u1");
+    ompSession.streamAssistantText("hi");
+    ompSession.finishTurn();
+    await run;
+
+    ompSession.stats = { contextUsage: { tokens: 18_500, contextWindow: 272_000 } };
+    const result = await manager.compactAgent(agent.id, {
+      instructions: "Keep open PRs and test failures.",
+    });
+
+    expect(ompSession.compactRequests).toEqual([
+      { customInstructions: "Keep open PRs and test failures." },
+    ]);
+    expect(result).toEqual({
+      agentId: agent.id,
+      provider: "omp",
+      contextTokensBefore: 120_000,
+      contextTokensAfter: 18_500,
+      contextWindowMaxTokens: 272_000,
+      status: "idle",
+    });
+  });
+
+  test("refuses programmatic compaction when OMP session is not settled or admission fails", async () => {
+    const runtime = new FakeOmp();
+    const logger = createTestLogger();
+    const client = new OmpAgentClient({
+      logger,
+      runtime,
+      runtimeSettings: { command: { mode: "replace", argv: [process.execPath] } },
+    });
+    const manager = new AgentManager({ clients: { omp: client }, logger });
+    const cwd = await mkdtemp(path.join(tmpdir(), "paseo-omp-compact-refuse-"));
+    const agent = await manager.createAgent({ provider: "omp", cwd }, randomUUID(), { labels: {} });
+    onTestFinished(async () => {
+      await manager.closeAgent(agent.id).catch(() => undefined);
+      await rm(cwd, { recursive: true, force: true });
+    });
+
+    const ompSession = runtime.latestSession();
+    ompSession.state = { ...ompSession.state, isSettled: true, hasPendingAsyncWork: true };
+
+    await expect(manager.compactAgent(agent.id)).rejects.toThrow(AgentCompactionRefusedError);
+    expect(ompSession.compactRequests).toEqual([]);
+
+    // Restore settled state, then reject via admit callback right before dispatch.
+    ompSession.state = { ...ompSession.state, isSettled: true, hasPendingAsyncWork: false };
+    let calls = 0;
+    await expect(
+      manager.compactAgent(agent.id, {
+        admit: () => {
+          calls += 1;
+          // Allow the first 3 AgentManager pre-checks, then reject at provider dispatch.
+          return calls <= 3;
+        },
+      }),
+    ).rejects.toThrow(AgentCompactionRefusedError);
+    expect(ompSession.compactRequests).toEqual([]);
+  });
+
+  test("surfaces OMP compact RPC errors and leaves the session compactable again", async () => {
+    const runtime = new FakeOmp();
+    const logger = createTestLogger();
+    const client = new OmpAgentClient({
+      logger,
+      runtime,
+      runtimeSettings: { command: { mode: "replace", argv: [process.execPath] } },
+    });
+    const manager = new AgentManager({ clients: { omp: client }, logger });
+    const cwd = await mkdtemp(path.join(tmpdir(), "paseo-omp-compact-err-"));
+    const agent = await manager.createAgent({ provider: "omp", cwd }, randomUUID(), { labels: {} });
+    onTestFinished(async () => {
+      await manager.closeAgent(agent.id).catch(() => undefined);
+      await rm(cwd, { recursive: true, force: true });
+    });
+
+    const ompSession = runtime.latestSession();
+    ompSession.state = { ...ompSession.state, isSettled: true, hasPendingAsyncWork: false };
+    ompSession.compactError = new Error("upstream compact failed");
+
+    await expect(manager.compactAgent(agent.id)).rejects.toThrow("upstream compact failed");
+    expect(await agent.session.canCompact?.()).toBe(true);
+
+    // A normal turn clears the error lifecycle, after which compaction succeeds.
+    ompSession.compactError = null;
+    const promptStarted = ompSession.nextPrompt();
+    const run = manager.runAgent(agent.id, "continue");
+    await promptStarted;
+    ompSession.beginTurn();
+    ompSession.acceptPrompt("continue", "u2");
+    ompSession.streamAssistantText("ok");
+    ompSession.finishTurn();
+    await run;
+
+    ompSession.stats = { contextUsage: { tokens: 9_000, contextWindow: 272_000 } };
+    const recovered = await manager.compactAgent(agent.id);
+    expect(recovered.contextTokensAfter).toBe(9_000);
+    expect(recovered.status).toBe("idle");
   });
 });
