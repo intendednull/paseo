@@ -25,6 +25,11 @@ Rebuilt 2026-12-01 after the reboot wiped `/tmp/voice-work` (the old scratch bac
   `direction` caps; turn and speaker stages from declared `signals`; Silero constants from the turn-detection session.
 - Noise stage B (VAD tuning) needs a capture of the VAD's actual input; the journaled STT audio is not it.
   Stage C (denoise) only if B falls short.
+- Android dictation bar under the system nav (operator, 2026-12-02, voiceagent7, 3-button nav, portrait). With a
+  lot of text in the dictation box, the green bar (X, waveform, timer, pencil, send ↑) is drawn under the nav
+  buttons, and the back "<" covers the area left of ↑ and below the pencil. Likely the bottom navigation inset
+  (edge-to-edge safe area) isn't applied in the long-text layout. Check it with and without the keyboard. Fix in the
+  fork with a test or a screenshot check on a 3-button-nav device profile; ship it with the next app build.
 - feat/android-voice-call commits live only in the APK build branch (`build/android-voice-agent-8`), not in sync.
 
 ## Older
