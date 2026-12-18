@@ -14166,6 +14166,7 @@ test("a finish notification to a parent whose idle runtime was collected resumes
   const collect = runtimeCleanup(manager);
   let tick = () => {};
   const delivery = createAgentMessageDelivery({
+    store: createMemoryAgentMessageQueueStore(),
     isRunning: (id) => manager.hasInFlightRun(id),
     schedule: (_delay, callback) => {
       tick = callback;
@@ -14196,9 +14197,9 @@ test("a finish notification to a parent whose idle runtime was collected resumes
     const later = new Date(Date.now() + 61 * 60_000);
     expect((await collect({ now: later })).collected).toHaveLength(1);
     expect(manager.getAgent(parent.id)).toBeNull();
-    const receipt = delivery.enqueue({
+    const receipt = await delivery.enqueue({
       recipientId: parent.id,
-      prompt: "Agent child (Child) finished.",
+      text: "Agent child (Child) finished.",
       source: { kind: "agent-notification", agentId: "child", event: "finished" },
       activeTurnBehavior: "steer",
       unarchive: false,
