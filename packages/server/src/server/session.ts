@@ -192,6 +192,7 @@ import {
   assertPluginTimelineKind,
 } from "./agent/agent-timeline-content.js";
 import { parsePluginClientId } from "./plugins/plugin-session-identity.js";
+import type { OperatorNotificationService } from "./operator-notifications.js";
 import { buildAgentForkContextAttachment } from "./agent/activity-curator.js";
 import {
   buildAgentPrompt,
@@ -587,6 +588,7 @@ export interface SessionOptions {
     expiresAtMs: number;
   };
   pushNotifications: PushNotifications;
+  operatorNotifications?: OperatorNotificationService;
   paseoHome: string;
   worktreesRoot?: string;
   agentManager: AgentManager;
@@ -967,6 +969,7 @@ export class Session {
   private workspaceBaseBranch: WorkspaceBaseBranchService | undefined;
   private readonly daemonConfigStore: DaemonConfigStore;
   private readonly pushNotifications: PushNotifications;
+  private readonly operatorNotifications: OperatorNotificationService | undefined;
   private readonly pluginRuntime: SessionOptions["pluginRuntime"];
   // What worktree setup and teardown commands run through: the plugins' hooks, or none.
   private get commandLifecycle(): NonNullable<SessionOptions["pluginRuntime"]> | null {
@@ -1136,6 +1139,7 @@ export class Session {
     this.onWorkspaceArchiveUpdate = options.publishWorkspaceArchiveUpdates;
     this.onWorkspaceRecovered = onWorkspaceRecovered ?? null;
     this.pushNotifications = pushNotifications;
+    this.operatorNotifications = options.operatorNotifications;
     this.paseoHome = paseoHome;
     this.messageReceipts = options.messageReceipts;
     this.agentMessages = options.agentMessages;
@@ -3670,6 +3674,10 @@ export class Session {
         return this.handleFetchAgentTimelineRequest(msg, source);
       case "agent.timeline.append.request":
         return this.handleAgentTimelineAppendRequest(msg);
+      case "operator.notify.request":
+        return this.handleOperatorNotifyRequest(msg);
+      case "operator.on_call.set.request":
+        return this.handleOperatorOnCallSetRequest(msg);
       case "agent.timeline.search.request":
         return this.handleAgentTimelineSearchRequest(msg, source);
       case "agent.timeline.list_prompts.request":
@@ -9794,6 +9802,44 @@ export class Session {
     });
   }
 
+  private async handleOperatorNotifyRequest(
+    msg: Extract<SessionInboundMessage, { type: "operator.notify.request" }>,
+  ): Promise<void> {
+    if (!this.operatorNotifications) throw new Error("Operator notifications are unavailable");
+    const pluginId = parsePluginClientId(this.clientId);
+    const result = this.operatorNotifications.notify({
+      title: msg.title,
+      body: msg.body,
+      ...(msg.priority ? { priority: msg.priority } : {}),
+      ...(msg.agentId ? { agentId: msg.agentId } : {}),
+      source: pluginId ? { kind: "plugin", id: pluginId } : { kind: "client", id: this.clientId },
+    });
+    this.emit({
+      type: "operator.notify.response",
+      payload: result.ok
+        ? { requestId: msg.requestId, id: result.id }
+        : {
+            requestId: msg.requestId,
+            error: result.error,
+            ...(result.retryAfterMs !== undefined ? { retryAfterMs: result.retryAfterMs } : {}),
+          },
+    });
+  }
+
+  private async handleOperatorOnCallSetRequest(
+    msg: Extract<SessionInboundMessage, { type: "operator.on_call.set.request" }>,
+  ): Promise<void> {
+    if (!this.operatorNotifications) throw new Error("Operator notifications are unavailable");
+    const onCall = this.operatorNotifications.setOnCall({
+      active: msg.active,
+      ...(msg.reason !== undefined ? { reason: msg.reason } : {}),
+    });
+    this.emit({
+      type: "operator.on_call.set.response",
+      payload: { requestId: msg.requestId, onCall },
+    });
+  }
+
   private async handleAgentTimelineSearchRequest(
     msg: Extract<SessionInboundMessage, { type: "agent.timeline.search.request" }>,
     source?: object,
@@ -10924,7 +10970,8 @@ export class Session {
     if (
       message.type !== "agent_attention_required" &&
       message.type !== "terminal_attention_required" &&
-      message.type !== "plugin.notification"
+      message.type !== "plugin.notification" &&
+      message.type !== "operator.notification"
     ) {
       subscription.owner.emit(message);
       return;
@@ -10933,13 +10980,7 @@ export class Session {
       message.payload.shouldNotify &&
       subscription.notifications &&
       !notified.has(subscription.owner.source);
-    if (message.type === "agent_attention_required") {
-      subscription.owner.emit({ ...message, payload: { ...message.payload, shouldNotify } });
-    } else if (message.type === "terminal_attention_required") {
-      subscription.owner.emit({ ...message, payload: { ...message.payload, shouldNotify } });
-    } else {
-      subscription.owner.emit({ ...message, payload: { ...message.payload, shouldNotify } });
-    }
+    subscription.owner.emit(withShouldNotify(message, shouldNotify));
     if (shouldNotify) notified.add(subscription.owner.source);
   }
 
@@ -11226,11 +11267,36 @@ function sessionEventCategory(message: SessionOutboundMessage): SessionEventSubs
     case "activity_log":
     case "hub.execution.agent.update":
     case "hub.execution.agent.stream":
+    case "operator.notification":
       return message.type;
     case "status":
       return statusEventCategory(message.payload.status);
     default:
       return null;
+  }
+}
+
+type NotifyingMessage = Extract<
+  SessionOutboundMessage,
+  {
+    type:
+      | "agent_attention_required"
+      | "terminal_attention_required"
+      | "plugin.notification"
+      | "operator.notification";
+  }
+>;
+
+function withShouldNotify(message: NotifyingMessage, shouldNotify: boolean): NotifyingMessage {
+  switch (message.type) {
+    case "agent_attention_required":
+      return { ...message, payload: { ...message.payload, shouldNotify } };
+    case "terminal_attention_required":
+      return { ...message, payload: { ...message.payload, shouldNotify } };
+    case "plugin.notification":
+      return { ...message, payload: { ...message.payload, shouldNotify } };
+    case "operator.notification":
+      return { ...message, payload: { ...message.payload, shouldNotify } };
   }
 }
 
@@ -11252,6 +11318,7 @@ function legacyWantsEvent(
     // Old apps parse outbound messages strictly and do not know this type.
     case "agent.background_work.update":
     case "plugin.notification":
+    case "operator.notification":
     // Older apps poll usage instead; this event only reaches sources that ask for it.
     case "status.usage_report_changed":
       return false;

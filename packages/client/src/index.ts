@@ -47,6 +47,7 @@ import type {
   SessionOutboundMessage,
   WorkspaceDescriptorPayload,
   WorkspaceCreateRequest,
+  OperatorOnCall,
 } from "@getpaseo/protocol/messages";
 import { DaemonClient, type CreateAgentRequestOptions } from "./daemon-client.js";
 export { DaemonRpcError } from "./daemon-client.js";
@@ -671,6 +672,25 @@ export interface PaseoConfigActions {
   ): Promise<{ requestId: string; config: MutableDaemonConfig }>;
 }
 
+export interface PaseoOperatorNotifyOptions {
+  title: string;
+  body?: string;
+  priority?: "normal" | "urgent";
+  /** The agent a tap opens. */
+  agentId?: string;
+}
+
+/**
+ * Fork feature: reach the operator (the person running the daemon). Needs a daemon with
+ * `server_info.features.operatorNotifications`.
+ */
+export interface PaseoOperatorActions {
+  /** Rejects with `OperatorNotifyError` (with `retryAfterMs` when rate-limited). */
+  notify(options: PaseoOperatorNotifyOptions): Promise<{ id: string }>;
+  /** Sets the daemon's on-call flag, which phones in "while on call" mode follow. */
+  setOnCall(options: { active: boolean; reason?: string }): Promise<OperatorOnCall>;
+}
+
 export interface PaseoApi {
   readonly hosts: PaseoHostActions;
   dispose(): Promise<void>;
@@ -681,6 +701,7 @@ export interface PaseoApi {
   readonly agents: PaseoAgentActions;
   readonly providers: PaseoProviderActions;
   readonly config: PaseoConfigActions;
+  readonly operator: PaseoOperatorActions;
 }
 
 export interface PaseoClient extends PaseoApi {
@@ -987,6 +1008,10 @@ export function createPaseoApi(
     config: {
       get: (requestId) => daemonClient.getDaemonConfig(requestId),
       patch: (patch, requestId) => daemonClient.patchDaemonConfig(patch, requestId),
+    },
+    operator: {
+      notify: (options) => daemonClient.notifyOperator(options),
+      setOnCall: (options) => daemonClient.setOperatorOnCall(options),
     },
   };
 }

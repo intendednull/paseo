@@ -77,6 +77,8 @@ export const BUILTIN_TOOL_METADATA = {
   create_agent: { group: "orchestration", scope: "both", permission: "workspace.write" },
   send_agent_prompt: { group: "orchestration", scope: "both", permission: "workspace.write" },
   compact_agent: { group: "orchestration", scope: "both", permission: "workspace.write" },
+  // Fork feature (intendednull/paseo): reach the operator's devices.
+  notify_operator: { group: "orchestration", scope: "both", permission: "workspace.write" },
   get_agent_status: { group: "orchestration", scope: "both", permission: "workspace.read" },
   get_agent_activity: { group: "orchestration", scope: "both", permission: "workspace.read" },
   list_agents: { group: "orchestration", scope: "both", permission: "workspace.read" },
