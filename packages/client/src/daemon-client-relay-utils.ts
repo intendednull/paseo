@@ -5,7 +5,7 @@ export const PROTECTED_HANDSHAKE_FAILED_CLOSE_CODE = 4002;
 
 /**
  * Returns a user-facing message when this client closed the session itself
- * because endpoint security could not be established, so reconnecting cannot help.
+ * because endpoint security could not be established.
  *
  * The daemon's own policy close never reaches the client: both relays replace a
  * daemon-side close with their own code (1012 on the wrangler relay).

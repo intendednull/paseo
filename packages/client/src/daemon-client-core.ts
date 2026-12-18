@@ -2305,9 +2305,11 @@ export class DaemonClientCore {
           if (this.tryFallbackFromRejectedLocalCredential(rejection)) {
             return;
           }
-          // An endpoint security policy close cannot be fixed by retrying.
+          // An endpoint security close keeps reconnecting with backoff: the e2ee_ready
+          // that caused it is unauthenticated, so anyone who can reach the relay could
+          // forge one and otherwise stop this client for good. The client still never
+          // proceeds to admission below its security floor.
           const securityFailure = describeEndpointSecurityClose(event);
-          if (securityFailure) this.setReconnectEnabled(false);
           // A transport error may already have scheduled this socket's retry before its close.
           if (this.reconnectTimeout && !securityFailure && !this.helloRejectionValue) return;
           const reason = this.helloRejectionValue

@@ -6907,7 +6907,7 @@ test("reconnects after relay close with replaced-by-new-connection reason", asyn
   }
 });
 
-test("stops reconnecting after the transport closes for an endpoint security failure", async () => {
+test("keeps reconnecting with backoff after an endpoint security close", async () => {
   const close = { code: 4002, reason: "legacy security below required minimum" };
   const error = "Endpoint security handshake failed: legacy security below required minimum";
   useHeartbeatClock();
@@ -6931,11 +6931,11 @@ test("stops reconnecting after the transport closes for an endpoint security fai
     await vi.waitFor(() => expect(attempts).toBe(1));
     mock.triggerClose(close);
 
-    await expect(connecting).rejects.toThrow(error);
-    await vi.advanceTimersByTimeAsync(50);
-    expect(attempts).toBe(1);
-    expect(client.getConnectionState().status).toBe("disconnected");
+    await vi.advanceTimersByTimeAsync(0);
     expect(client.lastError).toContain(error);
+    // The close is not authenticated, so it must not stop the client for good.
+    await vi.advanceTimersByTimeAsync(50);
+    expect(attempts).toBeGreaterThan(1);
   } finally {
     vi.useRealTimers();
   }
@@ -11564,12 +11564,10 @@ test("refuses legacy endpoint security on reconnect once the daemon negotiated p
 
   // The relay drops the session; the client reconnects to a legacy-only daemon.
   links[0].wire.close(1012, "Server disconnected");
-  await vi.waitFor(() => expect(links).toHaveLength(2));
+  await vi.waitFor(() => expect(links.length).toBeGreaterThan(2));
   await vi.waitFor(() => expect(links[1].isClosed()).toBe(true));
-  await vi.waitFor(() => expect(client.getConnectionState().status).toBe("disconnected"));
-  await new Promise((resolve) => setTimeout(resolve, 20));
 
-  expect(links).toHaveLength(2);
+  // It keeps retrying, and never opens a legacy session.
   expect(modes).toEqual(["protected"]);
   expect(legacyReceived).toEqual([]);
   expect(client.lastError).toContain(
@@ -11610,17 +11608,57 @@ test("closes before admission when a protected-capable daemon is reached in lega
   const queued = client.ping({ timeoutMs: 10_000 });
   void queued.catch(() => {});
 
-  await expect(connecting).rejects.toThrow(
-    "Endpoint security handshake failed: daemon requires protected endpoint security",
+  await vi.waitFor(() =>
+    expect(client.lastError).toContain(
+      "Endpoint security handshake failed: daemon requires protected endpoint security",
+    ),
   );
   await expect(queued).rejects.toThrow();
-  await new Promise((resolve) => setTimeout(resolve, 20));
+  await vi.waitFor(() => expect(attempts).toBeGreaterThan(1));
+  // Only application hellos reached the daemon; the queued command never did.
+  expect(daemonReceived.length).toBeGreaterThan(0);
+  for (const frame of daemonReceived) {
+    expect(JSON.parse(frame as string)).toMatchObject({ type: "hello" });
+  }
+});
 
-  expect(attempts).toBe(1);
-  expect(client.getConnectionState().status).toBe("disconnected");
-  // Only the application hello reached the daemon; the queued command never did.
-  expect(daemonReceived).toHaveLength(1);
-  expect(JSON.parse(daemonReceived[0] as string)).toMatchObject({ type: "hello" });
+test("reconnects to the real daemon after a forged e2ee_ready", async () => {
+  const keys = generateKeyPair();
+  let attempts = 0;
+  const client = new DaemonClient({
+    url: "ws://relay.test/ws?role=client&serverId=srv_test&v=2",
+    clientId: "clsk_forged_ready",
+    e2ee: {
+      enabled: true,
+      daemonPublicKeyB64: exportPublicKey(keys.publicKey),
+      minimumMode: "protected",
+    },
+    reconnect: { enabled: true, baseDelayMs: 1, maxDelayMs: 1 },
+    transportFactory: () => {
+      attempts += 1;
+      const link = createRelayLink();
+      if (attempts === 1) {
+        // Someone holding the serverId answers first with a ready they cannot authenticate.
+        Object.assign(link.wire, {
+          onmessage: () => {
+            link.wire.send(
+              JSON.stringify({ type: "e2ee_ready", protected: { v: 1, message: "AAAA" } }),
+            );
+          },
+        });
+      } else {
+        serveProtectedDaemon(link, keys, { relayProtectedSecurity: true });
+      }
+      setTimeout(() => link.open(), 0);
+      return link.transport;
+    },
+  });
+  clients.push(client);
+
+  const connecting = client.connect();
+  void connecting.catch(() => {});
+  await vi.waitFor(() => expect(client.getConnectionState().status).toBe("connected"));
+  expect(attempts).toBe(2);
 });
 
 test.each([
