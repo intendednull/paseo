@@ -41,6 +41,7 @@ export class V2Harness {
   private readonly activityListeners = new Set<() => void>();
   constructor(private sequence = 0) {}
   private executionCount = 0;
+  private readonly durableLog: OpenCodeEvent[] = [];
   private tick(): number {
     this.clock = Math.max(
       this.clock + 1,
@@ -130,13 +131,16 @@ export class V2Harness {
   private pendingEvents: OpenCodeEvent[] = [];
   private notify: (() => void) | null = null;
   push(event: OpenCodeEvent, publish = true) {
+    if ("durable" in event) {
+      this.sequence = Math.max(this.sequence, event.durable.seq);
+      this.durableLog.push(event);
+    }
     if (
       event.type === "session.execution.started" ||
       event.type === "session.execution.succeeded" ||
       event.type === "session.execution.failed" ||
       event.type === "session.execution.interrupted"
     ) {
-      this.sequence = Math.max(this.sequence, event.durable.seq);
       this.executionCount += 1;
     }
     if (!publish) return;
@@ -239,6 +243,7 @@ export class V2Harness {
       command: unexpected,
       compact: unexpected,
       revert: { stage: unexpected, clear: unexpected, commit: unexpected },
+      log: (input) => this.executionLog(input.after),
     },
     event: { subscribe: (options) => this.events(options) },
   };
@@ -255,6 +260,12 @@ export class V2Harness {
     exited: new Promise<Error>(() => undefined),
   };
   readonly runtime = { acquire: async () => this.connection, shutdown: async () => undefined };
+
+  private async *executionLog(after = 0) {
+    for (const event of this.durableLog) {
+      if ("durable" in event && event.durable.seq > after) yield event;
+    }
+  }
 
   private async *events(options?: {
     signal?: AbortSignal;

@@ -409,6 +409,7 @@ describe("workspace agent activity index", () => {
       agentId: "first",
       status: "running",
       enteredAt: new Date("2026-06-01T10:01:00.000Z"),
+      activityAt: Date.parse("2026-06-01T10:02:00.000Z"),
     });
   });
 
@@ -439,6 +440,7 @@ describe("workspace agent activity index", () => {
       agentId: "second",
       status: "attention",
       enteredAt: new Date("2026-06-01T10:05:00.000Z"),
+      activityAt: Date.parse("2026-06-01T10:05:00.000Z"),
     });
   });
 

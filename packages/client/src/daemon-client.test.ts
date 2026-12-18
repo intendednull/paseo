@@ -5133,7 +5133,7 @@ test("streamFile rejects unsafe integer sizes and expectedSize mismatches before
     { requestId: "req-stream-unsafe" },
   );
   sendBinaryFile(mock, "req-stream-unsafe", Number.MAX_SAFE_INTEGER + 2, ["a"]);
-  await expect(unsafePromise).rejects.toThrow("Invalid file transfer frame reported by daemon.");
+  await expect(unsafePromise).rejects.toThrow("Invalid file size reported by daemon.");
   expect(beganUnsafe).toBe(false);
 
   let beganMismatch = false;

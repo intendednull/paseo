@@ -241,7 +241,7 @@ describe("sidebar view store", () => {
 
   it("never keeps project filters from state the schema rejects", () => {
     expect(migrateSidebarViewState({ projectFilters: "project-a" })).toEqual({
-      workspaceSort: "created",
+      workspaceSort: "activity",
       showBackground: false,
       groupMode: "project",
       hostFilters: [],

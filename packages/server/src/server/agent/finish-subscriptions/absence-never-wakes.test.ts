@@ -19,13 +19,19 @@ afterEach(async () => {
 
 class Delivery implements AgentMessageDelivery {
   prompts: string[] = [];
-  enqueue(message: Parameters<AgentMessageDelivery["enqueue"]>[0]) {
-    this.prompts.push(String(message.prompt));
+  async enqueue(message: Parameters<AgentMessageDelivery["enqueue"]>[0]) {
+    this.prompts.push(String(message.text));
     return {
       status: "queued" as const,
       messageId: "notification",
       dispatched: new Promise<"steered">(() => {}),
     };
+  }
+  dispatchOf() {
+    return undefined;
+  }
+  onEnqueued() {
+    return () => {};
   }
   withdrawPending() {
     return 0;

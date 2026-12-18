@@ -11,8 +11,21 @@ import { afterEach, expect, test } from "vitest";
 import { createPaseoApi } from "@getpaseo/client";
 import { createHostClient } from "@getpaseo/client/node";
 import { createTestPaseoDaemon, type TestPaseoDaemon } from "../test-utils/paseo-daemon.js";
+import { readLocalCredential } from "../local-credential.js";
 import { createTestAgentClients } from "../test-utils/fake-agent-client.js";
 import { resolveDaemonVersion } from "../daemon-version.js";
+
+function mcpTransport(
+  host: Pick<TestPaseoDaemon, "port" | "paseoHome">,
+  callerAgentId?: string,
+): StreamableHTTPClientTransport {
+  const url = new URL(`http://127.0.0.1:${host.port}/mcp/agents`);
+  if (callerAgentId) url.searchParams.set("callerAgentId", callerAgentId);
+  const token = readLocalCredential(host.paseoHome);
+  return new StreamableHTTPClientTransport(url, {
+    requestInit: { headers: { Authorization: `Bearer ${token!}` } },
+  });
+}
 
 const cleanup: (() => Promise<unknown>)[] = [];
 afterEach(async () => {
@@ -79,22 +92,22 @@ async function sleepyHost(
   options: Pick<Parameters<typeof createTestPaseoDaemon>[0] & {}, "agentClients"> = {},
 ) {
   const home = await mkdtemp(join(tmpdir(), "paseo-sleepy-home-"));
-  const staticDir = await mkdtemp(join(tmpdir(), "paseo-sleepy-static-"));
+  const workDir = await mkdtemp(join(tmpdir(), "paseo-sleepy-static-"));
   let current: TestPaseoDaemon | null = await createTestPaseoDaemon({
     ...options,
     paseoHomeRoot: home,
-    staticDir,
+    workDir,
     cleanup: false,
   });
   const port = current.port;
   cleanup.push(async () => {
     await current?.close();
     await rm(home, { recursive: true, force: true });
-    await rm(staticDir, { recursive: true, force: true });
+    await rm(workDir, { recursive: true, force: true });
   });
   return {
     port,
-    staticDir,
+    workDir,
     get daemon() {
       if (!current) throw new Error("The host is asleep");
       return current;
@@ -108,7 +121,7 @@ async function sleepyHost(
         ...options,
         listenPort: port,
         paseoHomeRoot: home,
-        staticDir,
+        workDir,
         cleanup: false,
       });
     },
@@ -230,7 +243,7 @@ async function fixture(
   const { paseo, client } = await api(a);
   const endpoint = await wakeEndpoint();
   if (options.plugin !== false)
-    await installWakePlugin(client, join(a.staticDir, "wake-plugin"), endpoint.url);
+    await installWakePlugin(client, join(a.workDir, "wake-plugin"), endpoint.url);
   await paseo.hosts.add({
     connection: `127.0.0.1:${b.port}`,
     label: "Sleepy B",
@@ -239,7 +252,7 @@ async function fixture(
   await status(paseo, "online");
   const serverId = (await paseo.hosts.list()).hosts[0]!.serverId!;
   const workspace = await paseo.workspaces.create({
-    source: { kind: "directory", path: a.staticDir },
+    source: { kind: "directory", path: a.workDir },
   });
   const parent = await workspace.agents.create({
     config: { provider: "claude/claude-test" },
@@ -248,11 +261,7 @@ async function fixture(
   });
   const mcp = new Client({ name: "wake-test", version: "1" });
   cleanup.push(() => mcp.close());
-  await mcp.connect(
-    new StreamableHTTPClientTransport(
-      new URL(`http://127.0.0.1:${a.port}/mcp/agents?callerAgentId=${parent.id}`),
-    ),
-  );
+  await mcp.connect(mcpTransport(a, parent.id));
   const call = async (name: string, args: Record<string, unknown>) => {
     const response = await mcp.callTool({ name, arguments: args });
     return {
@@ -263,7 +272,7 @@ async function fixture(
   const destination = await call("create_workspace", {
     serverId,
     isolation: "local",
-    path: b.staticDir,
+    path: b.workDir,
     title: "Destination",
   });
   const child = await call("create_agent", {
@@ -453,7 +462,7 @@ test("a hanging or throwing hook delays or fails only its own host's route", asy
   cleanup.push(() => a.close());
   const { paseo, client } = await api(a);
   const endpoint = await wakeEndpoint();
-  await installWakePlugin(client, join(a.staticDir, "wake-plugin"), endpoint.url);
+  await installWakePlugin(client, join(a.workDir, "wake-plugin"), endpoint.url);
   const hosts = { hanging, throwing, awake };
   for (const [label, host] of Object.entries(hosts))
     await paseo.hosts.add({ connection: `127.0.0.1:${host.port}`, label });
@@ -467,9 +476,7 @@ test("a hanging or throwing hook delays or fails only its own host's route", asy
   );
   const mcp = new Client({ name: "wake-isolation", version: "1" });
   cleanup.push(() => mcp.close());
-  await mcp.connect(
-    new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${a.port}/mcp/agents`)),
-  );
+  await mcp.connect(mcpTransport(a));
   const call = async (name: string, args: Record<string, unknown>) => {
     const response = await mcp.callTool({ name, arguments: args });
     return {
@@ -481,7 +488,7 @@ test("a hanging or throwing hook delays or fails only its own host's route", asy
     call("create_workspace", {
       serverId: serverIds[label],
       isolation: "local",
-      path: hosts[label].staticDir,
+      path: hosts[label].workDir,
       title: `${label} workspace`,
     });
   await hanging.sleep();
@@ -596,11 +603,7 @@ test("a send whose caller goes away stops waiting and is never delivered; the wa
   });
   // The daemon sees a cancel when the call's HTTP request closes (an interrupted agent's client).
   const caller = new Client({ name: "wake-cancel", version: "1" });
-  await caller.connect(
-    new StreamableHTTPClientTransport(
-      new URL(`http://127.0.0.1:${a.port}/mcp/agents?callerAgentId=${parent.id}`),
-    ),
-  );
+  await caller.connect(mcpTransport(a, parent.id));
   const cancelled = caller
     .callTool({
       name: "send_agent_prompt",
@@ -630,7 +633,7 @@ test("a host that is connecting gets a grace period and no wake", async () => {
   cleanup.push(() => a.close());
   const { paseo, client } = await api(a);
   const endpoint = await wakeEndpoint();
-  await installWakePlugin(client, join(a.staticDir, "wake-plugin"), endpoint.url);
+  await installWakePlugin(client, join(a.workDir, "wake-plugin"), endpoint.url);
   endpoint.handle(async () => {
     throw new Error("a connecting host must not be woken");
   });
@@ -642,12 +645,10 @@ test("a host that is connecting gets a grace period and no wake", async () => {
   await status(paseo, "connecting");
   const mcp = new Client({ name: "wake-grace", version: "1" });
   cleanup.push(() => mcp.close());
-  await mcp.connect(
-    new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${a.port}/mcp/agents`)),
-  );
+  await mcp.connect(mcpTransport(a));
   const response = await mcp.callTool({
     name: "create_workspace",
-    arguments: { serverId, isolation: "local", path: b.staticDir, title: "Grace" },
+    arguments: { serverId, isolation: "local", path: b.workDir, title: "Grace" },
   });
   expect(response.isError, JSON.stringify(response.structuredContent)).not.toBe(true);
   expect(endpoint.events).toEqual([]);
@@ -747,7 +748,7 @@ test("after the connecting grace runs out the plugin is told the time actually l
   cleanup.push(() => a.close());
   const { paseo, client } = await api(a);
   const endpoint = await wakeEndpoint();
-  await installWakePlugin(client, join(a.staticDir, "wake-plugin"), endpoint.url);
+  await installWakePlugin(client, join(a.workDir, "wake-plugin"), endpoint.url);
   const host = await paseo.hosts.add({ connection: `127.0.0.1:${proxy.port}`, label: "Stuck B" });
   await status(paseo, "online");
   const serverId = (await paseo.hosts.list()).hosts[0]!.serverId!;
@@ -764,13 +765,11 @@ test("after the connecting grace runs out the plugin is told the time actually l
   });
   const mcp = new Client({ name: "wake-grace-deadline", version: "1" });
   cleanup.push(() => mcp.close());
-  await mcp.connect(
-    new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${a.port}/mcp/agents`)),
-  );
+  await mcp.connect(mcpTransport(a));
   const started = Date.now();
   const response = await mcp.callTool({
     name: "create_workspace",
-    arguments: { serverId, isolation: "local", path: b.staticDir, title: "After grace" },
+    arguments: { serverId, isolation: "local", path: b.workDir, title: "After grace" },
   });
   expect(response.isError, JSON.stringify(response.structuredContent)).not.toBe(true);
   expect(endpoint.events).toHaveLength(1);
@@ -790,7 +789,7 @@ test("create_workspace wakes a sleeping host", async () => {
   const created = await call("create_workspace", {
     serverId,
     isolation: "local",
-    path: b.staticDir,
+    path: b.workDir,
     title: "Woken workspace",
   });
   expect(created.isError, JSON.stringify(created.body)).toBe(false);

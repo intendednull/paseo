@@ -2410,10 +2410,10 @@ test(
     await origin.paseo.hosts.add({ connection: `127.0.0.1:${b.port}` });
     const serverId = (await online(origin.paseo)).hosts[0]!.serverId!;
     const workspace = await origin.paseo.workspaces.create({
-      source: { kind: "directory", path: a.staticDir },
+      source: { kind: "directory", path: a.workDir },
     });
     const remoteWorkspace = await destination.paseo.workspaces.create({
-      source: { kind: "directory", path: b.staticDir },
+      source: { kind: "directory", path: b.workDir },
     });
     const parent = await workspace.agents.create({
       config: { provider: "claude/claude-test", modeId: "full-access" },
@@ -2421,11 +2421,7 @@ test(
     });
     const mcp = new Client({ name: "managing-parent", version: "1" });
     cleanup.push(() => mcp.close());
-    await mcp.connect(
-      new StreamableHTTPClientTransport(
-        new URL(`http://127.0.0.1:${a.port}/mcp/agents?callerAgentId=${parent.id}`),
-      ),
-    );
+    await mcp.connect(mcpTransport(a, parent.id));
     const raw = (name: string, args: Record<string, unknown>) =>
       mcp.callTool({ name, arguments: args });
     const call = async (name: string, args: Record<string, unknown>) => {
@@ -2668,10 +2664,10 @@ test(
     const saved = await origin.paseo.hosts.add({ connection: `127.0.0.1:${b.port}` });
     const serverId = (await online(origin.paseo)).hosts[0]!.serverId!;
     const workspace = await origin.paseo.workspaces.create({
-      source: { kind: "directory", path: a.staticDir },
+      source: { kind: "directory", path: a.workDir },
     });
     const remoteWorkspace = await destination.paseo.workspaces.create({
-      source: { kind: "directory", path: b.staticDir },
+      source: { kind: "directory", path: b.workDir },
     });
     const parent = await workspace.agents.create({
       config: { provider: "claude/claude-test", modeId: "full-access" },
@@ -2679,11 +2675,7 @@ test(
     });
     const mcp = new Client({ name: "absent-host-parent", version: "1" });
     cleanup.push(() => mcp.close());
-    await mcp.connect(
-      new StreamableHTTPClientTransport(
-        new URL(`http://127.0.0.1:${a.port}/mcp/agents?callerAgentId=${parent.id}`),
-      ),
-    );
+    await mcp.connect(mcpTransport(a, parent.id));
     const response = await mcp.callTool({
       name: "create_agent",
       arguments: {
@@ -2706,8 +2698,7 @@ test(
     await expect.poll(() => parentPrompts, { timeout: 15000 }).toHaveLength(1);
     expect(parentPrompts[0]).toContain('event="message"');
     expect(parentPrompts[0]).toContain(
-      // The envelope escapes the apostrophe in "it's back".
-      `Host ${serverId} is unreachable; will report on child agent ${childId} when it&apos;s back.`,
+      `Host ${serverId} is unreachable; will report on child agent ${childId} when it's back.`,
     );
     expect(parentPrompts[0]).not.toMatch(/reassess|is unknown/i);
     await expect

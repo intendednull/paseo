@@ -801,7 +801,11 @@ describe("AgentManager + daemon config integration", () => {
     const sweepResult = await idleCompaction.sweep();
     expect(sweepResult.compacted).toHaveLength(1);
     expect(prompts).toEqual([`/compact ${DEFAULT_IDLE_COMPACTION_INSTRUCTIONS}`]);
-    expect(manager.getAgentBackgroundWorkSummary(agent.id)).toEqual({ count: 2, runningCount: 1 });
+    expect(manager.getAgentBackgroundWorkSummary(agent.id)).toEqual({
+      count: 2,
+      runningCount: 1,
+      heartbeatCount: 1,
+    });
 
     const timeline = await manager.fetchTimeline(agent.id, { direction: "tail", limit: 20 });
     expect(timeline.rows.map((row) => row.item)).toContainEqual({
@@ -1340,6 +1344,12 @@ describe("AgentManager + daemon config integration", () => {
     });
 
     const seedHighUsage = async (provider: string) => {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      emitFor(provider, {
+        type: "timeline",
+        provider,
+        item: { type: "assistant_message", text: "more context" },
+      });
       emitFor(provider, {
         type: "usage_updated",
         provider,

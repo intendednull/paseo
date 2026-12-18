@@ -2536,6 +2536,7 @@ describe("Codex app-server provider", () => {
       expect(startConfig).toEqual({
         "mcp_servers.paseo": {
           url: "http://127.0.0.1:6767/mcp/agents?callerAgentId=agent-1",
+          tool_timeout_sec: 300,
         },
         "mcp_servers.plugin-tool": {
           command: "node",
@@ -2587,6 +2588,7 @@ describe("Codex app-server provider", () => {
         mcp_servers: {
           paseo: {
             url: "http://127.0.0.1:6767/mcp/agents?callerAgentId=agent-1",
+            tool_timeout_sec: 300,
           },
           "my.dotted": {
             url: "http://127.0.0.1:8080/mcp",
@@ -2620,6 +2622,7 @@ describe("Codex app-server provider", () => {
       expect(startConfig).toEqual({
         "mcp_servers.paseo": {
           url: "http://127.0.0.1:6767/mcp/agents?callerAgentId=agent-1",
+          tool_timeout_sec: 300,
           tools: { speak: { approval_mode: "approve" } },
         },
       });
@@ -2696,9 +2699,13 @@ describe("Codex app-server provider", () => {
 
     const turnStart = request.mock.calls.find(([method]) => method === "turn/start")?.[1];
     expect(turnStart).toMatchObject({
-      config: { mcp_servers: { paseo: { tool_timeout_sec: 300 } } },
+      config: { "mcp_servers.paseo": { tool_timeout_sec: 300 } },
     });
-    expect(turnStart).not.toHaveProperty("config.mcp_servers.other.tool_timeout_sec");
+    expect(
+      (turnStart as { config?: Record<string, Record<string, unknown>> })?.config?.[
+        "mcp_servers.other"
+      ]?.tool_timeout_sec,
+    ).toBeUndefined();
   });
 
   test("passes ephemeral: true to thread/start when constructed as ephemeral", async () => {

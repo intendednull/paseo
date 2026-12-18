@@ -22,7 +22,10 @@ import {
   sendPreparedPromptToAgent,
   waitForAgentRunStartWithTimeout,
 } from "./agent-prompt.js";
-import { createAgentMessageDelivery } from "./agent-messages/delivery.js";
+import {
+  createAgentMessageDelivery,
+  createMemoryAgentMessageQueueStore,
+} from "./agent-messages/index.js";
 import {
   createFinishSubscriptions,
   type FinishSubscription,
@@ -962,6 +965,7 @@ describe("AgentManager.compactAgent", () => {
     const timers: Array<{ fn: () => void; canceled: boolean }> = [];
     let simulateRaceBypassIsRunning = true;
     const delivery = createAgentMessageDelivery({
+      store: createMemoryAgentMessageQueueStore(),
       schedule: (_delayMs, callback) => {
         const entry = { fn: callback, canceled: false };
         timers.push(entry);
@@ -1009,9 +1013,9 @@ describe("AgentManager.compactAgent", () => {
       expect(() => manager.streamAgent(target.id, "direct-root")).toThrow(AgentTurnBusyError);
 
       // Enqueue a real agent message through createAgentMessageDelivery to the target.
-      const queuedDelivery = delivery.enqueue({
+      const queuedDelivery = await delivery.enqueue({
         recipientId: target.id,
-        prompt: "Follow up on root",
+        text: "Follow up on root",
         activeTurnBehavior: "queue",
       });
 
@@ -1903,6 +1907,7 @@ describe("CodexAppServerAgentSession compaction", () => {
     const busyErrors: AgentTurnBusyError[] = [];
     let forceDispatchRace = true;
     const delivery = createAgentMessageDelivery({
+      store: createMemoryAgentMessageQueueStore(),
       schedule: (_delayMs, callback) => {
         const entry = { fn: callback, canceled: false };
         timers.push(entry);
@@ -1991,10 +1996,10 @@ describe("CodexAppServerAgentSession compaction", () => {
       expect(h2.manager.getAgentBackgroundWorkSummary(h2.agent.id)).toEqual({ count: 1 });
       expect(stopWatch).not.toHaveBeenCalled();
       h2.manager.removeDaemonBackgroundWork(watch);
-      const queuedMsg = delivery.enqueue({
+      const queuedMsg = await delivery.enqueue({
         recipientId: h2.agent.id,
         source: { kind: "change-request-update", url: "https://github.com/owner/repo/pull/1" },
-        prompt: "PR #1 was merged during compaction",
+        text: "PR #1 was merged during compaction",
         activeTurnBehavior: "queue",
       });
       for (const t of timers.splice(0)) if (!t.canceled) t.fn();
@@ -2168,6 +2173,7 @@ describe("CodexAppServerAgentSession compaction", () => {
     const busyErrors: AgentTurnBusyError[] = [];
     const timers: Array<{ fn: () => void; canceled: boolean }> = [];
     const delivery = createAgentMessageDelivery({
+      store: createMemoryAgentMessageQueueStore(),
       schedule: (_delayMs, callback) => {
         const entry = { fn: callback, canceled: false };
         timers.push(entry);
@@ -2217,9 +2223,9 @@ describe("CodexAppServerAgentSession compaction", () => {
         });
         return {};
       };
-      // Acknowledge turn/interrupt without emitting turn/completed yet, so cancelAgentRun
+      // Simulate an acknowledged interrupt that never emits turn/completed, so cancelAgentRun
       // hits its settlement timeout and force-cancels the manager run while Codex compaction stays live.
-      controller.onTurnInterrupt = async () => ({});
+      vi.spyOn(agent.session, "interrupt").mockResolvedValueOnce(undefined);
 
       const compactPromise = manager.compactAgent(agent.id);
       const compactRejection = compactPromise.catch((error: unknown) => error);
@@ -2233,9 +2239,9 @@ describe("CodexAppServerAgentSession compaction", () => {
       // Manager thinks the agent is idle, while Codex still holds activeCompaction.
       // Enqueue an agent message; session.startTurn throws AgentTurnBusyError inside the stream
       // forwarder and ForegroundPromptStart must reject with AgentTurnBusyError so delivery requeues.
-      const queuedMsg = delivery.enqueue({
+      const queuedMsg = await delivery.enqueue({
         recipientId: agent.id,
-        prompt: "Child report during desynced compaction",
+        text: "Child report during desynced compaction",
         activeTurnBehavior: "queue",
       });
       for (const t of timers.splice(0)) if (!t.canceled) t.fn();
@@ -2485,7 +2491,11 @@ describe("OpenCodeV2Session compaction", () => {
     const h1 = await createOpenCodeCompactHarness({ compactionTimeoutMs: 40 });
     try {
       h1.harness.api.session.compact = async () => {
-        throw new OpenCodeHttpError("/api/session/session/compact", 409, false);
+        throw new OpenCodeHttpError({
+          operation: "/api/session/session/compact",
+          status: 409,
+          html: false,
+        });
       };
       await expect(h1.manager.compactAgent(h1.agent.id)).rejects.toThrow("409");
       expect(h1.manager.getAgent(h1.agent.id)!.session.isCompactionQuarantined?.()).toBe(false);
@@ -2502,6 +2512,7 @@ describe("OpenCodeV2Session compaction", () => {
     const deliveryErrors2: unknown[] = [];
     let forceRace2 = true;
     const delivery2 = createAgentMessageDelivery({
+      store: createMemoryAgentMessageQueueStore(),
       schedule: (_delayMs, callback) => {
         const entry = { fn: callback, canceled: false };
         timers2.push(entry);
@@ -2563,9 +2574,9 @@ describe("OpenCodeV2Session compaction", () => {
       await new Promise((resolve) => setTimeout(resolve, 60));
       expect(h2.manager.hasInFlightRun(h2.agent.id)).toBe(true);
 
-      const queued2 = delivery2.enqueue({
+      const queued2 = await delivery2.enqueue({
         recipientId: h2.agent.id,
-        prompt: "Child report during slow OpenCode compaction",
+        text: "Child report during slow OpenCode compaction",
         activeTurnBehavior: "queue",
       });
       for (const t of timers2.splice(0)) if (!t.canceled) t.fn();
@@ -2603,6 +2614,7 @@ describe("OpenCodeV2Session compaction", () => {
     const busyErrors3: AgentTurnBusyError[] = [];
     const deliveryErrors3: unknown[] = [];
     const delivery3 = createAgentMessageDelivery({
+      store: createMemoryAgentMessageQueueStore(),
       schedule: (_delayMs, callback) => {
         const entry = { fn: callback, canceled: false };
         timers3.push(entry);
@@ -2650,9 +2662,9 @@ describe("OpenCodeV2Session compaction", () => {
       expect(await h3.manager.getAgent(h3.agent.id)!.session.canStopRuntime?.()).toBe(false);
       expect(() => h3.manager.streamAgent(h3.agent.id, "human prompt")).toThrow(AgentTurnBusyError);
 
-      delivery3.enqueue({
+      await delivery3.enqueue({
         recipientId: h3.agent.id,
-        prompt: "Report during quarantine",
+        text: "Report during quarantine",
         activeTurnBehavior: "queue",
       });
       for (const t of timers3.splice(0)) if (!t.canceled) t.fn();
@@ -2996,6 +3008,7 @@ describe("Manual compaction with live child sessions", () => {
     const timers: Array<{ fn: () => void; canceled: boolean }> = [];
     let forceDispatchRace = true;
     const delivery = createAgentMessageDelivery({
+      store: createMemoryAgentMessageQueueStore(),
       schedule: (_delayMs, callback) => {
         const entry = { fn: callback, canceled: false };
         timers.push(entry);
@@ -3061,9 +3074,9 @@ describe("Manual compaction with live child sessions", () => {
 
       // Mid-compaction, the live child sends a report back to the lead.
       const childReportPrompt = `Report from live child ${child.id}: worker completed phase 1`;
-      const reportDelivery = delivery.enqueue({
+      const reportDelivery = await delivery.enqueue({
         recipientId: lead.id,
-        prompt: childReportPrompt,
+        text: childReportPrompt,
         activeTurnBehavior: "queue",
       });
 
@@ -3179,6 +3192,7 @@ describe("Manual compaction with live child sessions", () => {
     const timers: Array<{ fn: () => void; canceled: boolean }> = [];
     let forceDispatchRace = true;
     const delivery = createAgentMessageDelivery({
+      store: createMemoryAgentMessageQueueStore(),
       schedule: (_delayMs, callback) => {
         const entry = { fn: callback, canceled: false };
         timers.push(entry);
@@ -3193,19 +3207,21 @@ describe("Manual compaction with live child sessions", () => {
         }),
       dispatch: async (request) => {
         try {
-          return (
-            await sendPreparedPromptToAgent({
-              agentManager: manager,
-              agentStorage: storage,
-              agentId: request.recipientId,
-              prompt: request.prompt,
-              logger,
-              idleOnly: request.idleOnly,
-              admit: request.admit,
-              onDispatch: request.onDispatch,
-              activeTurnBehavior: request.activeTurnBehavior,
-            })
-          ).disposition;
+          const result = await sendPreparedPromptToAgent({
+            agentManager: manager,
+            agentStorage: storage,
+            agentId: request.recipientId,
+            prompt: request.prompt,
+            logger,
+            idleOnly: request.idleOnly,
+            replaceRunning: request.replaceRunning,
+            admit: request.admit,
+            activeTurnBehavior: request.activeTurnBehavior,
+          });
+          if (result.disposition === "busy") {
+            busyErrorsObserved.push(new AgentTurnBusyError("Target busy during compaction"));
+          }
+          return result.disposition;
         } catch (error) {
           if (error instanceof AgentTurnBusyError) busyErrorsObserved.push(error);
           throw error;
@@ -3227,6 +3243,10 @@ describe("Manual compaction with live child sessions", () => {
         put: async (record) => {
           records.set(record.id, record);
         },
+        update: async (id, patch) => {
+          const existing = records.get(id);
+          if (existing) records.set(id, { ...existing, ...patch });
+        },
         remove: async (id) => {
           records.delete(id);
         },
@@ -3235,6 +3255,7 @@ describe("Manual compaction with live child sessions", () => {
       callerIsActive: async (agentId) => manager.getAgent(agentId) !== null,
       serverId: "srv-test",
       logger,
+      pendingWork: () => [],
       open: async () => ({
         next: () => childFinished.promise,
         close: async () => {},
@@ -3267,8 +3288,10 @@ describe("Manual compaction with live child sessions", () => {
         lastMessage: "Worker finished phase 1",
         error: null,
       });
+      const hasActiveTimer = () => timers.some((t) => !t.canceled);
       await vi.waitFor(() => {
         expect(delivery.hasPending(lead.id)).toBe(true);
+        expect(hasActiveTimer()).toBe(true);
       });
 
       // Fire delivery timer while compaction holds the foreground run slot -> hits AgentTurnBusyError & requeues.

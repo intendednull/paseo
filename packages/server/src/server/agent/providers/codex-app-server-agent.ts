@@ -6346,6 +6346,29 @@ export class CodexAppServerAgentSession implements AgentSession {
     if (cancelTurn) this.settleInterruptedTurn();
   }
 
+  private async waitForCompactionTurnIdentification(
+    overrideTurnId: string | null,
+    settled: Promise<void>,
+  ): Promise<void> {
+    if (
+      !this.activeCompaction ||
+      overrideTurnId !== null ||
+      this.currentTurnId !== null ||
+      !this.pendingForegroundTurnIdentification
+    ) {
+      return;
+    }
+    await Promise.race([settled, this.pendingForegroundTurnIdentification.promise]);
+  }
+
+  private async retireDisposedInterruptClient(
+    client: CodexAppServerClient,
+    stillOwnsTurn: () => boolean,
+  ): Promise<void> {
+    await this.pendingNotifications;
+    if (stillOwnsTurn()) await this.retireClientAndSettleInterruptedTurn(client);
+  }
+
   private async requestForegroundInterrupt({
     client,
     threadId,
@@ -6364,10 +6387,12 @@ export class CodexAppServerAgentSession implements AgentSession {
     for (;;) {
       if (!stillOwnsTurn()) return;
       if (client.isDisposed()) {
-        await this.pendingNotifications;
-        if (stillOwnsTurn()) await this.retireClientAndSettleInterruptedTurn(client);
+        await this.retireDisposedInterruptClient(client, stillOwnsTurn);
         return;
       }
+
+      await this.waitForCompactionTurnIdentification(overrideTurnId, settled);
+      if (!stillOwnsTurn()) return;
 
       const turnId: string = overrideTurnId ?? this.currentTurnId ?? "";
       const sawTurnStartedAtSend = overrideTurnId !== null || this.currentTurnId !== null;
@@ -6378,8 +6403,7 @@ export class CodexAppServerAgentSession implements AgentSession {
       } catch (error) {
         if (!stillOwnsTurn()) return;
         if (client.isDisposed() || isCodexProcessExitError(error)) {
-          await this.pendingNotifications;
-          if (stillOwnsTurn()) await this.retireClientAndSettleInterruptedTurn(client);
+          await this.retireDisposedInterruptClient(client, stillOwnsTurn);
           return;
         }
         const actualTurnId = !mismatchRetried ? parseCodexTurnIdMismatchError(error) : null;
@@ -6507,7 +6531,26 @@ export class CodexAppServerAgentSession implements AgentSession {
   async canStopRuntime(): Promise<boolean> {
     // A history session released its app-server once it read the thread, so nothing runs.
     if (this.connectionState === "history-ready") return true;
-    if (!this.isCompactionLocallySafeSync()) return false;
+    if (
+      this.closed ||
+      this.connectionPromise ||
+      this.client?.hasPendingRequests() ||
+      !this.currentThreadId ||
+      this.activeForegroundTurnId ||
+      this.currentTurnId ||
+      this.pendingForegroundStart ||
+      this.activeCompaction ||
+      this.compactionQuarantined ||
+      this.pendingManualCompactionStarts > 0 ||
+      this.pendingRootCompactionItemIds.size > 0 ||
+      this.pendingAnonymousRootCompactions > 0 ||
+      this.interruptedTurnCleanup !== null ||
+      this.pendingPermissionHandlers.size ||
+      this.getPendingPermissions().length ||
+      this.pendingSubAgentNotificationsByThreadId.size
+    ) {
+      return false;
+    }
     return this.areBackgroundTerminalsClear();
   }
 

@@ -455,7 +455,7 @@ describe("VoiceSession streaming transcription", () => {
       sttSession.emitCommitted({ segmentId: "segment-1", previousSegmentId: null });
       sttSession.emitTranscript({
         segmentId: "segment-1",
-        transcript: "what did the worker find",
+        transcript: "",
         isFinal: true,
         language: "en",
         avgLogprob: -0.1,

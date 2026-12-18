@@ -141,8 +141,8 @@ interface PluginRequestOptions {
   signal?: AbortSignal;
   /** Receives `provider.installation.report` messages for the request. */
   report?: (report: ProviderUpdateReport) => void;
-  /** Overrides the default per-message timeout (e.g. shared budget across serial worktree managers). */
-  timeoutMs?: number;
+  /** Overrides the default per-message timeout (null disables the timer when signal owns the deadline). */
+  timeoutMs?: number | null;
 }
 
 interface LoadedPlugin {
@@ -908,7 +908,7 @@ export class PluginRuntime {
         output = await this.request(
           loaded,
           { type: "hook", requestId: randomUUID(), name, input: structuredClone(payload) },
-          { signal: options.signal, timeoutMs: options.timeoutMs },
+          { signal: options.signal, timeoutMs: null },
         );
       } catch (error) {
         throw new Error(`Plugin ${loaded.id} ${name} failed: ${describeError(error)}`, {
@@ -1164,7 +1164,8 @@ export class PluginRuntime {
         signal?.removeEventListener("abort", cancel);
         reject(signal?.reason ?? new Error("Plugin request canceled"));
       };
-      const timeoutMs = options.timeoutMs ?? requestTimeoutMs(message);
+      const timeoutMs =
+        options.timeoutMs === undefined ? requestTimeoutMs(message) : options.timeoutMs;
       const timeout =
         timeoutMs === null
           ? undefined
