@@ -635,8 +635,12 @@ export class OpenCodeV2Session implements AgentSession {
       } while (cursor);
     }
     for (const directory of directories) {
-      const shells = await this.client.shell.list({ location: { directory } }, request);
-      if (shells.data.some((shell) => shell.status === "running")) return false;
+      try {
+        const shells = await this.client.shell.list({ location: { directory } }, request);
+        if (shells.data.some((shell) => shell.status === "running")) return false;
+      } catch (error) {
+        if (!isOpenCodeLocationNotFound(error)) throw error;
+      }
     }
     if (options?.checkRunningCompaction) {
       const currentMessages = await messages(this.client, this.id);

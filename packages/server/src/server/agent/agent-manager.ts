@@ -13,11 +13,7 @@ import {
 } from "./idle-compaction/index.js";
 import { AgentNotFoundError, ensureAgentLoaded } from "./agent-loading.js";
 import { AgentTurnBusyError, AgentTurnChangedError } from "./agent-prompt.js";
-import {
-  continuesAssistantMessage,
-  projectTimelineRows,
-  TimelineProjection,
-} from "./timeline-projection.js";
+import { TimelineProjection } from "./timeline-projection.js";
 import { lastAssistantMessageText } from "./assistant-message.js";
 import type { PluginLifecycle } from "../plugins/lifecycle/index.js";
 import { describeHookAgent, publishAgentStream } from "../plugins/lifecycle/index.js";

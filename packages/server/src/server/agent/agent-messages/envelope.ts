@@ -55,6 +55,7 @@ const NOTIFICATION_TOOL_NAMES: Record<AgentNotificationEvent, string> = {
   errored: "agent_errored",
   "permission-required": "agent_needs_permission",
   closed: "agent_closed",
+  message: "agent_message",
 };
 
 /**

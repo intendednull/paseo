@@ -2104,21 +2104,8 @@ export class VoiceSession {
     );
   }
 
-  /** Resolves true when held speech may play; false when it was cancelled or voice stopped. */
-  private async waitForUserTurnEnd(signal?: AbortSignal): Promise<boolean> {
-    if (!this.userTurn) return true;
-    if (!signal) return this.userTurn.ended;
-    if (signal.aborted) return false;
-    let onAbort: (() => void) | undefined;
-    const cancelled = new Promise<boolean>((resolve) => {
-      onAbort = () => resolve(false);
-      signal.addEventListener("abort", onAbort, { once: true });
-    });
-    try {
-      return await Promise.race([this.userTurn.ended, cancelled]);
-    } finally {
-      if (onAbort) signal.removeEventListener("abort", onAbort);
-    }
+  private get speechInProgress(): boolean {
+    return this.userTurn !== null;
   }
 
   /**

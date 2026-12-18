@@ -245,8 +245,8 @@ function compareByActivity(
   right: Pick<SidebarWorkspaceEntry, "workspaceKey" | "activityAt">,
   orderActivityAt?: ReadonlyMap<string, number>,
 ): number {
-  const leftAt = orderActivityAt?.get(left.workspaceKey) ?? left.activityAt;
-  const rightAt = orderActivityAt?.get(right.workspaceKey) ?? right.activityAt;
+  const leftAt = orderActivityAt?.get(left.workspaceKey) ?? left.activityAt ?? 0;
+  const rightAt = orderActivityAt?.get(right.workspaceKey) ?? right.activityAt ?? 0;
   return rightAt - leftAt || left.workspaceKey.localeCompare(right.workspaceKey);
 }
 

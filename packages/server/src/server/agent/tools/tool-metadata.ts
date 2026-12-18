@@ -27,6 +27,19 @@ export function isToolAllowedInScope(
 export const BUILTIN_TOOL_METADATA = {
   // Voice (internal session-attached)
   speak: { group: "voice", scope: "agent", permission: "workspace.write" },
+  tell_session: { group: "voice", scope: "agent", permission: "workspace.write" },
+  get_session_status: { group: "voice", scope: "agent", permission: "workspace.read" },
+  get_session_activity: { group: "voice", scope: "agent", permission: "workspace.read" },
+  answer_permission: { group: "voice", scope: "agent", permission: "workspace.write" },
+  stop_session: { group: "voice", scope: "agent", permission: "workspace.write" },
+  show_on_screen: { group: "voice", scope: "agent", permission: "workspace.write" },
+  send_to_operator: { group: "voice", scope: "agent", permission: "workspace.write" },
+  inbox_read: { group: "voice", scope: "agent", permission: "workspace.write" },
+  stay_silent: { group: "voice", scope: "agent", permission: "workspace.write" },
+  home_list: { group: "voice", scope: "agent", permission: "workspace.read" },
+  home_read: { group: "voice", scope: "agent", permission: "workspace.read" },
+  home_write: { group: "voice", scope: "agent", permission: "workspace.write" },
+  home_delete: { group: "voice", scope: "agent", permission: "workspace.write" },
 
   // Browser automation (opt-in group, bound to agent workspace)
   browser_list_hosts: { group: "browser", scope: "agent", permission: "workspace.read" },
@@ -63,6 +76,7 @@ export const BUILTIN_TOOL_METADATA = {
   update_workspace: { group: "orchestration", scope: "both", permission: "workspace.manage" },
   create_agent: { group: "orchestration", scope: "both", permission: "workspace.write" },
   send_agent_prompt: { group: "orchestration", scope: "both", permission: "workspace.write" },
+  compact_agent: { group: "orchestration", scope: "both", permission: "workspace.write" },
   get_agent_status: { group: "orchestration", scope: "both", permission: "workspace.read" },
   get_agent_activity: { group: "orchestration", scope: "both", permission: "workspace.read" },
   list_agents: { group: "orchestration", scope: "both", permission: "workspace.read" },

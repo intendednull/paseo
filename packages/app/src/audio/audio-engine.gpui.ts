@@ -17,6 +17,7 @@ export function createAudioEngine(
     async stopCapture() {},
     stop() {},
     clearQueue() {},
+    duck() {},
     isPlaying: () => false,
     isMuted: () => false,
     toggleMute() {

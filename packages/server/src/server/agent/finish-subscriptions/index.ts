@@ -484,9 +484,6 @@ export function createFinishSubscriptions(deps: Dependencies): FinishSubscriptio
   function delegations(agentId: string): FinishSubscription[] {
     return delegationWatches(agentId).map((watch) => watch.records[0]!);
   }
-  function delegates(agentId: string): boolean {
-    return registering.has(agentId) || delegations(agentId).length > 0;
-  }
   /**
    * Whether one of the agent's delegations can still bring it a notice. A delegate that has settled
    * is about to report; a delegate that only waits on agents in `chain` never will, so agents that
@@ -571,14 +568,6 @@ export function createFinishSubscriptions(deps: Dependencies): FinishSubscriptio
     let firstFailureAt: number | undefined;
     let retries = 0;
     let warned = false;
-<<<<<<< HEAD
-    async function observeNext(): Promise<FollowOutcome | undefined> {
-      try {
-        observation ??= await deps.open(record, signal, watch.reportTracker);
-        const result = await following!.next(abortable(observation.next(), signal), signal);
-        remoteFailures = 0;
-        return result;
-=======
     // A persisted absence survives restart: its notice is not repeated and its clock keeps running.
     const persistedAbsence = watch.records
       .map((intent) => (intent.absentSince ? Date.parse(intent.absentSince) : NaN))
@@ -637,10 +626,10 @@ export function createFinishSubscriptions(deps: Dependencies): FinishSubscriptio
       if (!record.serverId) return delay(signal, retries++);
       return hostDelay(signal, record.serverId, retries++, absentSince !== undefined);
     }
-    async function observeNext(): Promise<FinishObservationResult | undefined> {
+    async function observeNext(): Promise<FollowOutcome | undefined> {
       try {
         if (!observation) {
-          observation = await deps.open(record, signal, reportTracker);
+          observation = await deps.open(record, signal, watch.reportTracker);
           // The host answered: this absence is over and the next one gets its own notice.
           remoteFailures = 0;
           firstFailureAt = undefined;
@@ -650,8 +639,9 @@ export function createFinishSubscriptions(deps: Dependencies): FinishSubscriptio
             await markAbsence(undefined);
           }
         }
-        return await abortable(observation.next(), signal);
->>>>>>> d1fbab821 (feat(server): finish subscriptions survive an absent host)
+        const result = await following!.next(abortable(observation.next(), signal), signal);
+        remoteFailures = 0;
+        return result;
       } catch (error) {
         await observation?.close();
         observation = undefined;

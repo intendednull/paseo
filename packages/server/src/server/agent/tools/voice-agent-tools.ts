@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { VoiceAgentToolBridge } from "../../voice-types.js";
+import type { BuiltInToolName } from "./tool-metadata.js";
 import type { PaseoToolConfig, PaseoToolExecutionContext, PaseoToolResult } from "./types.js";
 
 /** The voice agent's session tools; with speak, they are its whole catalog. */
@@ -20,7 +21,7 @@ export const VOICE_AGENT_TOOL_NAMES = [
 ] as const;
 
 type RegisterTool = (
-  name: string,
+  name: BuiltInToolName,
   config: PaseoToolConfig,
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- Tool inputs are validated by the catalog before execution.
   handler: (input: any, context: PaseoToolExecutionContext) => Promise<PaseoToolResult>,

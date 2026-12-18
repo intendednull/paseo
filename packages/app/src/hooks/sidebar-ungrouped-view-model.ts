@@ -32,7 +32,7 @@ export function sortUngroupedWorkspaces(
   }
   if (sort === "activity") {
     const activityAt = (entry: SidebarWorkspaceEntry) =>
-      orderActivityAt?.get(entry.workspaceKey) ?? entry.activityAt;
+      orderActivityAt?.get(entry.workspaceKey) ?? entry.activityAt ?? 0;
     return rows.sort(
       (a, b) => activityAt(b) - activityAt(a) || a.workspaceKey.localeCompare(b.workspaceKey),
     );

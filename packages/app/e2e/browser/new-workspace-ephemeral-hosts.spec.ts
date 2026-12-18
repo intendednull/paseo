@@ -11,7 +11,7 @@ import {
 import { getServerId } from "../support/helpers/server-id";
 import {
   openHostSection,
-  removeHostFromHostPage,
+  removeCurrentHostFromSettings,
   selectSettingsHost,
 } from "../support/helpers/settings";
 
@@ -213,8 +213,8 @@ test.describe("Routed hosts whose origin is removed", () => {
 
       await openSettings(page);
       await selectSettingsHost(page, originId);
-      await openHostSection(page, originId, "host");
-      await removeHostFromHostPage(page, originId);
+      await openHostSection(page, originId, "daemon");
+      await removeCurrentHostFromSettings(page);
 
       await expect.poll(() => storedHosts(page)).toEqual([[self, [selfDirect]]]);
       await page.locator('[data-testid="settings-host-picker"]:visible').click();

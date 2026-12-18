@@ -238,7 +238,6 @@ import type { VoiceLockConfig } from "./session/voice/voice-lock.js";
 import type { OperatorToneSettings } from "./session/voice/operator-tone.js";
 import type { VoiceBehaviourSettings } from "./session/voice/voice-session.js";
 import { summarizeAgentActivity } from "./agent/activity-curator.js";
-import { isVoicePermissionAllowed } from "./voice-permission-policy.js";
 import {
   ProjectIconReader,
   removeProjectCustomIcon,
@@ -2129,11 +2128,11 @@ export class Session {
       getPendingPermissions: (agentId) => agentManager.getPendingPermissions(agentId),
       getLastAssistantMessage: (agentId) => agentManager.getLastAssistantMessage(agentId),
       getActivity: async (agentId, limit) =>
-        summarizeAgentActivity(agentManager.getTimeline(agentId), limit).content,
+        summarizeAgentActivity(await agentManager.getTimeline(agentId), limit).content,
       sendAgentMessage: async ({ recipientId, senderId, text, behavior }) => {
-        const receipt = this.agentMessages.enqueue({
+        const receipt = await this.agentMessages.enqueue({
           recipientId,
-          prompt: text,
+          text,
           source: { kind: "agent-message", agentId: senderId, title: "Voice" },
           activeTurnBehavior: behavior,
         });
@@ -2145,21 +2144,23 @@ export class Session {
         return receipt.guidance;
       },
       notify: ({ recipientId, senderId, senderTitle, event, text }) => {
-        const receipt = this.agentMessages.enqueue({
-          recipientId,
-          prompt: text,
-          source: {
-            kind: "agent-notification",
-            agentId: senderId,
-            ...(senderTitle ? { title: senderTitle } : {}),
-            event,
-          },
-          activeTurnBehavior: "queue",
-          unarchive: false,
-        });
-        receipt.dispatched.catch((error: unknown) =>
-          logger.warn({ err: error, recipientId, event }, "Voice agent update was not delivered"),
-        );
+        void this.agentMessages
+          .enqueue({
+            recipientId,
+            text,
+            source: {
+              kind: "agent-notification",
+              agentId: senderId,
+              ...(senderTitle ? { title: senderTitle } : {}),
+              event,
+            },
+            activeTurnBehavior: "queue",
+            unarchive: false,
+          })
+          .then((receipt) => receipt.dispatched)
+          .catch((error: unknown) =>
+            logger.warn({ err: error, recipientId, event }, "Voice agent update was not delivered"),
+          );
       },
       respondToPermission: (agentId, requestId, response) =>
         respondToAgentPermission({ agentManager, agentId, requestId, response, logger }),

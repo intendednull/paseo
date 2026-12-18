@@ -5282,17 +5282,14 @@ export class CodexAppServerAgentSession implements AgentSession {
       this.clearActiveCompactionTimer(compaction);
       this.activeCompaction = null;
       this.compactionQuarantined = false;
-      this.activeForegroundTurnId = null;
-      this.activeClientMessageId = null;
-      this.currentTurnId = null;
-      this.pendingForegroundTurnIdentification?.resolve(null);
-      this.pendingForegroundTurnIdentification = null;
+      this.clearForegroundTurnFields();
       this.emitEvent({
         type: "turn_failed",
         provider: CODEX_PROVIDER,
         error: message,
         turnId: compaction.foregroundTurnId,
       });
+      this.resolveForegroundSettlement?.();
       return;
     }
     if (this.compactionQuarantined) return;
@@ -5327,7 +5324,8 @@ export class CodexAppServerAgentSession implements AgentSession {
       timer: null,
     };
     this.activeForegroundTurnId = turnId;
-    this.activeClientMessageId = null;
+    this.pendingSubmissions = [];
+    this.acceptedTurnId = null;
     this.currentTurnId = null;
     this.pendingForegroundTurnIdentification?.resolve(null);
     let resolveTurnIdentification!: (identifiedTurnId: string | null) => void;
@@ -6246,28 +6244,6 @@ export class CodexAppServerAgentSession implements AgentSession {
     }
     // A failure after the switch leaves what the fork kept unreported; the resumed history shows it.
     return cut ?? { kind: "unreported" };
-  }
-
-  private clearAlreadyIdleTurnAfterInterrupt(): void {
-    const compaction = this.activeCompaction;
-    if (compaction) {
-      this.clearActiveCompactionTimer(compaction);
-      this.activeCompaction = null;
-      this.compactionQuarantined = false;
-    }
-    this.activeForegroundTurnId = null;
-    this.activeClientMessageId = null;
-    this.currentTurnId = null;
-    this.pendingForegroundTurnIdentification?.resolve(null);
-    this.pendingForegroundTurnIdentification = null;
-    if (compaction) {
-      this.emitEvent({
-        type: "turn_canceled",
-        provider: CODEX_PROVIDER,
-        reason: "interrupted",
-        turnId: compaction.foregroundTurnId,
-      });
-    }
   }
 
   async interrupt(): Promise<void> {
@@ -8067,11 +8043,7 @@ export class CodexAppServerAgentSession implements AgentSession {
         turnId: compaction.foregroundTurnId,
       });
     }
-    this.activeForegroundTurnId = null;
-    this.activeClientMessageId = null;
-    this.currentTurnId = null;
-    this.pendingForegroundTurnIdentification?.resolve(null);
-    this.pendingForegroundTurnIdentification = null;
+    this.clearForegroundTurn();
   }
 
   private closePendingRootCompactionsWithoutConfirm(): void {
@@ -8146,7 +8118,13 @@ export class CodexAppServerAgentSession implements AgentSession {
   }
 
   private finishInterruptedTurn(): void {
-    const turnId = this.activeForegroundTurnId ?? undefined;
+    const compaction = this.activeCompaction;
+    if (compaction) {
+      this.clearActiveCompactionTimer(compaction);
+      this.activeCompaction = null;
+      this.compactionQuarantined = false;
+    }
+    const turnId = compaction?.foregroundTurnId ?? this.activeForegroundTurnId ?? undefined;
     const resolveSettlement = this.resolveForegroundSettlement;
     this.settleStreamRetry({ status: "canceled" });
     this.dismissInterruptedAsyncQuestions();

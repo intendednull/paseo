@@ -50,7 +50,7 @@ export interface SidebarWorkspaceEntry extends SidebarStatusWorkspacePlacement {
   createdAt: Date | null;
   lastUserMessageAt: Date | null;
   /** Newest agent activity (ms), else lastUserMessageAt, else createdAt. */
-  activityAt: number;
+  activityAt?: number;
   workspaceDirectory: string;
   workspaceDirectoryLabel: string;
   // Raw user-set title (null when the name is derived from branch/directory).

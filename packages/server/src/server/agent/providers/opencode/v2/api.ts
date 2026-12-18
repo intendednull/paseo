@@ -18,6 +18,7 @@ export interface V2Api {
     | "command"
     | "compact"
     | "interrupt"
+    | "log"
     | "revert"
   > & {
     inbox: Pick<OpenCodeClient["session"]["inbox"], "list">;

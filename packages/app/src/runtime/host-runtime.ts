@@ -1013,7 +1013,7 @@ export class HostRuntimeController {
     if (isHostRuntimeConnected(this.snapshot)) return;
     const route = this.host.connections.find(
       (connection): connection is Extract<HostConnection, { type: "routed" }> =>
-        connection.type === "routed" && !this.authRejectedConnectionIds.has(connection.id),
+        connection.type === "routed" && !this.refusedConnectionIds.has(connection.id),
     );
     if (!route || !this.deps.wakeVia) return;
     await this.deps.wakeVia({ originServerId: route.originServerId, serverId: this.host.serverId });

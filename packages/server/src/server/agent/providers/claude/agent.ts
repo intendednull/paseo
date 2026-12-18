@@ -2818,7 +2818,6 @@ class ClaudeAgentSession implements AgentSession {
   private compacting = false;
   private compactionMarkerOpen = false;
   private activeTurnCompactError: string | null = null;
-  private queryPumpPromise: Promise<void> | null = null;
   private queryRestartNeeded = false;
   /** True from the moment a query's launch options are copied until the query exists. */
   private queryStarting = false;
@@ -4310,13 +4309,16 @@ class ClaudeAgentSession implements AgentSession {
       //
       // Re-check after awaiting: if a model, thinking, or rewind change marked a restart while
       // this launch was preparing options, the loop retires the stale query and relaunches once.
-      await this.startQueryLaunch(launchMode);
+      await this.startQueryLaunch(launchMode, queryOptions);
     }
   }
 
   /** Publish a launch before awaiting it, so every caller meanwhile shares the same process. */
-  private startQueryLaunch(launchMode: PermissionMode): Promise<Query> {
-    const start = this.launchQuery(launchMode);
+  private startQueryLaunch(
+    launchMode: PermissionMode,
+    queryOptions?: { preserveBackgroundWork: boolean },
+  ): Promise<Query> {
+    const start = this.launchQuery(launchMode, undefined, queryOptions);
     this.queryStart = start;
     const settled = () => {
       if (this.queryStart === start) this.queryStart = null;
@@ -4396,6 +4398,7 @@ class ClaudeAgentSession implements AgentSession {
   private async launchQuery(
     launchMode: PermissionMode,
     skipExternalMcp?: { version?: string },
+    queryOptions?: { preserveBackgroundWork: boolean },
   ): Promise<Query> {
     if (this.queryRestartNeeded && this.query) {
       if (queryOptions?.preserveBackgroundWork && !this.runtimeSafety.canStopRuntime()) {
@@ -4483,7 +4486,11 @@ class ClaudeAgentSession implements AgentSession {
         skipExternalMcp,
       );
       if (retryVersion !== null) {
-        return this.launchQuery(launchMode, { version: retryVersion.reportedVersion });
+        return this.launchQuery(
+          launchMode,
+          { version: retryVersion.reportedVersion },
+          queryOptions,
+        );
       }
       throw normalizeClaudeSdkError(error);
     }
@@ -5221,7 +5228,7 @@ class ClaudeAgentSession implements AgentSession {
     if (
       code === 0 &&
       signal === null &&
-      this.isRuntimeSafeToStop() &&
+      this.runtimeSafety.canStopRuntime() &&
       !this.notificationTurnId &&
       !this.taskProtocolSource.hasRunningTasks()
     ) {

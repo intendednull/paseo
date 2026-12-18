@@ -23,6 +23,14 @@ function toQueuedMessageSender(source: PersistedQueuedMessage["source"]): Queued
         ...(source.title ? { title: source.title } : {}),
       };
     case "agent-notification":
+      if (source.event === "message") {
+        return {
+          kind: "agent_message",
+          agentId: source.agentId,
+          ...(source.serverId ? { serverId: source.serverId } : {}),
+          ...(source.title ? { title: source.title } : {}),
+        };
+      }
       return {
         kind: "agent_notification",
         agentId: source.agentId,
