@@ -12,7 +12,7 @@ import {
   type HostOperations,
   type ToolHosts,
 } from "../host-operations/index.js";
-import type { HostWakeIntent } from "../../connected-hosts/index.js";
+import type { HostWakeIntent, HostWorkOperation } from "../../connected-hosts/index.js";
 import { AgentDirectory } from "../directory.js";
 import { randomUUID } from "node:crypto";
 import { stat } from "node:fs/promises";
@@ -902,7 +902,7 @@ function createToolCatalog(
   function hostWakeIntent(name: string): HostWakeIntent {
     const caller = callerAgentId ? agentManager.getAgent(callerAgentId) : null;
     return {
-      operation: name as HostWakeIntent["operation"],
+      operation: name as HostWorkOperation,
       caller: caller ? { agentId: caller.id } : null,
     };
   }

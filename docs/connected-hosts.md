@@ -104,13 +104,15 @@ its link so the backoff doesn't delay the reconnect, and waits up to
 `daemon.connectedHosts.wakeTimeoutSeconds` (default 90) for it to come online. One wake runs per host
 at a time. Status reads and finish observations never wake a host, so polling doesn't keep one
 awake. A finish subscription waiting on a host that has become absent (three failed observations)
-instead offers the host to the hook once as `observe_finish`, with the child and `absentSince`, off
-its retry loop: at most once per 30 minutes per host, and after an offer the plugin didn't decline
-(it woke the host, or tried), not again in that absence. Both times are kept with the subscription,
-so a restart honours them. The host's online edge then re-opens the observation. `{ missing: true }`
-ends the host's subscriptions as "host removed". A work route that joined an `observe_finish` wake
-the plugin declined is offered again with its own operation. The bound stays at most 240 s because an agent's MCP client gives up on a tool call after
-300 s (Claude Code's HTTP default; Codex gets `tool_timeout_sec = 300` for the daemon's own server).
+instead offers the host as `observe_finish`, with the child and `absentSince`, off its retry loop,
+to plugins that opted in by registering `host.observe.offline` (a plugin on `host.route.offline`
+alone never hears of it): at most once per 30 minutes per host, and after an offer the plugin didn't
+decline (it woke the host, or tried), not again in that absence. Only `{ woken: true }` is a wake;
+nothing declines. Both times are kept with the subscription, so a restart honours them. The host's
+online edge then re-opens the observation. `{ missing: true }` ends the host's subscriptions as "host
+removed". A work route that joined an `observe_finish` wake the plugin declined is offered again with
+its own operation. The bound stays at most 240 s because an agent's MCP client gives up on a tool
+call after 300 s (Claude Code's HTTP default; Codex gets `tool_timeout_sec = 300` for the daemon's own server).
 Clients that send a progress token receive progress every 10 s while they wait, which keeps clients
 that reset their timeout on progress (the MCP SDK's 60 s default, OpenCode) waiting. See the
 [hook](../public-docs/plugins/hooks.md#hostrouteoffline).

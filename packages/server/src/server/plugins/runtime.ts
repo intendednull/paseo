@@ -1,5 +1,9 @@
 import { validateWorktreePath } from "../../utils/worktree-path.js";
-import type { PluginHookPayload, PluginHostRouteOfflineEvent } from "@getpaseo/plugin/server";
+import type {
+  PluginHookPayload,
+  PluginHostObserveOfflineEvent,
+  PluginHostRouteOfflineEvent,
+} from "@getpaseo/plugin/server";
 import type { PluginLifecycleBeforeName, PluginWireBeforeRequests } from "./lifecycle/index.js";
 import { SessionAttachments, type SessionOpenPlugin } from "./session-attachments.js";
 import type { UsageScope } from "@getpaseo/plugin/server/usage";
@@ -890,14 +894,16 @@ export class PluginRuntime {
   }
 
   /**
-   * Offers a sleeping host to the plugins that registered `host.route.offline`, in id order, until
-   * one does not skip. Only that flag is read: the daemon keeps its own route target.
+   * Offers a sleeping host to the plugins that registered `host.route.offline` (work) or
+   * `host.observe.offline` (a finish; plugins opt in by registering it), in id order, until one
+   * does not skip. Only those flags are read: the daemon keeps its own route target.
    */
   async hostRouteOffline(
-    payload: PluginHostRouteOfflineEvent,
+    payload: PluginHostRouteOfflineEvent | PluginHostObserveOfflineEvent,
     options: { signal: AbortSignal; timeoutMs: number },
   ): Promise<"woken" | "skipped" | "missing"> {
-    const name = "host.route.offline";
+    const observe = payload.operation === "observe_finish";
+    const name = observe ? "host.observe.offline" : "host.route.offline";
     const plugins = [...this.plugins.values()].sort((left, right) =>
       left.id.localeCompare(right.id),
     );
@@ -917,7 +923,12 @@ export class PluginRuntime {
       }
       const flags = typeof output === "object" && output !== null ? output : {};
       if ((flags as { missing?: unknown }).missing === true) return "missing";
-      if ((flags as { skipped?: unknown }).skipped !== true) return "woken";
+      if (
+        observe
+          ? (flags as { woken?: unknown }).woken === true
+          : (flags as { skipped?: unknown }).skipped !== true
+      )
+        return "woken";
     }
     return "skipped";
   }
@@ -1159,7 +1170,10 @@ export class PluginRuntime {
           void send(child, { type: "provider.installation.cancel", requestId }).catch(() => {});
         if (message.type === "tunnel.status")
           void send(child, { type: "tunnel.status.cancel", requestId }).catch(() => {});
-        if (message.type === "hook" && message.name === "host.route.offline")
+        if (
+          message.type === "hook" &&
+          (message.name === "host.route.offline" || message.name === "host.observe.offline")
+        )
           void send(child, { type: "hook.cancel", requestId }).catch(() => {});
         signal?.removeEventListener("abort", cancel);
         reject(signal?.reason ?? new Error("Plugin request canceled"));
