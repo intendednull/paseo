@@ -6,6 +6,7 @@ const withAndroidDisableViewPreallocation = require("./plugins/with-android-disa
 const withAndroidIgnoreBoldText = require("./plugins/with-android-ignore-bold-text");
 const withAndroidOptionalCamera = require("./plugins/with-android-optional-camera");
 const withAndroidProfileable = require("./plugins/with-android-profileable");
+const withAndroidReleaseSigning = require("./plugins/with-android-release-signing");
 const withAndroidSplashWindowBackground = require("./plugins/with-android-splash-window-background");
 const withAndroidTransparentNavigationBar = require("./plugins/with-android-transparent-navigation-bar");
 const withFdroidAutolinking = require("./plugins/with-fdroid-autolinking");
@@ -200,6 +201,7 @@ export default {
       ],
       ...buildProfile.fdroidPlugins,
       ...(isProfileBuild || isWatchdogBuild ? [withAndroidProfileable] : []),
+      ...(process.env.PASEO_ANDROID_SIGNING_KEYSTORE ? [withAndroidReleaseSigning] : []),
     ],
     experiments: {
       typedRoutes: true,
