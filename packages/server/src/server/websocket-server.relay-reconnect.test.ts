@@ -130,6 +130,9 @@ vi.mock("./push/index.js", () => ({
 
 import { z } from "zod";
 import { VoiceAssistantWebSocketServer } from "./websocket-server";
+import type { DaemonAuthConfig } from "./auth.js";
+import { DaemonPasswordStore } from "./auth/daemon-password-store.js";
+import { PasswordAttemptLimiter } from "./auth/password-attempt-limiter.js";
 import { DAEMON_PERMISSIONS, parseServerInfoStatusPayload } from "./messages.js";
 import type { SpeechReadinessSnapshot } from "./speech/speech-runtime.js";
 
@@ -255,7 +258,7 @@ function createServer(options?: {
   speechReadiness?: SpeechReadinessSnapshot | null;
   logger?: ReturnType<typeof createLogger>;
   startPaused?: boolean;
-  auth?: { password: string; localCredential: () => string | null };
+  auth?: DaemonAuthConfig;
 }) {
   const speechReadiness = options?.speechReadiness ?? null;
   const daemonConfigStore = {
@@ -575,6 +578,56 @@ describe("relay external socket reconnect behavior", () => {
         expect.objectContaining({ transport: "relay", relayConnectionId: "conn_guesser" }),
       );
       expect(JSON.stringify(logger.warn.mock.calls)).not.toContain("guess-secret");
+    } finally {
+      await server.close();
+    }
+  });
+
+  test("closes a hello whose password check is throttled as retryable, never as a wrong password", async () => {
+    // Clients stop reconnecting after incorrect_password, so guessers holding the limiter
+    // full must not make a phone give up with a false verdict.
+    let releaseCompare!: () => void;
+    const compareGate = new Promise<void>((resolve) => {
+      releaseCompare = resolve;
+    });
+    const passwordStore = new DaemonPasswordStore({
+      initialHash: "$2b$12$OLxyuuP9uLK30Uzc4wQX0O6liuU/Q1t5P2b0Ebf36mULvpVK3DRZW",
+      limiter: new PasswordAttemptLimiter({
+        maxConcurrent: 1,
+        maxQueued: 0,
+        sleep: async () => undefined,
+      }),
+      comparePassword: async () => {
+        await compareGate;
+        return false;
+      },
+    });
+    const server = createServer({ auth: { passwordStore, localCredential: () => null } });
+    const passwordHello = (clientId: string) =>
+      JSON.stringify({
+        ...createHelloMessage(clientId),
+        auth: { kind: "password", password: "guess" },
+      });
+    try {
+      const guesser = new MockSocket();
+      await server.attachExternalSocket(guesser, { transport: "relay" });
+      guesser.emit("message", passwordHello("relay-guesser"));
+
+      const owner = new MockSocket();
+      const ownerClose = new Promise<{ code: unknown; reason: unknown }>((resolve) => {
+        owner.once("close", (code, reason) => resolve({ code, reason }));
+      });
+      await server.attachExternalSocket(owner, { transport: "relay" });
+      owner.emit("message", passwordHello("relay-owner"));
+      await expect(ownerClose).resolves.toEqual({
+        code: 1013,
+        reason: "Too many password attempts",
+      });
+      expect(owner.sent.some((frame) => frame.includes("hello.rejected"))).toBe(false);
+
+      releaseCompare();
+      await vi.waitFor(() => expect(guesser.readyState).toBe(3));
+      expect(guesser.sent.some((frame) => frame.includes("incorrect_password"))).toBe(true);
     } finally {
       await server.close();
     }
