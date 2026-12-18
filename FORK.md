@@ -115,6 +115,17 @@ The commit trailers are authoritative; this is the summary.
 | fix(app): one relay key per host; no password over routed links            | upstream stops sending a host's saved password over routed links      |
 | fix(server): log rejected passwords with where they came from              | upstream logs rejected daemon credentials with their source           |
 | test(server): a throttled hello closes as retryable                        | upstream tests that a throttled hello closes as retryable             |
+| fix(server): idle compaction follows the prompt cache alone                | upstream ships per-provider idle auto-compaction                      |
+| feat(client): jitter reconnect waits; a settable backoff cap               | upstream jitters daemon-client reconnects                             |
+| fix(client): an immediate retry advertises no wait; validate jitter        | upstream jitters daemon-client reconnects                             |
+| feat(server): reset host links on resume; back off stopped hosts further   | upstream redials connected hosts on resume and backs off idle links   |
+| feat(server): offer an absent host to the wake hook for a pending finish   | upstream wakes offline connected hosts before routing work            |
+| fix(server): finish offers go to an opt-in host.observe.offline hook       | upstream wakes offline connected hosts before routing work            |
+| fix(server): host link reset review fixes                                  | upstream redials connected hosts on resume and backs off idle links   |
+| fix(server): redial a host nobody wakes; cap a long-offline link at 5 min  | upstream redials connected hosts on resume and backs off idle links   |
+| fix(server): only a finish wake that woke the host uses up the absence     | upstream wakes offline connected hosts before routing work            |
+| feat(server): notify the operator from agents and plugins                  | upstream ships operator notifications over client connections         |
+| feat(app): Android "stay connected" alerts without Firebase                | upstream's Android app gets alerts without Firebase                   |
 
 ## Branches
 
