@@ -1,3 +1,4 @@
+import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { compare } from "bcryptjs";
 import { DAEMON_PASSWORD_MAX_UTF8_BYTES, hashDaemonPasswordAsync } from "../auth.js";
 import { PasswordAttemptLimiter, type PasswordVerifyResult } from "./password-attempt-limiter.js";
@@ -69,6 +70,14 @@ export class DaemonPasswordStore {
   private readonly comparePassword: (candidate: string, hash: string) => Promise<boolean>;
   private readonly listeners = new Set<ChangeListener>();
   private mutationQueue: Promise<unknown> = Promise.resolve();
+  /**
+   * The password that last verified, remembered as an HMAC under a per-process key together
+   * with the hash it matched. A client that reconnects, or an HTTP caller that sends the
+   * password on every request, then skips bcrypt and the limiter, whose queue and backoff
+   * guessers can keep full. Only a bcrypt match under an unchanged hash is remembered.
+   */
+  private readonly verifiedDigestKey = randomBytes(32);
+  private verified: { hash: string; digest: Buffer } | null = null;
 
   constructor(options: DaemonPasswordStoreOptions = {}) {
     this.passwordHash = normalizeHash(options.initialHash);
@@ -100,12 +109,27 @@ export class DaemonPasswordStore {
     if (!currentHash) {
       return { ok: true, throttled: false };
     }
+    const digest = this.passwordDigest(candidate);
+    if (
+      this.verified !== null &&
+      this.verified.hash === currentHash &&
+      timingSafeEqual(this.verified.digest, digest)
+    ) {
+      return { ok: true, throttled: false };
+    }
     const versionBefore = this.version;
     const result = await this.limiter.run(() => this.comparePassword(candidate, currentHash));
     if (result.ok && this.version !== versionBefore && this.passwordHash !== undefined) {
       return { ok: false, throttled: false };
     }
+    if (result.ok && this.version === versionBefore) {
+      this.verified = { hash: currentHash, digest };
+    }
     return result;
+  }
+
+  private passwordDigest(candidate: string): Buffer {
+    return createHmac("sha256", this.verifiedDigestKey).update(candidate, "utf8").digest();
   }
 
   setPassword(input: SetDaemonPasswordInput): Promise<SetDaemonPasswordResult> {
@@ -139,6 +163,7 @@ export class DaemonPasswordStore {
 
     this.passwordHash = normalized;
     this.version += 1;
+    this.verified = null;
     this.limiter.reset();
     const configured = Boolean(normalized);
     let action: DaemonPasswordChangeEvent["action"];
@@ -206,6 +231,7 @@ export class DaemonPasswordStore {
       await this.persistHash?.(null);
       this.passwordHash = undefined;
       this.version += 1;
+      this.verified = null;
       this.limiter.reset();
       this.notify({
         action: "removed",
@@ -226,6 +252,7 @@ export class DaemonPasswordStore {
     await this.persistHash?.(nextHash);
     this.passwordHash = nextHash;
     this.version += 1;
+    this.verified = null;
     this.limiter.reset();
     this.notify({
       action: previousConfigured ? "changed" : "set",

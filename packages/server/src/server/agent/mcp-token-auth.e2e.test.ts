@@ -400,11 +400,20 @@ describe("Agent MCP per-agent capability token authentication", () => {
       method: "POST",
       headers: {
         "content-type": "application/json",
-        Authorization: "Bearer owner-secret",
+        Authorization: "Bearer another-guess",
       },
       body: MCP_INIT_BODY,
     });
     expect(throttledAttempt.status).toBe(429);
+
+    // The password that already verified skips the full limiter.
+    const rememberedClient = await connectMcpClient(mcpUrl, "owner-secret");
+    try {
+      const { tools } = await rememberedClient.listTools();
+      expect(tools.some((tool) => tool.name === "list_agents")).toBe(true);
+    } finally {
+      await rememberedClient.close();
+    }
 
     releaseCompare();
     expect((await firstAttempt).status).toBe(401);

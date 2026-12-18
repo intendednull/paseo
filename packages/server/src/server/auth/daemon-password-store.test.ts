@@ -1,4 +1,4 @@
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import { DaemonPasswordError, DaemonPasswordStore } from "./daemon-password-store.js";
 import { PasswordAttemptLimiter } from "./password-attempt-limiter.js";
 import { hashDaemonPassword } from "../auth.js";
@@ -176,6 +176,61 @@ describe("DaemonPasswordStore", () => {
       configured: true,
     });
     expect(envStore.getPasswordHash()).toBe(hashA);
+  });
+
+  test("a password that already verified skips the limiter that guessers hold full", async () => {
+    const releases: Array<() => void> = [];
+    let compares = 0;
+    const store = new DaemonPasswordStore({
+      initialHash: hashDaemonPassword("right-secret"),
+      limiter: new PasswordAttemptLimiter({
+        maxConcurrent: 1,
+        maxQueued: 1,
+        sleep: async () => undefined,
+      }),
+      comparePassword: async (candidate) => {
+        compares += 1;
+        if (candidate === "right-secret") return true;
+        await new Promise<void>((resolve) => releases.push(resolve));
+        return false;
+      },
+    });
+
+    expect(await store.verify("right-secret")).toEqual({ ok: true, throttled: false });
+    expect(compares).toBe(1);
+
+    // Guessers take the one running slot and the one queued slot.
+    const guesses = [store.verify("guess-1"), store.verify("guess-2")];
+    expect(await store.verify("guess-3")).toEqual({ ok: false, throttled: true });
+
+    // The remembered password still gets in, without another compare.
+    expect(await store.verify("right-secret")).toEqual({ ok: true, throttled: false });
+    expect(compares).toBe(2);
+
+    // Release guess-1, then guess-2 once the queue has started its compare.
+    releases.shift()?.();
+    await vi.waitFor(() => expect(releases).toHaveLength(1));
+    releases.shift()?.();
+    expect(await Promise.all(guesses)).toEqual([
+      { ok: false, throttled: false },
+      { ok: false, throttled: false },
+    ]);
+  });
+
+  test("forgets the remembered password when the password changes", async () => {
+    let compares = 0;
+    const store = new DaemonPasswordStore({
+      initialHash: hashDaemonPassword("old-secret"),
+      comparePassword: async (candidate, hash) => {
+        compares += 1;
+        return candidate === "old-secret" && hash !== "changed";
+      },
+    });
+
+    expect(await store.verify("old-secret")).toEqual({ ok: true, throttled: false });
+    store.reloadFromPersisted("changed");
+    expect(await store.verify("old-secret")).toEqual({ ok: false, throttled: false });
+    expect(compares).toBe(2);
   });
 
   test("rejects stale verify results when the password rotates during comparison", async () => {
