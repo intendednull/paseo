@@ -511,7 +511,9 @@ describe("relay daemon identity", () => {
     expect(profile.password).toBe("saved-secret");
   });
 
-  it("keeps the saved password when a direct host gets its first relay route", () => {
+  it("drops the saved password when a direct host gets its first relay route", () => {
+    // The relay key in a pairing link was never checked against the password, and anyone
+    // can put a host's serverId next to their own key.
     const directOnly: HostProfile = { ...saved, connections: [direct] };
     const {
       profiles: [profile],
@@ -523,7 +525,20 @@ describe("relay daemon identity", () => {
     });
     expect(identityReplaced).toBe(false);
     expect(profile.connections).toEqual([direct, savedRelay]);
-    expect(profile.password).toBe("saved-secret");
+    expect(profile.password).toBeUndefined();
+  });
+
+  it("keeps a password supplied with a direct host's first relay route", () => {
+    const directOnly: HostProfile = { ...saved, connections: [direct] };
+    const {
+      profiles: [profile],
+    } = upsertHostConnectionInProfiles({
+      profiles: [directOnly],
+      serverId: "srv",
+      connection: savedRelay,
+      password: "typed-secret",
+    });
+    expect(profile.password).toBe("typed-secret");
   });
 });
 

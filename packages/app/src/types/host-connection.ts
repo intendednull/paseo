@@ -368,8 +368,18 @@ export function upsertHostConnectionInProfiles(input: {
     ? savedConnections.filter((connection) => connection.type !== "relay")
     : savedConnections;
   const nextConnections = upsertHostConnectionById(keptConnections, normalizedConnection);
+  // A saved password goes only to a relay key the host already had. A direct host's first
+  // relay route brings a key nobody checked the password against, so it starts without one
+  // too: a pairing link with the host's serverId and someone else's key would collect it.
+  const relayKeyIsNew =
+    normalizedConnection.type === "relay" &&
+    !savedConnections.some(
+      (connection) =>
+        connection.type === "relay" &&
+        connection.daemonPublicKeyB64 === normalizedConnection.daemonPublicKeyB64,
+    );
   const { password: savedPassword, ...prevWithoutPassword } = prev;
-  const nextPassword = password || (identityReplaced ? undefined : savedPassword);
+  const nextPassword = password || (relayKeyIsNew ? undefined : savedPassword);
   const nextLifecycle = prev.lifecycle;
   const nextLabel = prev.label === prev.serverId ? derivedLabel : prev.label;
   const nextPreferredConnectionId =
