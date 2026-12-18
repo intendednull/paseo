@@ -21,6 +21,35 @@ export function describeEndpointSecurityClose(event: unknown): string | null {
 }
 
 /**
+ * A close the encrypted relay transport reports came over the relay socket, or from the
+ * channel itself. Its reason is never the daemon's: the daemon's own verdicts arrive
+ * encrypted, so a reason such as "Incorrect password" here is the relay's (or anyone's who
+ * can answer at the relay) and must not be read as a hello rejection.
+ */
+export interface RelayCarriedClose {
+  code?: number;
+  reason?: string;
+  relayCarried: true;
+}
+
+export function markRelayCarriedClose(event: unknown): unknown {
+  if (event instanceof Error) return event;
+  const record = (typeof event === "object" && event !== null ? event : {}) as {
+    code?: unknown;
+    reason?: unknown;
+  };
+  return {
+    ...(typeof record.code === "number" ? { code: record.code } : {}),
+    ...(typeof record.reason === "string" ? { reason: record.reason } : {}),
+    relayCarried: true,
+  } satisfies RelayCarriedClose;
+}
+
+export function isRelayCarriedClose(event: unknown): event is RelayCarriedClose {
+  return typeof event === "object" && event !== null && "relayCarried" in event;
+}
+
+/**
  * Relay upgrades carry routing only. Daemon credentials and subprotocols must
  * never reach the relay; they travel inside the encrypted hello.
  */

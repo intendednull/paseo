@@ -211,6 +211,7 @@ import {
 import {
   createRelayUpgradeTransportFactory,
   describeEndpointSecurityClose,
+  isRelayCarriedClose,
 } from "./daemon-client-relay-utils.js";
 import { DaemonConnectionError } from "./daemon-connection-error.js";
 export { DaemonConnectionError } from "./daemon-connection-error.js";
@@ -2300,7 +2301,10 @@ export class DaemonClientCore {
             clearTimeout(this.pendingGenericTransportErrorTimeout);
             this.pendingGenericTransportErrorTimeout = null;
           }
-          const rejection = this.helloRejectionValue ?? helloRejectionFromLegacyClose(event);
+          // A relay-carried close reason is not the daemon's verdict; see isRelayCarriedClose.
+          const rejection =
+            this.helloRejectionValue ??
+            (isRelayCarriedClose(event) ? null : helloRejectionFromLegacyClose(event));
           this.helloRejectionValue ??= rejection;
           if (this.tryFallbackFromRejectedLocalCredential(rejection)) {
             return;

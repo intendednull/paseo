@@ -11622,6 +11622,41 @@ test("closes before admission when a protected-capable daemon is reached in lega
   }
 });
 
+test.each([
+  { code: 4401, reason: "Incorrect password" },
+  { code: 4401, reason: "Password required" },
+  { code: 4003, reason: "Incompatible protocol version" },
+])(
+  "a relay close that reads like a hello rejection ($reason) does not stop reconnecting",
+  async (close) => {
+    const keys = generateKeyPair();
+    const links: ReturnType<typeof createRelayLink>[] = [];
+    const client = new DaemonClient({
+      url: "ws://relay.test/ws?role=client&serverId=srv_test&v=2",
+      clientId: "clsk_relay_close_reason",
+      password: "saved-password",
+      e2ee: { enabled: true, daemonPublicKeyB64: exportPublicKey(keys.publicKey) },
+      reconnect: { enabled: true, baseDelayMs: 1, maxDelayMs: 1 },
+      transportFactory: () => {
+        const link = createRelayLink();
+        links.push(link);
+        serveProtectedDaemon(link, keys, { relayProtectedSecurity: true });
+        setTimeout(() => link.open(), 0);
+        return link.transport;
+      },
+    });
+    clients.push(client);
+
+    await client.connect();
+    // The relay, not the daemon, closes with an older daemon's rejection text.
+    links[0].wire.close(close.code, close.reason);
+    await vi.waitFor(() => expect(links.length).toBeGreaterThan(1));
+    await vi.waitFor(() => expect(client.getConnectionState().status).toBe("connected"));
+    expect(client.helloRejection).toBeNull();
+    expect(client.authFailureReason).toBeNull();
+  },
+);
+
 test("reconnects to the real daemon after a forged e2ee_ready", async () => {
   const keys = generateKeyPair();
   let attempts = 0;

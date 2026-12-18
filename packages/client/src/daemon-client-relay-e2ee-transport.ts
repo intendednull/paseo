@@ -43,7 +43,9 @@ export function createRelayE2eeTransportFactory(
 export {
   createRelayUpgradeTransportFactory,
   describeEndpointSecurityClose,
+  isRelayCarriedClose,
 } from "./daemon-client-relay-utils.js";
+import { markRelayCarriedClose } from "./daemon-client-relay-utils.js";
 
 const DAEMON_REQUIRES_PROTECTED_REASON = "daemon requires protected endpoint security";
 
@@ -100,7 +102,7 @@ export function createEncryptedTransport(
       return;
     }
     closed = true;
-    emitHandlers(closeHandlers, event);
+    emitHandlers(closeHandlers, markRelayCarriedClose(event));
   };
 
   const emitError = (event?: unknown) => {
