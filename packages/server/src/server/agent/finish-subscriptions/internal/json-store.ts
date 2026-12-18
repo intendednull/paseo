@@ -16,6 +16,8 @@ const recordsSchema = z.array(
     messageId: z.string().min(1).optional(),
     undeliveredReason: z.enum(RECIPIENT_CLOSURE_REASONS).optional(),
     absentSince: z.string().min(1).optional(),
+    wakeRequestedAt: z.string().min(1).optional(),
+    wokenAt: z.string().min(1).optional(),
   }),
 );
 

@@ -31,6 +31,11 @@ export const FINISH_SUBSCRIPTION_MAX_ABSENCE_MS = 7 * 24 * 60 * 60 * 1000;
 export const FINISH_SUBSCRIPTION_ABSENCE_FAILURES = 3;
 /** Retry cadence while absent; a host coming back online re-opens observation at once. */
 export const FINISH_SUBSCRIPTION_ABSENT_RETRY_MS = 60 * 1000;
+/**
+ * An absent host is offered to the wake hook at most this often, and after one wake the hook
+ * didn't decline, not again in the same absence: a plugin can't make the daemon wake a host in a loop.
+ */
+export const FINISH_SUBSCRIPTION_WAKE_INTERVAL_MS = 30 * 60 * 1000;
 
 export interface FinishSubscription {
   id: string;
@@ -50,6 +55,10 @@ export interface FinishSubscription {
   undeliveredReason?: RecipientClosureReason;
   /** When the host was first seen unreachable in the current absence; its notice is sent. */
   absentSince?: string;
+  /** When this host was last offered to the wake hook for a finish (any subscription's). */
+  wakeRequestedAt?: string;
+  /** The last of those offers the hook did not decline (it woke the host, or tried). */
+  wokenAt?: string;
 }
 /**
  * Work that will start the child's next turn without a new prompt from the caller.
@@ -73,6 +82,11 @@ export type FinishMessages = Pick<
   "dispatchOf" | "enqueue" | "hasPending" | "onEnqueued" | "waitForDispatch"
 >;
 export type FinishObservationReportTracker = Pick<ReportTracker, "onActivity" | "isReported">;
+export interface FinishWakeRequest {
+  callerAgentId: string;
+  childAgentId: string;
+  absentSince: string;
+}
 export interface FinishObservation {
   open(
     subscription: FinishSubscription,
@@ -85,6 +99,15 @@ export interface FinishObservation {
   isTurnRunning?(subscription: FinishSubscription): boolean;
   /** Resolves when the host's row next goes online (never, if hosts cannot be watched). */
   hostOnline?(serverId: string, signal: AbortSignal): Promise<void>;
+  /**
+   * Offers an absent host to the wake hook. "declined": nothing was woken; "destroyed": the host no
+   * longer exists. Rejects when a wake was tried and failed.
+   */
+  wakeHost?(
+    serverId: string,
+    request: FinishWakeRequest,
+    signal: AbortSignal,
+  ): Promise<"woken" | "declined" | "destroyed">;
 }
 interface Dependencies extends FinishObservation {
   store: FinishSubscriptionStore;
@@ -97,6 +120,7 @@ interface Dependencies extends FinishObservation {
   followLimitMs?: number;
   absentRetryDelayMs?: number;
   maxAbsenceMs?: number;
+  wakeIntervalMs?: number;
   now?: () => number;
 }
 export interface FinishRegistration {
@@ -142,9 +166,18 @@ interface Watch {
    * resumes a collected runtime, or lands after a compaction, like any other prompt.
    */
   absent: boolean;
+  /** The wake hook said the host is gone: the subscription ends as "host removed". */
+  hostDestroyed: boolean;
+  /** Cuts a retry wait short. */
+  interrupt: AbortController;
   task?: Promise<void>;
   /** Decides a followed child's state again; see `createFollowing`. */
   recheck?(): void;
+}
+/** Per host: the last finish wake offered to the hook, the last one not declined. */
+interface HostWakes {
+  requestedAt?: number;
+  wokenAt?: number;
 }
 function key(
   record: Pick<FinishSubscription, "callerAgentId" | "childAgentId" | "serverId">,
@@ -227,6 +260,8 @@ export function createFinishSubscriptions(deps: Dependencies): FinishSubscriptio
       controller: new AbortController(),
       pending,
       absent: false,
+      hostDestroyed: false,
+      interrupt: new AbortController(),
       decision,
       decide,
       reportTracker: createReportTracker({ remote: Boolean(records[0]!.serverId) }),
@@ -332,6 +367,87 @@ export function createFinishSubscriptions(deps: Dependencies): FinishSubscriptio
   }
   const now = deps.now ?? Date.now;
   const maxAbsenceMs = deps.maxAbsenceMs ?? FINISH_SUBSCRIPTION_MAX_ABSENCE_MS;
+  const wakeIntervalMs = deps.wakeIntervalMs ?? FINISH_SUBSCRIPTION_WAKE_INTERVAL_MS;
+  const hostWakes = new Map<string, HostWakes>();
+  // A wake outlives the watch that asked for it (another watch on the host may be waiting on it).
+  const wakesLifetime = new AbortController();
+  function hostWakesFor(serverId: string): HostWakes {
+    let state = hostWakes.get(serverId);
+    if (!state) hostWakes.set(serverId, (state = {}));
+    return state;
+  }
+  function rememberWakes(record: FinishSubscription): void {
+    if (!record.serverId) return;
+    const state = hostWakesFor(record.serverId);
+    const latest = (known: number | undefined, saved: string | undefined) => {
+      const time = saved ? Date.parse(saved) : NaN;
+      return Number.isFinite(time) ? Math.max(known ?? time, time) : known;
+    };
+    state.requestedAt = latest(state.requestedAt, record.wakeRequestedAt);
+    state.wokenAt = latest(state.wokenAt, record.wokenAt);
+  }
+  function watchesOn(serverId: string): Watch[] {
+    return [...watches.values()].flatMap((group) =>
+      [...group].filter((watch) => watch.records[0]!.serverId === serverId),
+    );
+  }
+  async function recordWakes(
+    serverId: string,
+    patch: Pick<FinishSubscription, "wakeRequestedAt" | "wokenAt">,
+  ) {
+    try {
+      for (const watch of watchesOn(serverId))
+        for (const intent of watch.records) {
+          Object.assign(intent, patch);
+          await deps.store.update(intent.id, patch);
+        }
+    } catch (error) {
+      // Without the record a restart may offer the host once more; nothing more.
+      deps.logger.warn({ err: error, serverId }, "Could not record a finish wake");
+    }
+  }
+  /**
+   * Fired from the retry loop while a host is absent, never awaited by it: a wake may take the whole
+   * wake bound, and the host's online edge re-opens observation when it comes back.
+   */
+  function requestWake(record: FinishSubscription, absentSince: number): void {
+    const serverId = record.serverId;
+    if (!deps.wakeHost || !serverId || closed) return;
+    const state = hostWakesFor(serverId);
+    // The window is far longer than any wake (the daemon bounds one at 240 s): one runs at a time.
+    if (state.wokenAt !== undefined && state.wokenAt >= absentSince) return;
+    if (state.requestedAt !== undefined && now() - state.requestedAt < wakeIntervalMs) return;
+    const requestedAt = now();
+    state.requestedAt = requestedAt;
+    const recorded = recordWakes(serverId, {
+      wakeRequestedAt: new Date(requestedAt).toISOString(),
+    });
+    const request = {
+      callerAgentId: record.callerAgentId,
+      childAgentId: record.childAgentId,
+      absentSince: new Date(absentSince).toISOString(),
+    };
+    void deps
+      .wakeHost(serverId, request, wakesLifetime.signal)
+      .catch((error: unknown) => {
+        if (wakesLifetime.signal.aborted) return "stopped" as const;
+        deps.logger.warn({ err: error, serverId }, "Waking an absent host for a finish failed");
+        return "failed" as const;
+      })
+      .then(async (outcome) => {
+        if (outcome === "declined" || outcome === "stopped") return;
+        // Woken, failed or gone: this absence has had its wake.
+        state.wokenAt = requestedAt;
+        await recorded;
+        await recordWakes(serverId, { wokenAt: new Date(requestedAt).toISOString() });
+        if (outcome !== "destroyed") return;
+        for (const watch of watchesOn(serverId)) {
+          watch.hostDestroyed = true;
+          watch.interrupt.abort();
+        }
+        return undefined;
+      });
+  }
   /** Waits out a remote retry, cut short when the host comes back online. */
   async function hostDelay(
     signal: AbortSignal,
@@ -624,9 +740,23 @@ export function createFinishSubscriptions(deps: Dependencies): FinishSubscriptio
     }
     function observationRetry(): Promise<void> {
       if (!record.serverId) return delay(signal, retries++);
-      return hostDelay(signal, record.serverId, retries++, absentSince !== undefined);
+      if (absentSince !== undefined) requestWake(record, absentSince);
+      return hostDelay(
+        AbortSignal.any([signal, watch.interrupt.signal]),
+        record.serverId,
+        retries++,
+        absentSince !== undefined,
+      );
     }
     async function observeNext(): Promise<FollowOutcome | undefined> {
+      if (watch.hostDestroyed)
+        return {
+          status: "error",
+          final: null,
+          lastMessage: null,
+          error: null,
+          reason: "host removed",
+        };
       try {
         if (!observation) {
           observation = await deps.open(record, signal, watch.reportTracker);
@@ -767,6 +897,7 @@ export function createFinishSubscriptions(deps: Dependencies): FinishSubscriptio
           const record: FinishSubscription = recoveredReason
             ? { ...stored, undeliveredReason: recoveredReason }
             : stored;
+          rememberWakes(record);
           const records = groups.get(key(record)) ?? [];
           records.push(record);
           groups.set(key(record), records);
@@ -862,6 +993,7 @@ export function createFinishSubscriptions(deps: Dependencies): FinishSubscriptio
       closed = true;
       unsubscribeEnqueued?.();
       unsubscribeEnqueued = undefined;
+      wakesLifetime.abort();
       await mutations;
       for (const group of watches.values())
         for (const watch of group) {
