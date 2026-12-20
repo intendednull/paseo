@@ -127,6 +127,7 @@ The commit trailers are authoritative; this is the summary.
 | feat(server): notify the operator from agents and plugins                  | upstream ships operator notifications over client connections         |
 | feat(app): Android "stay connected" alerts without Firebase                | upstream's Android app gets alerts without Firebase                   |
 | fix(server): show images from Codex code-mode exec output                  | Codex sends exec output images as items, or upstream reads them       |
+| fix(app): a one-line live caption that always shows the newest words       | upstream shows streaming partials in a one-line caption               |
 
 ## Branches
 
