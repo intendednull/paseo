@@ -141,8 +141,14 @@ describe("VoiceAgentLink", () => {
     });
   });
 
-  test("creates an internal agent with the configured model and only its voice tools", async () => {
+  test("by default leaves the model to Paseo's default for Claude", async () => {
     const { created } = await startLink();
+    expect(created[0]!.config).toMatchObject({ provider: "claude", thinkingOptionId: "low" });
+    expect(created[0]!.config.model).toBeUndefined();
+  });
+
+  test("creates an internal agent with the configured model and only its voice tools", async () => {
+    const { created } = await startLink({ model: "claude-opus-5-6" });
     expect(created).toHaveLength(1);
     const { agentId, config } = created[0]!;
     expect(agentId).toBe(VOICE_ID);

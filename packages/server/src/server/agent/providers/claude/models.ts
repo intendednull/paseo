@@ -10,6 +10,8 @@ import {
   normalizeClaudeRuntimeModelId as normalizeClaudeManifestRuntimeModelId,
 } from "./model-manifest.js";
 
+const SETTINGS_MODEL_DESCRIPTION = "From Claude settings.json model";
+
 const CLAUDE_SETTINGS_MODEL_ENV_KEYS = [
   "ANTHROPIC_MODEL",
   "ANTHROPIC_SMALL_FAST_MODEL",
@@ -69,7 +71,7 @@ export async function getClaudeModelsWithSettings(
     return hardcodedModels;
   }
 
-  const models = [...hardcodedModels];
+  const models = withSettingsDefault(hardcodedModels, settingsModels);
 
   for (const model of settingsModels) {
     const existingIndex = models.findIndex((candidate) => candidate.id === model.id);
@@ -87,6 +89,34 @@ export async function getClaudeModelsWithSettings(
   }
 
   return models;
+}
+
+const CLAUDE_MODEL_ALIASES = new Set(["fable", "opus", "sonnet", "haiku"]);
+
+/**
+ * An alias as settings.json's `model` ("opus") moves the catalog's default to that family's newest
+ * model here, as Claude Code itself would start. Any other value leaves the manifest's default.
+ */
+function withSettingsDefault(
+  models: AgentModelDefinition[],
+  settingsModels: AgentModelDefinition[],
+): AgentModelDefinition[] {
+  const alias = settingsModels.find(
+    (model) => model.description === SETTINGS_MODEL_DESCRIPTION,
+  )?.id;
+  if (!alias || !CLAUDE_MODEL_ALIASES.has(alias)) return [...models];
+  // The manifest lists each family newest first.
+  const target = models.find((model) => model.id.startsWith(`claude-${alias}-`));
+  if (!target || target.isDefault) return [...models];
+  return models.map((model) => {
+    if (model === target) {
+      const { legacy: _legacy, ...current } = model;
+      return { ...current, isDefault: true };
+    }
+    if (!model.isDefault) return model;
+    const { isDefault: _isDefault, ...rest } = model;
+    return rest;
+  });
 }
 
 async function readClaudeSettingsModels(

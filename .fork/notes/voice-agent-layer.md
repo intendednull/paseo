@@ -225,7 +225,7 @@ the voice agent's tools.
 
 ## Operator decisions (2026-11-29) that shaped it
 
-- Default voice model Opus 5.6 at low effort (Opus 5.5 before 2026-12-21; the measurements below are Opus 5.5), configurable.
+- Default voice model: Paseo's default Claude model, which follows an alias in Claude's `settings.json` (since 2026-12-21; Opus 5.6 then, and the measurements below are Opus 5.5), at low effort, configurable.
 - Speak unprompted only on finish, failure, permission request and question. Periodic progress is
   off by default (`progressUpdateSeconds`, 0).
 - No thinking cue at all with a voice agent: silence or speech.

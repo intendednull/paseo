@@ -126,7 +126,6 @@ on. Configure it under `features.voiceMode.agent`; these are the defaults:
       "agent": {
         "enabled": true,
         "provider": "claude",
-        "model": "claude-opus-5-6",
         "thinking": "low",
         "progressUpdateSeconds": 0
       }
@@ -135,7 +134,8 @@ on. Configure it under `features.voiceMode.agent`; these are the defaults:
 }
 ```
 
-`thinking` is the provider's thinking option ID. `progressUpdateSeconds` above 0 adds a spoken
+Without a `model`, the voice agent runs Paseo's default Claude model; set one (`"model": "claude-haiku-5-5"`)
+to pick another. `thinking` is the provider's thinking option ID. `progressUpdateSeconds` above 0 adds a spoken
 progress line at most that often while the session works. Set `enabled: false` to have the
 session agent speak for itself, as before. Clients that predate the voice agent, and hosts where it
 fails to start, also get that mode.

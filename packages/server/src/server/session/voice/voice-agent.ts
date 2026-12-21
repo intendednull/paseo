@@ -47,7 +47,8 @@ export interface VoiceAgentSettings {
 export const DEFAULT_VOICE_AGENT_SETTINGS: VoiceAgentSettings = {
   enabled: true,
   provider: "claude",
-  model: "claude-opus-5-6",
+  // Paseo's default Claude model, which follows Claude's settings.json.
+  model: null,
   thinkingOptionId: "low",
   progressUpdateMs: 0,
   delegationCheckModel: "claude-haiku-5-5",

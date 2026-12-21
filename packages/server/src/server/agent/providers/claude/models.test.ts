@@ -19,6 +19,7 @@ import {
   findClaudeModel,
   getClaudeContextWindowMaxTokens,
   getClaudeModels,
+  getClaudeModelsWithSettings,
   normalizeClaudeRuntimeModelId,
 } from "./models.js";
 
@@ -370,6 +371,24 @@ describe("ClaudeAgentClient.fetchCatalog", () => {
       findClaudeModel("claude-mythos-5-2"),
     ]);
   });
+
+  it.each([
+    ["opus", "2.1.354", "claude-opus-5-6"],
+    ["opus", "2.1.353", "claude-opus-5-5"],
+    ["fable", "2.1.354", "claude-fable-5-2"],
+    ["fable", "2.1.200", "claude-fable-5-1"],
+    ["claude-fable-5-2", "2.1.354", "claude-opus-5-6"],
+    ["glm-5.1", "2.1.354", "claude-opus-5-6"],
+  ])(
+    "with %s in settings.json on Claude Code %s, defaults to %s",
+    async (model, version, expected) => {
+      const configDir = await createClaudeConfigDir({ model });
+      const models = await getClaudeModelsWithSettings(createTestLogger(), configDir, version);
+      const defaults = models.filter((candidate) => candidate.isDefault);
+      expect(defaults.map((candidate) => candidate.id)).toEqual([expected]);
+      expect(defaults[0]?.legacy).toBeUndefined();
+    },
+  );
 
   it("preserves the curated catalog and explicitly configured models after discovery failure", async () => {
     const configDir = await createClaudeConfigDir({ model: "claude-mythos-5-1" });

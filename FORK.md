@@ -130,6 +130,7 @@ The commit trailers are authoritative; this is the summary.
 | fix(app): a one-line live caption that always shows the newest words       | upstream shows streaming partials in a one-line caption               |
 | feat(claude): add Opus 5.6 and Sonnet 5.6; Opus 5.6 is the default         | upstream adds Opus 5.6 and Sonnet 5.6 to its catalog                  |
 | feat(voice): the voice agent defaults to Opus 5.6                          | upstream separates the voice talker from the working agent            |
+| feat(claude): settings.json's alias picks the default; voice follows it    | upstream follows settings.json for its default Claude model           |
 
 ## Branches
 
