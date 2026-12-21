@@ -128,6 +128,7 @@ The commit trailers are authoritative; this is the summary.
 | feat(app): Android "stay connected" alerts without Firebase                | upstream's Android app gets alerts without Firebase                   |
 | fix(server): show images from Codex code-mode exec output                  | Codex sends exec output images as items, or upstream reads them       |
 | fix(app): a one-line live caption that always shows the newest words       | upstream shows streaming partials in a one-line caption               |
+| feat(claude): add Opus 5.6 and Sonnet 5.6; Opus 5.6 is the default         | upstream adds Opus 5.6 and Sonnet 5.6 to its catalog                  |
 
 ## Branches
 
