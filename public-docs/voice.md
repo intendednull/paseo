@@ -126,7 +126,7 @@ on. Configure it under `features.voiceMode.agent`; these are the defaults:
       "agent": {
         "enabled": true,
         "provider": "claude",
-        "model": "claude-opus-5-5",
+        "model": "claude-opus-5-6",
         "thinking": "low",
         "progressUpdateSeconds": 0
       }

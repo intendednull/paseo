@@ -148,7 +148,7 @@ describe("VoiceAgentLink", () => {
     expect(agentId).toBe(VOICE_ID);
     expect(config).toMatchObject({
       provider: "claude",
-      model: "claude-opus-5-5",
+      model: "claude-opus-5-6",
       thinkingOptionId: "low",
       cwd: "/repo",
       internal: true,
