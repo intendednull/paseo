@@ -1,12 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   applyDictationTranscript,
-  computeCanStartDictation,
   type MessageInputEnterContext,
   resolveActiveSendBehavior,
   resolveComposerSubmitBehavior,
   resolveComposerSurfacePresentation,
   resolveComposerSurfaceText,
+  resolveDictationStartBlock,
   resolveGlyphRailOffset,
   resolveMessageInputEnterAction,
   resolveRetainedSelection,
@@ -64,91 +64,41 @@ describe("composer surface presentation", () => {
   });
 });
 
-describe("computeCanStartDictation", () => {
-  it("returns false when socket is disconnected", () => {
-    expect(
-      computeCanStartDictation({
-        client: disconnected,
-        isReadyForDictation: true,
-        disabled: false,
-        dictationUnavailableMessage: null,
-      }),
-    ).toBe(false);
+describe("resolveDictationStartBlock", () => {
+  const ready = {
+    client: connected,
+    isReadyForDictation: true,
+    disabled: false,
+    dictationUnavailableMessage: null,
+    isStarting: false,
+  };
+
+  it("lets a click open the microphone once the host is connected and ready", () => {
+    expect(resolveDictationStartBlock(ready)).toBeNull();
+    expect(resolveDictationStartBlock({ ...ready, isReadyForDictation: undefined })).toBeNull();
   });
 
-  it("returns false when isReadyForDictation is explicitly false", () => {
+  it("waits for the connection, whatever the host last said about dictation", () => {
+    const offline = { ...ready, client: disconnected };
+    expect(resolveDictationStartBlock(offline)).toBe("connecting");
+    expect(resolveDictationStartBlock({ ...offline, client: null })).toBe("connecting");
     expect(
-      computeCanStartDictation({
-        client: connected,
-        isReadyForDictation: false,
-        disabled: false,
-        dictationUnavailableMessage: null,
-      }),
-    ).toBe(false);
+      resolveDictationStartBlock({ ...offline, dictationUnavailableMessage: "Dictation is off." }),
+    ).toBe("connecting");
   });
 
-  it("returns true when connected and ready", () => {
+  it("reports a connected host without working dictation as unavailable", () => {
+    expect(resolveDictationStartBlock({ ...ready, isReadyForDictation: false })).toBe(
+      "unavailable",
+    );
     expect(
-      computeCanStartDictation({
-        client: connected,
-        isReadyForDictation: true,
-        disabled: false,
-        dictationUnavailableMessage: null,
-      }),
-    ).toBe(true);
+      resolveDictationStartBlock({ ...ready, dictationUnavailableMessage: "No speech service." }),
+    ).toBe("unavailable");
   });
 
-  it("falls back to socket connected state when isReadyForDictation is undefined", () => {
-    expect(
-      computeCanStartDictation({
-        client: connected,
-        isReadyForDictation: undefined,
-        disabled: false,
-        dictationUnavailableMessage: null,
-      }),
-    ).toBe(true);
-
-    expect(
-      computeCanStartDictation({
-        client: disconnected,
-        isReadyForDictation: undefined,
-        disabled: false,
-        dictationUnavailableMessage: null,
-      }),
-    ).toBe(false);
-  });
-
-  it("returns false when the input is disabled", () => {
-    expect(
-      computeCanStartDictation({
-        client: connected,
-        isReadyForDictation: true,
-        disabled: true,
-        dictationUnavailableMessage: null,
-      }),
-    ).toBe(false);
-  });
-
-  it("returns false when a dictation unavailable message is present", () => {
-    expect(
-      computeCanStartDictation({
-        client: connected,
-        isReadyForDictation: true,
-        disabled: false,
-        dictationUnavailableMessage: "Microphone unavailable",
-      }),
-    ).toBe(false);
-  });
-
-  it("returns false when client is null", () => {
-    expect(
-      computeCanStartDictation({
-        client: null,
-        isReadyForDictation: true,
-        disabled: false,
-        dictationUnavailableMessage: null,
-      }),
-    ).toBe(false);
+  it("reports a locked composer and a microphone that is still opening", () => {
+    expect(resolveDictationStartBlock({ ...ready, disabled: true })).toBe("submitting");
+    expect(resolveDictationStartBlock({ ...ready, isStarting: true })).toBe("starting");
   });
 });
 

@@ -107,7 +107,7 @@ export async function recordTrailingActionFrames(page: Page): Promise<void> {
         return [node.getAttribute("aria-disabled") === "true" ? `${label} (disabled)` : label];
       });
       const slot = labels.map((label) => control(`[aria-label="${label}"]`)).find(Boolean);
-      const mic = control('[aria-label="Start dictation"]');
+      const mic = control('[aria-label^="Start dictation"]');
       const ring = control('[aria-label^="Context window"]');
       frames.push({
         atMs: Math.round(performance.now() - start),

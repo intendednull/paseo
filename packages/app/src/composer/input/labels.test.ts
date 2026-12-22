@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  resolveDictationStartBlockReason,
   resolveSendTooltipLabel,
   resolveSubmitAccessibilityHint,
   resolveSubmitAccessibilityLabel,
@@ -21,12 +22,16 @@ const translations: Record<string, string> = {
   "composer.voice.muteVoiceMode": "Mute Voice mode",
   "composer.voice.stopDictation": "Stop dictation",
   "composer.voice.startDictation": "Start dictation",
+  "composer.voice.startDictationBlocked": "Start dictation: {{reason}}",
+  "composer.voice.dictationConnecting": "Waiting for the host to connect",
+  "composer.voice.dictationNotReady": "This host isn't ready for dictation",
   "composer.voice.unmuteVoice": "Unmute voice",
   "composer.voice.muteVoice": "Mute voice",
   "composer.voice.dictation": "Dictation",
 };
 
-const t = ((key: string) => translations[key] ?? key) as never;
+const t = ((key: string, options?: { reason?: string }) =>
+  (translations[key] ?? key).replace("{{reason}}", options?.reason ?? "")) as never;
 
 describe("composer input labels", () => {
   it("names the long-press action in the submit hint only when one exists", () => {
@@ -132,6 +137,7 @@ describe("composer input labels", () => {
         isRealtimeVoiceForCurrentAgent: true,
         isMuted: true,
         isDictating: false,
+        dictationBlockReason: null,
         t,
       }),
     ).toBe("Unmute Voice mode");
@@ -140,6 +146,7 @@ describe("composer input labels", () => {
         isRealtimeVoiceForCurrentAgent: true,
         isMuted: false,
         isDictating: false,
+        dictationBlockReason: null,
         t,
       }),
     ).toBe("Mute Voice mode");
@@ -148,6 +155,7 @@ describe("composer input labels", () => {
         isRealtimeVoiceForCurrentAgent: false,
         isMuted: false,
         isDictating: true,
+        dictationBlockReason: null,
         t,
       }),
     ).toBe("Stop dictation");
@@ -156,9 +164,44 @@ describe("composer input labels", () => {
         isRealtimeVoiceForCurrentAgent: false,
         isMuted: false,
         isDictating: false,
+        dictationBlockReason: null,
         t,
       }),
     ).toBe("Start dictation");
+  });
+
+  it("says on the microphone button why dictation can't start", () => {
+    const button = { isRealtimeVoiceForCurrentAgent: false, isMuted: false, t };
+    const connecting = resolveDictationStartBlockReason({
+      block: "connecting",
+      dictationUnavailableMessage: "Dictation is off.",
+      t,
+    });
+    expect(
+      resolveVoiceAccessibilityLabel({
+        ...button,
+        isDictating: false,
+        dictationBlockReason: connecting,
+      }),
+    ).toBe("Start dictation: Waiting for the host to connect");
+    expect(resolveVoiceTooltipText({ ...button, dictationBlockReason: connecting })).toBe(
+      "Waiting for the host to connect",
+    );
+    expect(
+      resolveVoiceAccessibilityLabel({
+        ...button,
+        isRealtimeVoiceForCurrentAgent: true,
+        isDictating: false,
+        dictationBlockReason: connecting,
+      }),
+    ).toBe("Mute Voice mode");
+  });
+
+  it("prefers the host's own words for why dictation is unavailable", () => {
+    const reason = (dictationUnavailableMessage: string | null) =>
+      resolveDictationStartBlockReason({ block: "unavailable", dictationUnavailableMessage, t });
+    expect(reason("Dictation is off.")).toBe("Dictation is off.");
+    expect(reason(null)).toBe("This host isn't ready for dictation");
   });
 
   it("resolves tooltip labels from translations", () => {
@@ -166,6 +209,7 @@ describe("composer input labels", () => {
       resolveVoiceTooltipText({
         isRealtimeVoiceForCurrentAgent: false,
         isMuted: false,
+        dictationBlockReason: null,
         t,
       }),
     ).toBe("Dictation");

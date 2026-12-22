@@ -66,12 +66,14 @@ import { useDictation } from "@/hooks/use-dictation";
 import { hasFinePointer } from "@/hooks/pointer-capabilities";
 import { DictationOverlay } from "@/components/dictation-controls";
 import { RealtimeVoiceOverlay } from "@/components/realtime-voice-overlay";
+import type { TFunction } from "i18next";
 import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import { useSessionStore } from "@/stores/session-store";
 import { useVoiceOptional } from "@/contexts/voice-context";
 import { requestVoiceCall } from "@/voice/voice-call-request";
 import { confirmMoveVoiceCall } from "@/voice/confirm-move-voice-call";
 import { useToast } from "@/contexts/toast-context";
+import type { ToastApi } from "@/components/toast-host";
 import { resolveVoiceUnavailableMessage } from "@/utils/server-info-capabilities";
 import {
   collectImageFilesFromClipboardData,
@@ -110,6 +112,7 @@ import {
   type EditingTextInputProps,
 } from "@/components/ui/text-input";
 import {
+  resolveDictationStartBlockReason,
   resolveSendTooltipLabel,
   resolveSubmitAccessibilityHint,
   resolveSubmitAccessibilityLabel,
@@ -118,11 +121,11 @@ import {
 } from "./labels";
 import {
   applyDictationTranscript,
-  computeCanStartDictation,
   resolveAlternateSendAction,
   resolveComposerSubmitBehavior,
   resolveComposerSurfacePresentation,
   resolveComposerSurfaceText,
+  resolveDictationStartBlock,
   resolveMessageInputEnterAction,
   resolveRetainedSelection,
   resolveShouldSubmitOnEnter,
@@ -380,12 +383,14 @@ function AttachmentDropdown({
 function VoiceButtonIcon({
   hovered,
   isDictating,
+  isStarting,
   isMutedRealtime,
   glyph,
   discGlyphSize,
 }: {
   hovered: boolean;
   isDictating: boolean;
+  isStarting: boolean;
   isMutedRealtime: boolean;
   glyph: ToolbarGlyph;
   discGlyphSize: number;
@@ -398,6 +403,7 @@ function VoiceButtonIcon({
     );
   }
   const colorMapping = glyphColorMapping(glyph, hovered);
+  if (isStarting) return <ThemedLoadingSpinner size="small" uniProps={colorMapping} />;
   const Icon = isMutedRealtime ? ThemedMicOff : ThemedMic;
   return <Icon size={glyph.size} strokeWidth={glyph.strokeWidth} uniProps={colorMapping} />;
 }
@@ -830,7 +836,6 @@ function ComposerTextSurface(props: ComposerTextSurfaceProps): React.ReactElemen
 function VoiceButtonTooltip({
   visible,
   onVoicePress,
-  isDictationStartEnabled,
   voiceButtonAccessibilityLabel,
   voiceButtonStyle,
   renderVoiceButtonIcon,
@@ -841,7 +846,6 @@ function VoiceButtonTooltip({
 }: {
   visible: boolean;
   onVoicePress: () => void;
-  isDictationStartEnabled: boolean;
   voiceButtonAccessibilityLabel: string;
   voiceButtonStyle: React.ComponentProps<typeof TooltipTrigger>["style"];
   renderVoiceButtonIcon: (input: { hovered?: boolean }) => React.ReactElement;
@@ -855,8 +859,8 @@ function VoiceButtonTooltip({
   return (
     <Tooltip delayDuration={0} enabledOnDesktop enabledOnMobile={false}>
       <TooltipTrigger
+        // Never disabled: while dictation can't start, a press says why.
         onPress={onVoicePress}
-        disabled={!isDictationStartEnabled}
         accessibilityRole="button"
         accessibilityLabel={voiceButtonAccessibilityLabel}
         style={voiceButtonStyle}
@@ -1027,19 +1031,17 @@ function toggleRealtimeVoiceImpl(ctx: ToggleRealtimeVoiceContext): void {
 }
 
 interface StartDictationContext {
-  dictationUnavailableMessage: string | null | undefined;
-  canStartDictation: () => boolean;
-  toast: { error: (msg: string) => void };
+  blockReason: string | null;
+  isUnavailable: boolean;
+  toast: Pick<ToastApi, "show" | "error">;
   startDictation: () => Promise<void>;
   exitFullscreen: () => void;
 }
 
 async function startDictationIfAvailableImpl(ctx: StartDictationContext): Promise<void> {
-  if (ctx.dictationUnavailableMessage) {
-    ctx.toast.error(ctx.dictationUnavailableMessage);
-    return;
-  }
-  if (!ctx.canStartDictation()) {
+  if (ctx.blockReason) {
+    if (ctx.isUnavailable) ctx.toast.error(ctx.blockReason);
+    else ctx.toast.show(ctx.blockReason);
     return;
   }
   ctx.exitFullscreen();
@@ -1140,12 +1142,30 @@ function computeShouldShowDictationOverlay(
   return isDictating || isDictationProcessing || dictationStatus === "failed";
 }
 
-function computeIsDictationStartEnabled(
-  isReadyForDictation: boolean | undefined,
-  isConnected: boolean,
-  disabled: boolean,
-): boolean {
-  return (isReadyForDictation ?? isConnected) && !disabled;
+function describeDictationStart(input: {
+  client: DaemonClient | null;
+  isReadyForDictation: boolean | undefined;
+  disabled: boolean;
+  dictationUnavailableMessage: string | null;
+  dictationStatus: string;
+  isDictating: boolean;
+  isDictationProcessing: boolean;
+  isRealtimeVoiceForCurrentAgent: boolean;
+  t: TFunction;
+}) {
+  const isDictationStarting =
+    input.dictationStatus === "recording" && !input.isDictating && !input.isDictationProcessing;
+  const dictationBlock = resolveDictationStartBlock({ ...input, isStarting: isDictationStarting });
+  return {
+    dictationBlock,
+    dictationBlockReason: resolveDictationStartBlockReason({ ...input, block: dictationBlock }),
+    isDictationStarting,
+    isDictationButtonDimmed:
+      dictationBlock !== null &&
+      !isDictationStarting &&
+      !input.isDictating &&
+      !input.isRealtimeVoiceForCurrentAgent,
+  };
 }
 
 function resolveMaxInputHeight(windowHeight: number, compact: boolean): number {
@@ -1647,22 +1667,18 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
 
     const canStartDictation = useCallback(
       () =>
-        computeCanStartDictation({
+        resolveDictationStartBlock({
           client,
           isReadyForDictation,
           disabled,
           dictationUnavailableMessage,
-        }),
+          isStarting: false,
+        }) === null,
       [client, disabled, dictationUnavailableMessage, isReadyForDictation],
     );
 
     const canConfirmDictation = useCallback(() => client?.isConnected ?? false, [client]);
     const isConnected = client?.isConnected ?? false;
-    const isDictationStartEnabled = computeIsDictationStartEnabled(
-      isReadyForDictation,
-      isConnected,
-      disabled,
-    );
 
     const {
       isRecording: isDictating,
@@ -1694,6 +1710,18 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
       voiceServerId,
       voiceAgentId,
     );
+    const { dictationBlock, dictationBlockReason, isDictationStarting, isDictationButtonDimmed } =
+      describeDictationStart({
+        client,
+        isReadyForDictation,
+        disabled,
+        dictationUnavailableMessage,
+        dictationStatus,
+        isDictating,
+        isDictationProcessing,
+        isRealtimeVoiceForCurrentAgent,
+        t,
+      });
     const showDictationOverlay = computeShouldShowDictationOverlay(
       isDictating,
       isDictationProcessing,
@@ -1721,16 +1749,16 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
     const startDictationIfAvailable = useCallback(() => {
       clearDictationStartError();
       return startDictationIfAvailableImpl({
-        dictationUnavailableMessage,
-        canStartDictation,
+        blockReason: dictationBlockReason,
+        isUnavailable: dictationBlock === "unavailable",
         toast,
         startDictation,
         exitFullscreen,
       });
     }, [
-      canStartDictation,
       clearDictationStartError,
-      dictationUnavailableMessage,
+      dictationBlock,
+      dictationBlockReason,
       startDictation,
       toast,
       exitFullscreen,
@@ -2017,12 +2045,14 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
       isRealtimeVoiceForCurrentAgent,
       isMuted: Boolean(voice?.isMuted),
       isDictating,
+      dictationBlockReason,
       t,
     });
 
     const voiceTooltipText = resolveVoiceTooltipText({
       isRealtimeVoiceForCurrentAgent,
       isMuted: Boolean(voice?.isMuted),
+      dictationBlockReason,
       t,
     });
 
@@ -2079,9 +2109,9 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
         styles.voiceButton,
         Boolean(hovered || pressed) && !isDictating && styles.iconButtonHovered,
         Boolean(pressed) && isDictating && styles.discPressed,
-        !isDictationStartEnabled && styles.buttonDisabled,
+        isDictationButtonDimmed && styles.buttonDisabled,
       ],
-      [isDictating, isDictationStartEnabled],
+      [isDictating, isDictationButtonDimmed],
     );
 
     const handleRealtimeVoiceStop = useCallback(() => {
@@ -2169,12 +2199,20 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
         <VoiceButtonIcon
           hovered={Boolean(hovered)}
           isDictating={isDictating}
+          isStarting={isDictationStarting}
           isMutedRealtime={Boolean(isRealtimeVoiceForCurrentAgent && voice?.isMuted)}
           glyph={toolbarGlyph}
           discGlyphSize={discGlyphSize}
         />
       ),
-      [isDictating, isRealtimeVoiceForCurrentAgent, voice?.isMuted, toolbarGlyph, discGlyphSize],
+      [
+        isDictating,
+        isDictationStarting,
+        isRealtimeVoiceForCurrentAgent,
+        voice?.isMuted,
+        toolbarGlyph,
+        discGlyphSize,
+      ],
     );
 
     const sendButton = useMemo(
@@ -2348,7 +2386,6 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
                 <VoiceButtonTooltip
                   visible={mode.showVoice}
                   onVoicePress={handleVoicePress}
-                  isDictationStartEnabled={isDictationStartEnabled}
                   voiceButtonAccessibilityLabel={voiceButtonAccessibilityLabel}
                   voiceButtonStyle={voiceButtonStyle}
                   renderVoiceButtonIcon={renderVoiceButtonIcon}
@@ -2379,7 +2416,6 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
         showOverlay,
         dictationStartError,
         handleVoicePress,
-        isDictationStartEnabled,
         voiceButtonAccessibilityLabel,
         voiceButtonStyle,
         renderVoiceButtonIcon,

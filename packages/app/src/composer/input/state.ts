@@ -122,17 +122,25 @@ interface MessageInputKeyboardActions {
   toggleRealtimeVoiceMute: () => void;
 }
 
-export function computeCanStartDictation(input: {
+/** Why a click can't open the microphone yet. */
+export type DictationStartBlock = "submitting" | "connecting" | "unavailable" | "starting";
+
+export function resolveDictationStartBlock(input: {
   client: DaemonClient | null;
   isReadyForDictation: boolean | undefined;
   disabled: boolean;
   dictationUnavailableMessage: string | null | undefined;
-}): boolean {
-  const socketConnected = input.client?.isConnected ?? false;
-  const readyForDictation = input.isReadyForDictation ?? socketConnected;
-  return (
-    socketConnected && readyForDictation && !input.disabled && !input.dictationUnavailableMessage
-  );
+  /** An earlier click is still opening the microphone, for example while the browser asks. */
+  isStarting: boolean;
+}): DictationStartBlock | null {
+  if (input.isStarting) return "starting";
+  if (input.disabled) return "submitting";
+  if (!input.client?.isConnected) return "connecting";
+  // Checked before readiness: a host with dictation off reports both, and only this says why.
+  if (input.dictationUnavailableMessage || input.isReadyForDictation === false) {
+    return "unavailable";
+  }
+  return null;
 }
 
 export function runDefaultSendAction(ctx: SendActionContext): void {
