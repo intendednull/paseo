@@ -253,7 +253,7 @@ describe("agent MCP caller resolver", () => {
         localPeer: true,
         passwordHash: undefined,
       }),
-    ).toEqual({ kind: "owner", callerAgentId: undefined });
+    ).toEqual({ kind: "owner", callerAgentId: undefined, authMethod: "local_credential" });
 
     expect(
       await resolveAgentMcpCaller({
@@ -264,7 +264,7 @@ describe("agent MCP caller resolver", () => {
         localPeer: true,
         passwordHash: CORRECT_PASSWORD_HASH,
       }),
-    ).toEqual({ kind: "owner", callerAgentId: "agent-2" });
+    ).toEqual({ kind: "owner", callerAgentId: "agent-2", authMethod: "local_credential" });
   });
 
   test("authenticates daemon password as owner and surfaces throttled verification", async () => {
@@ -277,7 +277,7 @@ describe("agent MCP caller resolver", () => {
         localPeer: true,
         passwordHash: CORRECT_PASSWORD_HASH,
       }),
-    ).toEqual({ kind: "owner", callerAgentId: "agent-2" });
+    ).toEqual({ kind: "owner", callerAgentId: "agent-2", authMethod: "password" });
 
     expect(
       await resolveAgentMcpCaller({

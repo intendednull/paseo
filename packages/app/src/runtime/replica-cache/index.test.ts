@@ -1465,6 +1465,28 @@ it("retains semantic agent messages across disk-cache reconstruction", async () 
   expect(await createCache(storage).readTimeline(SERVER_ID, "agent-1")).toEqual(value);
 });
 
+it("keeps where a user message came from", async () => {
+  const storage = new MemoryStorage();
+  const writer = createCache(storage);
+  const value = timeline();
+  value.items = [
+    {
+      kind: "user_message",
+      id: "notice",
+      clientMessageId: "notice",
+      text: "a notice",
+      origin: { kind: "local-process" },
+      timestamp: new Date(1),
+      timelineCursor: { epoch: "epoch-1", seq: 1, anchorSeq: 1 },
+    },
+  ];
+  writer.commitTimeline(SERVER_ID, "agent-1", value);
+  await writer.flush();
+
+  const restored = await createCache(storage).readTimeline(SERVER_ID, "agent-1");
+  expect(restored?.items).toMatchObject([{ id: "notice", origin: { kind: "local-process" } }]);
+});
+
 it("heals cached user_message rows whose stored id collided on a shared provider messageId", async () => {
   const storage = new MemoryStorage();
   const writer = createCache(storage);

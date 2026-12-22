@@ -188,6 +188,7 @@ import { withTimeout } from "../../../../utils/promise-timeout.js";
 import { terminateWithTreeKill } from "../../../../utils/tree-kill.js";
 import { execCommand } from "../../../../utils/spawn.js";
 import { composeSystemPromptParts } from "../../system-prompt.js";
+import { parseAgentMessage } from "../../agent-messages/index.js";
 import { createPaseoMcpServer } from "../../mcp-server.js";
 import { PASEO_MCP_SERVER_NAME } from "../../runtime-mcp-config.js";
 import type { PaseoToolCatalog } from "../../tools/types.js";
@@ -539,6 +540,11 @@ const CLAUDE_ROOT_ONLY_COMMANDS = new Set([
   "schedule",
   "usage",
 ]);
+/**
+ * Commands Claude Code runs itself and whose argument it takes literally, so a sender's marker
+ * behind the argument would break them. The model never reads their text.
+ */
+const CLAUDE_LITERAL_ARGUMENT_COMMANDS = new Set([REWIND_COMMAND_NAME, "effort", "fast", "model"]);
 const INTERRUPT_TOOL_USE_PLACEHOLDER = "[Request interrupted by user for tool use]";
 const NO_RESPONSE_REQUESTED_PLACEHOLDER = "No response requested.";
 const STEER_SUPERSEDED_PERMISSION_MESSAGE =
@@ -3846,7 +3852,7 @@ class ClaudeAgentSession implements AgentSession {
     if (typeof prompt !== "string") {
       return null;
     }
-    const parsed = this.parseSlashCommandInput(prompt);
+    const parsed = this.parseSlashCommandInput(this.withoutLiteralCommandMarker(prompt));
     if (!parsed) {
       return null;
     }
@@ -3854,6 +3860,18 @@ class ClaudeAgentSession implements AgentSession {
       CLAUDE_ROOT_ONLY_COMMANDS.has(parsed.commandName)
       ? parsed
       : null;
+  }
+
+  /** Longer text stays marked: only a command with one argument at most is safely the harness's. */
+  private withoutLiteralCommandMarker(text: string): string {
+    const message = parseAgentMessage(text);
+    if (!message?.source) return text;
+    const command = this.parseSlashCommandInput(message.text);
+    return command &&
+      CLAUDE_LITERAL_ARGUMENT_COMMANDS.has(command.commandName) &&
+      !/\s/.test(command.args ?? "")
+      ? message.text
+      : text;
   }
 
   private parseSlashCommandInput(text: string): SlashCommandInvocation | null {
@@ -4931,7 +4949,10 @@ class ClaudeAgentSession implements AgentSession {
           if (!("mimeType" in chunk) && this.parseSlashCommandInput(chunk.text)) {
             typedSlashCommandIndex = content.length;
           }
-          content.push({ type: "text", text: chunk.text });
+          content.push({
+            type: "text",
+            text: "mimeType" in chunk ? chunk.text : this.withoutLiteralCommandMarker(chunk.text),
+          });
         } else if (chunk.type === "image") {
           if (isImageMimeType(chunk.mimeType)) {
             content.push({
@@ -4948,7 +4969,7 @@ class ClaudeAgentSession implements AgentSession {
         }
       }
     } else {
-      content.push({ type: "text", text: prompt });
+      content.push({ type: "text", text: this.withoutLiteralCommandMarker(prompt) });
     }
     if (typedSlashCommandIndex >= 0 && typedSlashCommandIndex < content.length - 1) {
       const [slashCommand] = content.splice(typedSlashCommandIndex, 1);

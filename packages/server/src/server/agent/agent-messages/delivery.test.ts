@@ -2296,6 +2296,63 @@ test("Stop holds a queued non-agent message and delivers it after a direct promp
   await recipient.delivery.close();
 });
 
+test("a local process's messages take the user's turn and carry their marker", async () => {
+  const clock = createClock();
+  let running = false;
+  const listeners = new Set<(id: string) => void>();
+  const sent: AgentPromptInput[] = [];
+  const delivery = createAgentMessageDelivery({
+    store: createMemoryAgentMessageQueueStore(),
+    schedule: clock.schedule,
+    isRunning: () => running,
+    subscribe: (listener) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    dispatch: async (request) => {
+      sent.push(request.prompt);
+      running = true;
+      return "turn_started";
+    },
+    onError: (error) => {
+      throw error;
+    },
+  });
+  const source = { kind: "local-process" as const };
+  const enqueue = (messageId: string, text: string) =>
+    delivery.enqueue({
+      recipientId: "agent-1",
+      messageId,
+      text,
+      source,
+      activeTurnBehavior: "queue",
+    });
+  const endTurn = () => {
+    running = false;
+    for (const listener of listeners) listener("agent-1");
+  };
+
+  // Like the user's own, a message to an idle agent starts without the quiet window.
+  await (
+    await enqueue("m0", "First note")
+  ).dispatched;
+  const command = await enqueue("m1", "/review");
+  const last = await enqueue("m2", "Third note");
+  endTurn();
+  await command.dispatched;
+  endTurn();
+  await last.dispatched;
+
+  expect(sent).toHaveLength(3);
+  expect(sent[1]).toMatch(/^\/review\n\n<paseo-message kind="local-process" [^\n]*\/>$/);
+  expect(sent.map((prompt) => parseAgentMessages(String(prompt)))).toEqual([
+    [{ id: "m0", source, text: "First note" }],
+    [{ id: "m1", source, text: "/review" }],
+    [{ id: "m2", source, text: "Third note" }],
+  ]);
+  await delivery.close();
+});
+
 test("a queued non-agent slash command dispatches raw and alone in FIFO order", async () => {
   const clock = createClock();
   let running = true;

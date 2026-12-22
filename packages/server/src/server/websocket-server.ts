@@ -30,6 +30,7 @@ import {
   type ConnectedClientIdentity,
   type ConnectedClientRecord,
 } from "./connected-clients.js";
+import { resolveConnectionOrigin } from "./connection-origin.js";
 import type { TunnelManager } from "./tunnels/index.js";
 import { stat } from "node:fs/promises";
 import {
@@ -614,6 +615,7 @@ type SessionConnection = ReconnectableSessionConnection | PluginSessionConnectio
 interface SocketSessionOptions {
   principalId: string;
   sourceId?: string;
+  getOrigin?: SessionOptions["getOrigin"];
   clientId: string;
   appVersion: string | null;
   clientCapabilities: Record<string, unknown> | null;
@@ -2000,6 +2002,17 @@ export class VoiceAssistantWebSocketServer {
         lifecycle.kind === "ephemeral-plugin"
           ? `plugin:${lifecycle.pluginId}`
           : admission.principalId,
+      // Read per message: a resumed connection takes its latest hello's client type.
+      getOrigin: () =>
+        connection
+          ? resolveConnectionOrigin({
+              authMethod: connection.authMethod,
+              clientType: connection.clientType,
+              ...(connection.lifecycle === "ephemeral-plugin"
+                ? { pluginId: connection.pluginId }
+                : {}),
+            })
+          : null,
       connectionLogger,
       listConnectedClients: (options) =>
         this.listConnectedClientsForSession(connection?.session ?? null, options),
@@ -2105,6 +2118,7 @@ export class VoiceAssistantWebSocketServer {
         return total;
       },
       sourceId: options.sourceId,
+      getOrigin: options.getOrigin,
       browserToolsBroker: this.browserToolsBroker,
       clientId: options.clientId,
       appVersion: options.appVersion,

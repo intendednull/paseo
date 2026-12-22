@@ -3,7 +3,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { within } from "@testing-library/dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { i18n as testI18n } from "@/i18n/i18next";
-import { MessagePreview } from "./index";
+import { MessageOriginLabel, MessagePreview } from "./index";
 import { createUserMessageExpansion, type UserMessageExpansion } from "./expansion";
 import { UserMessageExpansionContext } from "./expansion-context";
 
@@ -30,6 +30,8 @@ afterEach(() => {
 
 const longText = Array.from({ length: 60 }, (_, line) => `Line ${line + 1}`).join("\n");
 const preLine = { whiteSpace: "pre-line" } as const;
+const LOCAL_PROCESS = { kind: "local-process" };
+const UNKNOWN_ORIGIN = { kind: "something-new" };
 const view = () => within(container);
 
 function renderMessage(expansion: UserMessageExpansion) {
@@ -51,6 +53,16 @@ async function waitForLayout() {
     }
   });
 }
+
+describe("message origin", () => {
+  it("says a message came from a local process, and copes with an origin it does not know", () => {
+    act(() => root.render(<MessageOriginLabel origin={LOCAL_PROCESS} />));
+    expect(view().getByText("Sent by a local process, not from the app")).toBeTruthy();
+
+    act(() => root.render(<MessageOriginLabel origin={UNKNOWN_ORIGIN} />));
+    expect(view().getByText("Not sent from the app")).toBeTruthy();
+  });
+});
 
 describe("long user message preview", () => {
   it("commits the control with the mount, so the first frame is the settled one", async () => {

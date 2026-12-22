@@ -37,6 +37,7 @@ import {
   PARENT_AGENT_ID_LABEL,
 } from "@getpaseo/protocol/agent-labels";
 import type { Logger } from "pino";
+import type { MessageOrigin } from "@getpaseo/protocol/message-origin";
 import type { ProviderPaseoToolsPolicy } from "@getpaseo/protocol/provider-config";
 import { z } from "zod";
 import type { TerminalManager } from "../../terminal/terminal-manager.js";
@@ -1468,7 +1469,7 @@ export class AgentManager {
   private readonly timedOutStopRuns = new WeakSet<object>();
   private readonly pendingSubmittedPrompts = new Map<
     string,
-    { displayText: string; providerPromptText: string }
+    { displayText: string; providerPromptText: string; origin?: MessageOrigin }
   >();
   private readonly agentStreamCoalescer: AgentStreamCoalescer;
   private mcpBaseUrl: string | null;
@@ -5608,8 +5609,13 @@ export class AgentManager {
     effectivePrompt: AgentPromptInput,
   ): void {
     if (!options?.clientMessageId) return;
+    const text = submittedPromptText(effectivePrompt);
+    // A provider may echo the prompt before it is recorded, and that row shows this text.
+    const [message, ...others] = projectAgentMessages({ type: "user_message", text });
+    const own = others.length === 0 && message?.type === "user_message" ? message : undefined;
     this.pendingSubmittedPrompts.set(options.clientMessageId, {
-      displayText: submittedPromptText(effectivePrompt),
+      displayText: own?.text ?? text,
+      ...(own?.origin ? { origin: own.origin } : {}),
       providerPromptText: renderProviderPromptText(effectivePrompt),
     });
   }
@@ -9224,6 +9230,7 @@ export class AgentManager {
         {
           ...item,
           text: pending ? pending.displayText : item.text,
+          ...(pending?.origin ? { origin: pending.origin } : {}),
           messageId: clientMessageId,
         },
         {

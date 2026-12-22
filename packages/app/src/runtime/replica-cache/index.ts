@@ -9,6 +9,7 @@ import {
   ForgeWebSchema,
   WorkspaceGitHubRuntimePayloadSchema,
 } from "@getpaseo/protocol/messages";
+import { MessageOriginSchema } from "@getpaseo/protocol/message-origin";
 import { AgentProviderSchema } from "@getpaseo/protocol/provider-manifest";
 import type { PluginTimelineData } from "@getpaseo/plugin";
 import {
@@ -137,6 +138,7 @@ const StoredTimelineItemSchema = z.discriminatedUnion("kind", [
     clientMessageId: z.string().optional(),
     messageId: z.string().optional(),
     text: z.string(),
+    origin: MessageOriginSchema.optional(),
   }),
   z.strictObject({
     ...TimelineItemBaseShape,
@@ -546,6 +548,7 @@ function serializeTimelineItem(item: StreamItem): StoredTimelineItem | null {
         ...(item.clientMessageId ? { clientMessageId: item.clientMessageId } : {}),
         ...(item.messageId ? { messageId: item.messageId } : {}),
         text: item.text,
+        ...(item.origin ? { origin: item.origin } : {}),
       };
     case "assistant_message":
       return {
@@ -678,6 +681,7 @@ function deserializeBuiltinTimelineItem(
         ...(item.clientMessageId ? { clientMessageId: item.clientMessageId } : {}),
         ...(item.messageId ? { messageId: item.messageId } : {}),
         text: item.text,
+        ...(item.origin ? { origin: item.origin } : {}),
       };
     case "assistant_message":
       return {

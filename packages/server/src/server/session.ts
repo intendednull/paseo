@@ -1,6 +1,10 @@
 import { DiffSession } from "./diff/index.js";
 import { type WorkspaceRuntimeStore } from "./workspace-runtime-store/index.js";
-import type { AgentMessageBehavior, AgentMessageDelivery } from "./agent/agent-messages/index.js";
+import type {
+  AgentMessageBehavior,
+  AgentMessageDelivery,
+  ConnectionOrigin,
+} from "./agent/agent-messages/index.js";
 import {
   AgentDirectory,
   agentQueryMatchClass,
@@ -565,6 +569,8 @@ export interface SessionOptions {
   connectedHosts?: ConnectedHosts;
   tunnelManager?: TunnelManager;
   sourceId?: string;
+  /** Who is behind the connection when it is not the user's app. */
+  getOrigin?: () => ConnectionOrigin | null;
   routed?: boolean;
   browserToolsBroker?: BrowserToolsBroker | null;
   clientId: string;
@@ -1050,6 +1056,8 @@ export class Session {
   private readonly createAgentLifecycleDispatch: CreateAgentLifecycleDispatch;
   private readonly creationService: Pick<CreationService, "create" | "subscribe">;
 
+  private readonly getOrigin: SessionOptions["getOrigin"];
+
   constructor(options: SessionOptions) {
     const {
       clientId,
@@ -1118,6 +1126,7 @@ export class Session {
     this.browserToolsBroker = options.browserToolsBroker;
     this.createNetworkTunnelTicket = createNetworkTunnelTicket;
     this.clientId = clientId;
+    this.getOrigin = options.getOrigin;
     this.authorization = new SessionAuthorization(permissions);
 
     this.appVersion = appVersion ?? null;
@@ -5167,6 +5176,7 @@ export class Session {
         agentStorage: this.agentStorage,
         agentId,
         prompt,
+        source: this.connectionOrigin(),
         messageId,
         runOptions,
         // A typed or spoken message from the human answers any permission the
@@ -6352,6 +6362,10 @@ export class Session {
   /**
    * Handle agent permission response from user
    */
+  private connectionOrigin(): ConnectionOrigin | undefined {
+    return this.getOrigin?.() ?? undefined;
+  }
+
   private async handleAgentPermissionResponse(
     agentId: string,
     requestId: string,
@@ -6363,6 +6377,7 @@ export class Session {
         agentId,
         requestId,
         response,
+        origin: this.connectionOrigin(),
         logger: this.sessionLogger,
       });
       // COMPAT(ownedSubscriptions): added in v0.8.0, remove after 2027-03-09.
@@ -10471,6 +10486,7 @@ export class Session {
           {
             recipientId: agentId,
             prompt,
+            source: this.connectionOrigin(),
             text: msg.text,
             attachments: msg.images?.length ? undefined : msg.attachments,
             ...(msg.images?.length
@@ -10602,6 +10618,7 @@ export class Session {
           recipientId: agentId,
           messageId: msg.messageId,
           fingerprint: fingerprintRequest(request),
+          source: this.connectionOrigin(),
           text: msg.text,
           attachments: await this.queuedAttachments(msg),
           providerSwitch,
@@ -10668,6 +10685,7 @@ export class Session {
         "agent.session.send_agent_message",
       );
       const requested = msg.activeTurnBehavior;
+      const origin = this.connectionOrigin();
       const request = {
         prompt,
         ...(uploadedImages.length > 0 ? { uploadedImages } : {}),
@@ -10688,18 +10706,17 @@ export class Session {
           fingerprint,
           text: msg.text,
           attachments: await this.queuedAttachments(msg),
-          ...(msg.sourceAgentId
+          source: msg.sourceAgentId
             ? {
-                source: {
-                  kind: "agent-message" as const,
-                  agentId: msg.sourceAgentId,
-                  serverId: msg.sourceAgentServerId,
-                  title: !msg.sourceAgentServerId
-                    ? (this.agentManager.getAgent(msg.sourceAgentId)?.config.title ?? undefined)
-                    : undefined,
-                },
+                kind: "agent-message",
+                agentId: msg.sourceAgentId,
+                serverId: msg.sourceAgentServerId,
+                title: !msg.sourceAgentServerId
+                  ? (this.agentManager.getAgent(msg.sourceAgentId)?.config.title ?? undefined)
+                  : undefined,
+                ...(origin ? { unverified: true as const } : {}),
               }
-            : {}),
+            : origin,
           activeTurnBehavior: msg.sourceAgentId ? this.agentSenderBehavior(requested) : "queue",
           sessionMode: msg.sessionMode,
           clearPendingPermissions: false,
@@ -10718,6 +10735,7 @@ export class Session {
           agentStorage: this.agentStorage,
           agentId,
           prompt,
+          source: origin,
           text: msg.text,
           attachments: msg.images?.length ? undefined : msg.attachments,
           ...(msg.images?.length ? { resolveAttachments: () => this.queuedAttachments(msg) } : {}),

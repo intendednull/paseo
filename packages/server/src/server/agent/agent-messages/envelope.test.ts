@@ -54,6 +54,48 @@ describe("trailing marker", () => {
     expect(parseAgentMessage(encoded.replace('kind="', 'kind="kind" kind="'))).toBeNull();
   });
 
+  test("says in words that a local process or a plugin sent the text", () => {
+    const local = { id: "local-1", source: { kind: "local-process" as const }, text: "/compact" };
+    expect(formatAgentMessage(local)).toBe(
+      '/compact\n\n<paseo-message kind="local-process" message-id="local-1" sent-by="a local process on this host (the paseo command line or a script), not typed by the user in the app" length="8"/>',
+    );
+    const plugin = {
+      id: "plugin-1",
+      source: { kind: "plugin" as const, pluginId: 'no"tes' },
+      text: "Hello",
+    };
+    expect(formatAgentMessage(plugin)).toBe(
+      'Hello\n\n<paseo-message kind="plugin" message-id="plugin-1" source-plugin-id="no&quot;tes" sent-by="a Paseo plugin on this host, not typed by the user in the app" length="5"/>',
+    );
+    for (const message of [local, plugin]) {
+      expect(parseAgentMessage(formatAgentMessage(message))).toEqual(message);
+      const [item] = project(formatAgentMessage(message), "provider-id");
+      expect(item).toEqual({
+        type: "user_message",
+        text: message.text,
+        messageId: "provider-id",
+        clientMessageId: message.id,
+        origin: message.source,
+      });
+      expect(AgentTimelineItemPayloadSchema.parse(item)).toEqual(item);
+      expect(isTimelineTurnTrigger(item!)).toBe(true);
+    }
+  });
+
+  test("an agent id nobody verified says so", () => {
+    const message = {
+      id: "claimed-1",
+      source: { kind: "agent-message" as const, agentId: "sender", unverified: true as const },
+      text: "Report",
+    };
+    const encoded = formatAgentMessage(message);
+    expect(encoded).toContain('source-agent-id="sender" source-agent-id-verified="false"');
+    expect(parseAgentMessage(encoded)).toEqual(message);
+    expect(project(encoded)).toMatchObject([
+      { agentMessage: { sender: { id: "sender", unverified: true } } },
+    ]);
+  });
+
   test("splits a coalesced turn back into its messages in order", () => {
     const entries = [
       {

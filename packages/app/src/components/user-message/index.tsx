@@ -1,8 +1,9 @@
 import { useState, useCallback, useLayoutEffect, useMemo, useRef, type ReactNode } from "react";
-import { View, type LayoutChangeEvent, type ViewStyle } from "react-native";
+import { Text, View, type LayoutChangeEvent, type ViewStyle } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
 import type { AgentMessage } from "@getpaseo/protocol/agent-message";
+import type { MessageOrigin } from "@getpaseo/protocol/message-origin";
 import { Button } from "@/components/ui/button";
 import { EdgeFade } from "@/components/ui/edge-fade";
 import { useProviderIcon } from "@/components/provider-icons";
@@ -10,6 +11,7 @@ import { useSessionStore } from "@/stores/session-store";
 import { navigateToAgent } from "@/utils/navigate-to-agent";
 import { isNative } from "@/constants/platform";
 import { useDisclosureHold } from "@/agent-stream/disclosure";
+import { messageOriginLabel } from "./origin-label";
 import { useUserMessageExpanded } from "./expansion-context";
 
 const PREVIEW_HEIGHT = 240;
@@ -104,8 +106,20 @@ export function MessageSender({
       disabled={!host}
       onPress={openSender}
     >
-      {t("turnSummary.sentBy", { name: agent?.title ?? sender.title ?? sender.id })}
+      {t(sender.unverified ? "turnSummary.sentByUnverified" : "turnSummary.sentBy", {
+        name: agent?.title ?? sender.title ?? sender.id,
+      })}
     </Button>
+  );
+}
+
+/** Says that a message on the user's side of the chat was not typed in the app. */
+export function MessageOriginLabel({ origin }: { origin: MessageOrigin }) {
+  const { t } = useTranslation();
+  return (
+    <Text style={styles.origin} numberOfLines={1} testID="user-message-origin">
+      {messageOriginLabel(origin, t)}
+    </Text>
   );
 }
 
@@ -113,6 +127,12 @@ const styles = StyleSheet.create((theme) => ({
   body: { flexShrink: 0 },
   sender: { paddingRight: 0, borderRightWidth: 0, maxWidth: "100%" },
   senderText: { flexShrink: 1 },
+  origin: {
+    color: theme.colors.foregroundMuted,
+    fontSize: theme.fontSize.sm,
+    paddingVertical: theme.spacing[1],
+    maxWidth: "100%",
+  },
   toggle: { alignSelf: "flex-start", paddingHorizontal: 0, minHeight: 0, borderWidth: 0 },
   expandedToggle: { marginTop: theme.spacing[2] },
   fade: { position: "absolute", bottom: 0, left: 0, right: 0, height: theme.spacing[12] },

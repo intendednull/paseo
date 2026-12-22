@@ -1,6 +1,6 @@
 import { AppearanceText } from "@/appearance/text";
 import { useDisclosureHold } from "@/agent-stream/disclosure";
-import { MessagePreview, MessageSender } from "@/components/user-message";
+import { MessageOriginLabel, MessagePreview, MessageSender } from "@/components/user-message";
 import { useStableEvent } from "@/hooks/use-stable-event";
 import { getAgentAttachmentPillContent } from "@/attachments/attachment-pill-content";
 import type { AttachmentMetadata } from "@/attachments/types";
@@ -50,6 +50,7 @@ import { useToolCallExpanded } from "@/tool-calls/expansion-context";
 import { useTargetAgentTitle } from "@/tool-calls/use-target-agent-title";
 import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import type { AgentMessage } from "@getpaseo/protocol/agent-message";
+import type { MessageOrigin } from "@getpaseo/protocol/message-origin";
 import type {
   AgentCapabilityFlags,
   AgentMetric,
@@ -110,6 +111,8 @@ interface UserMessageProps {
   /** The timeline item's id, which keeps the message's expanded state. */
   itemId: string;
   sender?: AgentMessage["sender"];
+  /** Where the message came from when it was not this user's app. */
+  origin?: MessageOrigin;
   serverId?: string;
   agentId?: string;
   messageId?: string;
@@ -451,6 +454,7 @@ const MESSAGE_TEXT_DATASET = { messageText: "true" };
 export const UserMessage = memo(function UserMessage({
   itemId,
   sender,
+  origin,
   serverId,
   agentId,
   messageId,
@@ -538,6 +542,7 @@ export const UserMessage = memo(function UserMessage({
         onPointerLeave={handlePointerLeave}
       >
         {sender ? <MessageSender sender={sender} serverId={serverId} /> : null}
+        {origin ? <MessageOriginLabel origin={origin} /> : null}
         <View style={userMessageStylesheet.bubble}>
           <MessagePreview itemId={itemId}>
             {hasImages ? (

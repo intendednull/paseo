@@ -27,6 +27,7 @@ import {
   toClaudeSdkMcpConfig,
 } from "./agent.js";
 import { AgentManager } from "../../agent-manager.js";
+import { prepareAgentMessage } from "../../agent-messages/index.js";
 import { ensureAgentLoaded } from "../../agent-loading.js";
 import { AgentStorage } from "../../agent-storage.js";
 import { listImportableProviderSessions } from "../../import-sessions.js";
@@ -1920,6 +1921,22 @@ describe("ClaudeAgentSession features", () => {
       { type: "text", text: renderPromptAttachmentAsText(issueAttachment) },
       { type: "text", text: "/hello please" },
     ]);
+  });
+
+  // Claude Code reads the whole rest of these commands as their argument.
+  test("sends a marked setting command bare and keeps the marker on everything else", async () => {
+    const send = async (text: string) => {
+      const marked = prepareAgentMessage(text, { kind: "local-process" }, "message-1").prompt;
+      const message = await captureSdkUserMessage(marked);
+      return { marked, sent: message.message.content };
+    };
+    for (const command of ["/model sonnet", "/effort low", "/fast"]) {
+      expect((await send(command)).sent).toEqual([{ type: "text", text: command }]);
+    }
+    for (const text of ["/compact", "/model of the world", "/not-a-command hello", "hello"]) {
+      const { marked, sent } = await send(text);
+      expect(sent).toEqual([{ type: "text", text: marked }]);
+    }
   });
 
   test("sends a typed slash command last when an image follows it", async () => {

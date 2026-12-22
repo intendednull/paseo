@@ -18,7 +18,12 @@ import type {
   AgentTimelineItem,
 } from "../agent-sdk-types.js";
 import { resolveAgentPrompt, type ResolvedAgentPrompt } from "../prompt-attachments.js";
-import { envelopeMessage, prepareAgentMessage, type AgentPromptSource } from "./envelope.js";
+import {
+  envelopeMessage,
+  prepareAgentMessage,
+  takesUserTurn,
+  type AgentPromptSource,
+} from "./envelope.js";
 import { describeAgentMessage, type AgentMessageBehavior } from "./guidance.js";
 import { findSubmitted } from "./internal/submitted.js";
 import type {
@@ -310,9 +315,9 @@ const isQueued = (message: Admitted): boolean => message.state === "queued";
 const isWithdrawn = (message: Admitted): boolean => message.state === "withdrawn";
 const isUrgent = (message: Admitted): boolean => isQueued(message) && message.urgency !== null;
 const isHumanQueued = (message: Admitted): boolean =>
-  message.source === null && message.urgency === null;
+  takesUserTurn(message.source) && message.urgency === null;
 const isDirectUrgent = (message: Admitted): boolean =>
-  isUrgent(message) && (message.promoted || message.source === null);
+  isUrgent(message) && (message.promoted || takesUserTurn(message.source));
 const canInterruptOrDirectSteer = (message: Admitted): boolean =>
   isUrgent(message) && (message.urgency === "interrupt" || isDirectUrgent(message));
 const isOfferable = (message: Admitted): boolean =>
@@ -376,7 +381,7 @@ interface DispatchBoundary {
 }
 
 function travelsAlone(entry: DispatchBoundary): boolean {
-  return Boolean(entry.providerSwitch) || (!entry.source && isCommand(entry.prompt));
+  return Boolean(entry.providerSwitch) || (takesUserTurn(entry.source) && isCommand(entry.prompt));
 }
 
 function hasConflictingSessionMode(input: {
@@ -1106,7 +1111,7 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
       lineUp(item.recipientId, inbox);
       return;
     }
-    if (!item.source) {
+    if (takesUserTurn(item.source)) {
       // A non-agent queued message skips the coalescing quiet window: it starts a turn now if the
       // recipient is idle, or waits for the running turn to end.
       clearCap(inbox);
@@ -1117,7 +1122,7 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
     inbox.cancelTimer = schedule(QUIET_MS, () => attempt(item.recipientId));
     const hasWaitingHuman =
       inbox.phase === "waiting" &&
-      inbox.messages.some((entry) => isQueued(entry) && entry.source === null);
+      inbox.messages.some((entry) => isQueued(entry) && takesUserTurn(entry.source));
     if (inbox.phase === "collecting" || (hasWaitingHuman && inbox.cancelCap)) return;
     // Keep `waiting` intact when a human prompt is waiting so turn end drains immediately, while
     // still capping continuous finish reports at MAX_COLLECTING_MS.
@@ -1162,7 +1167,7 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
         activeTurnBehavior,
         running: isRunning(recipientId),
         canSteer: canSteer(recipientId),
-        immediateWhenIdle: !source,
+        immediateWhenIdle: takesUserTurn(source),
       }),
     };
   }

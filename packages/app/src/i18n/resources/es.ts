@@ -2612,6 +2612,10 @@ export const es: TranslationResources = {
   turnSummary: {
     details: "Ver detalles del turno",
     sentBy: "Enviado por {{name}}",
+    sentByUnverified: "Enviado por {{name}} (sin verificar)",
+    sentByLocalProcess: "Enviado por un proceso local, no desde la aplicación",
+    sentByPlugin: "Enviado por el plugin {{name}}",
+    sentOutsideApp: "No enviado desde la aplicación",
     showMore: "Mostrar más",
     showLess: "Mostrar menos",
   },

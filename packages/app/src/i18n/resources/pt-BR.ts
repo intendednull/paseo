@@ -2594,6 +2594,10 @@ export const ptBR: TranslationResources = {
   turnSummary: {
     details: "Ver detalhes do turno",
     sentBy: "Enviado por {{name}}",
+    sentByUnverified: "Enviado por {{name}} (não verificado)",
+    sentByLocalProcess: "Enviado por um processo local, não pelo aplicativo",
+    sentByPlugin: "Enviado pelo plugin {{name}}",
+    sentOutsideApp: "Não enviado pelo aplicativo",
     showMore: "Mostrar mais",
     showLess: "Mostrar menos",
   },

@@ -25,6 +25,7 @@ import {
   createSqliteAgentMessageQueueStore,
   type AgentMessageDelivery,
   type AgentMessageQueueStore,
+  type ConnectionOrigin,
 } from "./agent/agent-messages/index.js";
 import type { AgentQueueBackend } from "./session/agent-queue-source.js";
 import { createWorkspaceRuntimeStore } from "./workspace-runtime-store/index.js";
@@ -228,6 +229,7 @@ import {
   resolveAgentMcpCaller,
   type DaemonAuthConfig,
 } from "./auth.js";
+import { resolveMcpCallerOrigin } from "./connection-origin.js";
 import { AgentMcpTokenRegistry } from "./agent/mcp-token-registry.js";
 import { DaemonPasswordStore } from "./auth/daemon-password-store.js";
 import { deleteLocalCredential, writeLocalCredential } from "./local-credential.js";
@@ -1850,6 +1852,7 @@ async function assemblePaseoDaemon({
     paseoHome: config.paseoHome,
     worktreesRoot: config.worktreesRoot,
     callerAgentId: runtime.callerAgentId,
+    callerOrigin: runtime.callerOrigin,
     operatorNotifications: () => wsServer?.operatorNotifications ?? null,
     enableVoiceTools: runtime.enableVoiceTools,
     voiceOnly: runtime.voiceOnly,
@@ -1882,7 +1885,7 @@ async function assemblePaseoDaemon({
     // `sessionIdGenerator: undefined` transport.
     const createAgentMcpSession = async (
       callerAgentId?: string,
-      options?: { voiceOnly?: boolean },
+      options?: { voiceOnly?: boolean; callerOrigin?: ConnectionOrigin },
     ) => {
       if (callerAgentId && !options?.voiceOnly) {
         await agentManager.refreshPluginTools(callerAgentId);
@@ -1894,6 +1897,7 @@ async function assemblePaseoDaemon({
             ? agentManager.getPaseoToolPolicy(callerAgentId)
             : undefined,
           voiceOnly: options?.voiceOnly,
+          callerOrigin: options?.callerOrigin,
         }),
       );
 
@@ -1988,7 +1992,10 @@ async function assemblePaseoDaemon({
         const generalPaseoToolsEnabled =
           mcpEnabled && agentManager.isPaseoToolsEnabled() && isPaseoToolPolicyEnabled(policy);
         const voiceOnly = voiceActive && !generalPaseoToolsEnabled;
-        const { handler } = await createAgentMcpSession(callerAgentId, { voiceOnly });
+        const { handler } = await createAgentMcpSession(callerAgentId, {
+          voiceOnly,
+          callerOrigin: resolveMcpCallerOrigin(caller),
+        });
         try {
           // express.json() already consumed the stream, so hand the parsed body over.
           await toNodeHandler(handler)(

@@ -2601,6 +2601,10 @@ export const ru: TranslationResources = {
   turnSummary: {
     details: "Показать подробности хода",
     sentBy: "Отправлено агентом {{name}}",
+    sentByUnverified: "Отправлено агентом {{name}} (не проверено)",
+    sentByLocalProcess: "Отправлено локальным процессом, не из приложения",
+    sentByPlugin: "Отправлено плагином {{name}}",
+    sentOutsideApp: "Отправлено не из приложения",
     showMore: "Показать больше",
     showLess: "Свернуть",
   },

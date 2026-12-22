@@ -2610,6 +2610,10 @@ export const fr: TranslationResources = {
   turnSummary: {
     details: "Voir les détails du tour",
     sentBy: "Envoyé par {{name}}",
+    sentByUnverified: "Envoyé par {{name}} (non vérifié)",
+    sentByLocalProcess: "Envoyé par un processus local, pas depuis l’application",
+    sentByPlugin: "Envoyé par le plugin {{name}}",
+    sentOutsideApp: "Non envoyé depuis l’application",
     showMore: "Afficher plus",
     showLess: "Afficher moins",
   },

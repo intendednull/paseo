@@ -2583,6 +2583,10 @@ export const ko: TranslationResources = {
   turnSummary: {
     details: "턴 세부 정보 보기",
     sentBy: "{{name}}이(가) 보냄",
+    sentByUnverified: "{{name}}이(가) 보냄 (확인되지 않음)",
+    sentByLocalProcess: "앱이 아닌 로컬 프로세스가 보냄",
+    sentByPlugin: "{{name}} 플러그인이 보냄",
+    sentOutsideApp: "앱에서 보내지 않음",
     showMore: "더 보기",
     showLess: "접기",
   },

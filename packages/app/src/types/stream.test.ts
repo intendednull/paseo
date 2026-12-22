@@ -158,6 +158,32 @@ describe("plugin timeline rows", () => {
 });
 
 describe("user message identity", () => {
+  it("puts the origin the daemon reports on the bubble shown before the message was accepted", () => {
+    const optimistic = createUserMessage({
+      clientMessageId: "notice",
+      text: "hello",
+      timestamp: new Date("2026-08-15T10:00:00Z"),
+      turnId: "turn-a",
+    });
+    const timeline = (origin?: { kind: string }) =>
+      applyStreamEvent({
+        tail: [optimistic],
+        head: [],
+        event: {
+          type: "timeline",
+          provider: "codex",
+          turnId: "turn-a",
+          item: { type: "user_message", text: "hello", clientMessageId: "notice", origin },
+        },
+        timestamp: new Date("2026-08-15T10:00:01Z"),
+      }).tail;
+
+    expect(timeline({ kind: "local-process" })).toEqual([
+      expect.objectContaining({ kind: "user_message", origin: { kind: "local-process" } }),
+    ]);
+    expect(timeline()[0]).not.toHaveProperty("origin");
+  });
+
   it("replaces provisional optimistic turn membership with canonical membership", () => {
     const optimistic = createUserMessage({
       clientMessageId: "hello-client",

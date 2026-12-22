@@ -401,16 +401,27 @@ removed senders must remain understandable without a live directory lookup.
 Each delivered message keeps its text first and ends with a `<paseo-message … length="N"/>` marker.
 Text at character 0 stays the sender's, so a provider still reads a slash command there, and bodies
 are never escaped. `length` bounds the text before the marker, so marker syntax inside a body cannot
-split it, and a batch splits back into rows by reading markers from the end. A person's prompt gets a
-marker only when it shares a provider turn with other deliveries or contains `<paseo-message` or
-`<paseo-system`. Transcripts written before markers open with a `<paseo-system>` envelope; the
-projection still reads those (`COMPAT(leadingPaseoSystemEnvelope)`).
+split it, and a batch splits back into rows by reading markers from the end. A prompt from the user's
+app gets a marker only when it shares a provider turn with other deliveries or contains
+`<paseo-message` or `<paseo-system`. A prompt from a program that holds the daemon's local credential
+(the `paseo` command line, a script) always gets one, with `kind="local-process"` and a `sent-by`
+sentence; a plugin's gets `kind="plugin"`. Both still take the user's turn: they steer, interrupt and
+run commands like the user's. `connection-origin.ts` decides which connections are which, from the
+login and the client type the client states, so the label is honest reporting and not access control.
+Claude Code reads everything after `/model`, `/effort` and similar as their argument, so its adapter
+sends those commands without the marker. Transcripts written before markers open with a
+`<paseo-system>` envelope; the projection still reads those (`COMPAT(leadingPaseoSystemEnvelope)`).
 
 The daemon decides whether a delivery is a message or a tool call, and clients render what it sends:
 
-- A person's text is a `user_message`.
+- A person's text is a `user_message`. `origin` on it says a local process or a plugin sent it; its
+  `kind` is an open string, and clients label a kind they do not know as not sent from the app.
 - A peer message is an `agent_message` tool call whose `agentMessage` carries sender and text. The
   wire has no sender on `user_message`, so clients present it as a "Sent by" bubble.
+  `sender.unverified` means a local process or plugin named the agent itself, without that agent's
+  own token.
+- An answer to a permission prompt or question from a local process or a plugin adds a
+  `notification` item saying so. An answer from the app adds nothing.
 - Lifecycle notifications (`agent_finished`, `agent_errored`, `agent_needs_permission`,
   `agent_closed`), schedule fires (`heartbeat`), and change-request updates
   are plain tool calls. `plain_text` detail carries the sender in `label`, the body in `text`, and

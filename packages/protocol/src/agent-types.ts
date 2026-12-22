@@ -1,4 +1,5 @@
 import type { AgentMessage } from "./agent-message.js";
+import type { MessageOrigin } from "./message-origin.js";
 import type {
   AgentAttachment,
   AgentOptionChoiceSchema,
@@ -460,6 +461,8 @@ export type AgentTimelineItem =
       messageId?: string;
       clientMessageId?: string;
       images?: UploadedImage[];
+      /** Set when the message did not come from the user's app. */
+      origin?: MessageOrigin;
     }
   | { type: "assistant_message"; text: string; messageId?: string }
   | { type: "reasoning"; text: string }

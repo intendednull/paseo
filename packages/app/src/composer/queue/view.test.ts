@@ -36,6 +36,21 @@ function present(
 }
 
 describe("presentQueue", () => {
+  it("names a sender that is not the app, including a kind it does not know", () => {
+    const queue = present([
+      item("local", { sender: { kind: "user", origin: { kind: "local-process" } } }),
+      item("plugin", { sender: { kind: "user", origin: { kind: "plugin", pluginId: "notes" } } }),
+      item("later", { sender: { kind: "user", origin: { kind: "something-new" } } }),
+      item("claimed", { sender: { kind: "agent_message", agentId: "a1", unverified: true } }),
+    ]);
+    expect(queue.rows.map((row) => row.label)).toEqual([
+      "Sent by a local process, not from the app",
+      "Sent by the plugin notes",
+      "Not sent from the app",
+      "Sent by a1 (not verified)",
+    ]);
+  });
+
   it("lists a user message with its attachments and lets it be edited", () => {
     const queue = present([
       item("a", {

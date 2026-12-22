@@ -1,6 +1,7 @@
 import type { z } from "zod";
 import type { BuiltInToolGroup, DaemonPermission } from "@getpaseo/protocol/messages";
 import type { ProviderPaseoToolsPolicy } from "@getpaseo/protocol/provider-config";
+import type { ConnectionOrigin } from "../agent-messages/index.js";
 
 export type PaseoToolGroup = BuiltInToolGroup | "voice" | "plugin";
 export type PaseoToolScope = "agent" | "top-level" | "both";
@@ -60,6 +61,7 @@ export interface PaseoToolCatalog {
 
 export interface PaseoToolRuntimeContext {
   callerAgentId?: string;
+  callerOrigin?: ConnectionOrigin;
   paseoToolPolicy?: ProviderPaseoToolsPolicy;
   enableVoiceTools?: boolean;
   voiceOnly?: boolean;

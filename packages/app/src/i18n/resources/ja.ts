@@ -2578,6 +2578,10 @@ export const ja: TranslationResources = {
   turnSummary: {
     details: "ターンの詳細を表示",
     sentBy: "{{name}} から送信",
+    sentByUnverified: "{{name}} から送信（未確認）",
+    sentByLocalProcess: "アプリではなくローカルプロセスから送信",
+    sentByPlugin: "プラグイン {{name}} から送信",
+    sentOutsideApp: "アプリ以外から送信",
     showMore: "もっと見る",
     showLess: "折りたたむ",
   },

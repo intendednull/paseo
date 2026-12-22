@@ -1,4 +1,5 @@
 import { AgentMessageSchema } from "./agent-message.js";
+import { MessageOriginSchema } from "./message-origin.js";
 import {
   AgentQueueCollection,
   ArchivedAgentHead,
@@ -942,6 +943,8 @@ export const AgentTimelineItemPayloadSchema: z.ZodType<AgentTimelineItem, unknow
     messageId: z.string().optional(),
     clientMessageId: z.string().optional(),
     images: z.array(UploadedImageSchema).optional(),
+    /** Absent: the user's app, or a daemon that does not say. */
+    origin: MessageOriginSchema.optional(),
   }),
   z.object({
     type: z.literal("assistant_message"),
@@ -2502,12 +2505,13 @@ export const AgentBackgroundWorkStopRequestMessageSchema = z.object({
 });
 
 export const QueuedMessageSenderSchema = z.discriminatedUnion("kind", [
-  z.object({ kind: z.literal("user") }),
+  z.object({ kind: z.literal("user"), origin: MessageOriginSchema.optional() }),
   z.object({
     kind: z.literal("agent_message"),
     agentId: z.string(),
     serverId: z.string().optional(),
     title: z.string().optional(),
+    unverified: z.boolean().optional(),
   }),
   z.object({
     kind: z.literal("agent_notification"),

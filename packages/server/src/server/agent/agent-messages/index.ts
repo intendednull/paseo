@@ -7,6 +7,7 @@ export {
   projectAgentMessages,
   formatSystemNotificationPrompt,
   type AgentPromptSource,
+  type ConnectionOrigin,
 } from "./envelope.js";
 export {
   AgentMessageWithdrawnError,

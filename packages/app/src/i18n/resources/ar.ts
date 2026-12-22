@@ -2569,6 +2569,10 @@ export const ar: TranslationResources = {
   turnSummary: {
     details: "عرض تفاصيل الجولة",
     sentBy: "أرسلها {{name}}",
+    sentByUnverified: "أرسلها {{name}} (غير موثّق)",
+    sentByLocalProcess: "أرسلتها عملية محلية، وليس من التطبيق",
+    sentByPlugin: "أرسلتها الإضافة {{name}}",
+    sentOutsideApp: "لم تُرسل من التطبيق",
     showMore: "عرض المزيد",
     showLess: "عرض أقل",
   },

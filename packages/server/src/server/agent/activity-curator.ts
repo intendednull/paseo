@@ -1,6 +1,7 @@
 import type { AgentTimelineItem, ToolCallTimelineItem } from "./agent-sdk-types.js";
 import type { AgentAttachment } from "@getpaseo/protocol/messages";
 import type { AgentTimelineRow } from "./agent-timeline-store-types.js";
+import { userMessageSpeaker } from "@getpaseo/protocol/message-origin";
 import { isLikelyExternalToolName } from "@getpaseo/protocol/tool-name-normalization";
 import { legacyAgentNotificationToolCall } from "@getpaseo/protocol/paseo-tool-presentation/index";
 import { isTimelineTurnTrigger } from "@getpaseo/protocol/timeline-turn";
@@ -142,7 +143,11 @@ function appendToolCallEntries(
 ) {
   if (item.agentMessage?.event === "message") {
     const sender = item.agentMessage.sender;
-    entries.push(activityEntry(`[Message received] ${sender.title ?? sender.id}`));
+    entries.push(
+      activityEntry(
+        `[Message received] ${sender.title ?? sender.id}${sender.unverified ? " (sender not verified)" : ""}`,
+      ),
+    );
     appendBody(entries, item.agentMessage.text);
     return;
   }
@@ -174,7 +179,7 @@ export function curateProjectedActivityEntries(
 
     switch (item.type) {
       case "user_message":
-        entries.push(activityEntry(`[User] ${item.text.trim()}`));
+        entries.push(activityEntry(`[${userMessageSpeaker(item.origin)}] ${item.text.trim()}`));
         break;
       case "assistant_message":
       case "reasoning":

@@ -1,5 +1,6 @@
 import type { PaseoAgentQueueItem } from "@getpaseo/client";
 import type { TFunction } from "i18next";
+import { messageOriginLabel } from "@/components/user-message/origin-label";
 import type { AgentQueueSnapshot } from "@/agent-queue";
 
 export interface QueueRowView {
@@ -69,7 +70,8 @@ function presentSender(
 ): Pick<QueueRowView, "icon" | "label" | "preview"> {
   const { sender } = item;
   if (sender.kind === "user") {
-    return { icon: null, label: null, preview: item.text };
+    const label = sender.origin ? messageOriginLabel(sender.origin, t) : null;
+    return { icon: null, label, preview: item.text };
   }
   if (sender.kind === "change_request_update") {
     const isMergeRequest = sender.url.includes("/merge_requests/");
@@ -84,7 +86,10 @@ function presentSender(
   // two preview lines carry text.
   const preview = item.text.replace(/\s+/g, " ").trim();
   if (sender.kind === "agent_message") {
-    return { icon: "agent", label: t("composer.queue.sentBy", { title }), preview };
+    const label = sender.unverified
+      ? t("turnSummary.sentByUnverified", { name: title })
+      : t("composer.queue.sentBy", { title });
+    return { icon: "agent", label, preview };
   }
   return { icon: "agent", label: t(NOTIFICATION_KEYS[sender.event], { title }), preview };
 }

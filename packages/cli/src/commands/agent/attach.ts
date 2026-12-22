@@ -14,6 +14,7 @@ import {
 import { fetchLiveTimelineHistory, LIVE_HISTORY_FETCH_TIMEOUT_MS } from "../../utils/timeline.js";
 import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import type { AgentTimelineItem } from "@getpaseo/protocol/agent-types";
+import { userMessageSpeaker } from "@getpaseo/protocol/message-origin";
 import type { AgentStreamEventPayload } from "@getpaseo/protocol/messages";
 
 export interface AgentAttachOptions {
@@ -56,7 +57,7 @@ function printTimelineItem(item: AgentTimelineItem): void {
       break;
 
     case "user_message":
-      console.log(`\n[User] ${item.text}`);
+      console.log(`\n[${userMessageSpeaker(item.origin)}] ${item.text}`);
       break;
 
     default:

@@ -218,7 +218,11 @@ export function shouldBypassBearerAuth(method: string, path: string): boolean {
 
 export type AgentMcpCaller =
   | { kind: "agent"; agentId: string }
-  | { kind: "owner"; callerAgentId: string | undefined }
+  | {
+      kind: "owner";
+      callerAgentId: string | undefined;
+      authMethod: "local_credential" | "password";
+    }
   | { kind: "forbidden"; reason: string }
   | { kind: "throttled" }
   | { kind: "unauthorized" };
@@ -271,7 +275,11 @@ export async function resolveAgentMcpCaller(
     input.localCredential !== null &&
     matchesLocalCredential(input.localCredential, token)
   ) {
-    return { kind: "owner", callerAgentId: input.queryCallerAgentId || undefined };
+    return {
+      kind: "owner",
+      callerAgentId: input.queryCallerAgentId || undefined,
+      authMethod: "local_credential",
+    };
   }
 
   if (input.passwordHash) {
@@ -279,7 +287,11 @@ export async function resolveAgentMcpCaller(
       ? await input.verifyPassword(token)
       : { ok: await compare(token, input.passwordHash), throttled: false };
     if (verification.ok) {
-      return { kind: "owner", callerAgentId: input.queryCallerAgentId || undefined };
+      return {
+        kind: "owner",
+        callerAgentId: input.queryCallerAgentId || undefined,
+        authMethod: "password",
+      };
     }
     if (verification.throttled) {
       return { kind: "throttled" };

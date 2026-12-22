@@ -2,7 +2,7 @@ import type { ChangeRequestWatches } from "../change-request-watches/index.js";
 import { changeRequestStatusSchema } from "../../../services/change-request-source.js";
 import { registerPluginTools } from "./plugin-tools.js";
 import type { FinishSubscriptions, FinishRegistration } from "../finish-subscriptions/index.js";
-import type { AgentMessageDelivery } from "../agent-messages/index.js";
+import type { AgentMessageDelivery, ConnectionOrigin } from "../agent-messages/index.js";
 import type { AgentMessageReceipt } from "../agent-messages/delivery.js";
 import { TOP_LEVEL_QUEUED_PROMPT_GUIDANCE } from "../agent-messages/guidance.js";
 import {
@@ -229,6 +229,8 @@ export interface PaseoToolHostDependencies {
    * Used for cwd/mode inheritance when agents spawn child agents.
    */
   callerAgentId?: string;
+  /** Set when the caller is a program holding the local credential, not a per-agent token. */
+  callerOrigin?: ConnectionOrigin;
   /** Fork feature: the daemon's notify-the-operator service (notify_operator). */
   operatorNotifications?: () => OperatorNotificationService | null;
   /**
@@ -2560,8 +2562,10 @@ function createToolCatalog(
                   kind: "agent-message",
                   agentId: callerAgentId,
                   title: resolveCallerAgent()?.config.title ?? undefined,
+                  // Named in the request's URL, not proven by a per-agent token.
+                  ...(options.callerOrigin ? { unverified: true as const } : {}),
                 }
-              : undefined,
+              : options.callerOrigin,
             sessionMode,
             activeTurnBehavior: activeTurnBehavior ?? "steer",
             onDispatch: confirmDispatch,
@@ -2579,7 +2583,7 @@ function createToolCatalog(
         agentStorage,
         agentId,
         prompt,
-        source: undefined,
+        source: options.callerOrigin,
         sessionMode,
         activeTurnBehavior,
         onDispatch: confirmDispatch,
@@ -4154,6 +4158,7 @@ function createToolCatalog(
         agentId,
         requestId,
         response,
+        origin: options.callerOrigin,
         logger: childLogger,
       });
       return {

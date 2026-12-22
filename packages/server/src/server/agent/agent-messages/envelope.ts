@@ -17,6 +17,13 @@ const agentMessageSourceSchema = z.object({
   agentId: agentIdSchema,
   serverId: z.string().min(1).optional(),
   title: z.string().min(1).optional(),
+  /** A local process or plugin named this agent itself. Only a per-agent token proves the id. */
+  unverified: z.literal(true).optional(),
+});
+const localProcessSourceSchema = z.object({ kind: z.literal("local-process") });
+const pluginSourceSchema = z.object({
+  kind: z.literal("plugin"),
+  pluginId: z.string().min(1),
 });
 const agentNotificationSourceSchema = z.object({
   kind: z.literal("agent-notification"),
@@ -31,14 +38,24 @@ export const agentPromptSourceSchema = z.discriminatedUnion("kind", [
   changeRequestSourceSchema,
   agentMessageSourceSchema,
   agentNotificationSourceSchema,
+  localProcessSourceSchema,
+  pluginSourceSchema,
 ]);
 const markedSourceSchema = z.discriminatedUnion("kind", [
   changeRequestSourceSchema,
   agentMessageSourceSchema,
   agentNotificationSourceSchema,
+  localProcessSourceSchema,
+  pluginSourceSchema,
   z.object({ kind: z.literal("schedule") }),
 ]);
 export type AgentPromptSource = z.infer<typeof agentPromptSourceSchema>;
+/**
+ * A connection that acts for the user without being the user's app. Its messages take the
+ * user's turn (they steer, interrupt and run commands like the user's), but they say where they
+ * came from.
+ */
+export type ConnectionOrigin = Extract<AgentPromptSource, { kind: "local-process" | "plugin" }>;
 type MarkedSource = z.infer<typeof markedSourceSchema>;
 type AgentNotificationEvent = z.infer<typeof agentNotificationSourceSchema>["event"];
 
@@ -67,6 +84,22 @@ const MARKER_START = "\n\n<paseo-message ";
 const MARKER_PATTERN = /^<paseo-message((?:\s+[a-z-]+="[^"<>]*")+)\/>$/;
 /** A person's prompt containing this syntax gets its own marker so it replays as their text. */
 const RESERVED_SYNTAX = /<paseo-(?:message|system)\b/;
+
+/** Tells the reading agent, in words, who sent a message on the user's turn. */
+const SENT_BY: Record<ConnectionOrigin["kind"], string> = {
+  "local-process":
+    "a local process on this host (the paseo command line or a script), not typed by the user in the app",
+  plugin: "a Paseo plugin on this host, not typed by the user in the app",
+};
+
+function isConnectionOrigin(source: MarkedSource | null | undefined): source is ConnectionOrigin {
+  return source?.kind === "local-process" || source?.kind === "plugin";
+}
+
+/** The message is a prompt on the user's turn, not a report from an agent or the daemon. */
+export function takesUserTurn(source: MarkedSource | null | undefined): boolean {
+  return !source || isConnectionOrigin(source);
+}
 
 function escapeXml(value: string): string {
   return value.replace(/[&<>"']/g, (character) => {
@@ -114,6 +147,10 @@ function markerAttributes(message: AgentMessage): Array<[string, string]> {
     if (source.serverId) attributes.push(["source-server-id", source.serverId]);
     if (source.title) attributes.push(["source-agent-title", source.title]);
   }
+  if (source?.kind === "agent-message" && source.unverified)
+    attributes.push(["source-agent-id-verified", "false"]);
+  if (source?.kind === "plugin") attributes.push(["source-plugin-id", source.pluginId]);
+  if (isConnectionOrigin(source)) attributes.push(["sent-by", SENT_BY[source.kind]]);
   if (source?.kind === "agent-notification") attributes.push(["event", source.event]);
   if (source?.kind === "change-request-update") attributes.push(["source-url", source.url]);
   attributes.push(["length", String(message.text.length)]);
@@ -154,6 +191,8 @@ function toMessage(attributes: Map<string, string>, text: string): AgentMessage 
     event: attributes.get("event"),
     title: attributes.get("source-agent-title"),
     url: attributes.get("source-url"),
+    pluginId: attributes.get("source-plugin-id"),
+    unverified: attributes.get("source-agent-id-verified") === "false" ? true : undefined,
   });
   return source.success ? { id, source: source.data, text } : null;
 }
@@ -330,6 +369,9 @@ function projectAgentMessage(
   if (!source) {
     return { ...item, text: message.text, clientMessageId: message.id };
   }
+  if (isConnectionOrigin(source)) {
+    return { ...item, text: message.text, clientMessageId: message.id, origin: source };
+  }
   switch (source.kind) {
     case "schedule":
       return {
@@ -375,6 +417,7 @@ function projectAgentMessage(
             id: source.agentId,
             ...(source.serverId ? { serverId: source.serverId } : {}),
             ...(source.title ? { title: source.title } : {}),
+            ...(source.unverified ? { unverified: true } : {}),
           },
           text: message.text,
         },

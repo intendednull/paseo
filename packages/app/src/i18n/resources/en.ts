@@ -2585,6 +2585,10 @@ export const en = {
   turnSummary: {
     details: "View turn details",
     sentBy: "Sent by {{name}}",
+    sentByUnverified: "Sent by {{name}} (not verified)",
+    sentByLocalProcess: "Sent by a local process, not from the app",
+    sentByPlugin: "Sent by the plugin {{name}}",
+    sentOutsideApp: "Not sent from the app",
     showMore: "Show more",
     showLess: "Show less",
   },

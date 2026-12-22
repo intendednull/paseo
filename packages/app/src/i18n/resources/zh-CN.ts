@@ -2525,6 +2525,10 @@ export const zhCN: TranslationResources = {
   turnSummary: {
     details: "查看轮次详情",
     sentBy: "由 {{name}} 发送",
+    sentByUnverified: "由 {{name}} 发送（未验证）",
+    sentByLocalProcess: "由本地进程发送，并非来自应用",
+    sentByPlugin: "由插件 {{name}} 发送",
+    sentOutsideApp: "并非从应用发送",
     showMore: "展开",
     showLess: "收起",
   },
