@@ -27,7 +27,11 @@ import { usePluginHostNavigation } from "./host-navigation";
 import { usePluginOpenScreen } from "./navigation";
 import { PluginIconView } from "./icons";
 import { toPluginTheme } from "./theme";
-import { pluginExecutionApprovals, usePluginExecutionDecision } from "./execution-approval";
+import {
+  pluginExecutionApprovals,
+  usePluginCurrentCodeId,
+  usePluginExecutionDecision,
+} from "./execution-approval";
 import { useInstalledPlugin, usePluginCatalogStatus, usePluginInstallations } from "./registry";
 import { buildPluginSurfaceRoute, pluginScreenParamsFromRoute } from "./routes";
 import {
@@ -215,12 +219,13 @@ export function PluginSurfaceScreenView({
   const connectionStatus = useHostRuntimeConnectionStatus(serverId);
   const catalogStatus = usePluginCatalogStatus(serverId);
   const clientDecision = usePluginExecutionDecision(serverId, pluginId);
+  const codeId = usePluginCurrentCodeId(serverId, pluginId);
   const placeholderStatus = resolvePluginSurfacePlaceholder({ connectionStatus, catalogStatus });
   const allowPlugin = useCallback(() => {
     if (serverId && pluginId) {
-      pluginExecutionApprovals.setDecision(serverId, pluginId, "approved");
+      pluginExecutionApprovals.allow(serverId, pluginId, codeId);
     }
-  }, [pluginId, serverId]);
+  }, [codeId, pluginId, serverId]);
   const compact = useIsCompactFormFactor();
   const { sidebarItem, surface } = useMemo(
     () => resolvePluginSurfaceContribution(plugin, identity),

@@ -1,7 +1,7 @@
 import appPackage from "../../package.json";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
-import { pluginExecutionApprovals } from "./execution-approval";
+import { pluginCodeId, pluginExecutionApprovals } from "./execution-approval";
 import { pluginRegistry as registry } from "./registry";
 
 const audio = { play: async () => 0 };
@@ -31,7 +31,7 @@ const pluginRegistry = {
     options: { replacePluginId?: string; client?: DaemonClient } = {},
   ) {
     for (const entry of catalog) {
-      pluginExecutionApprovals.setDecision(serverId, entry.id, "approved");
+      pluginExecutionApprovals.allow(serverId, entry.id, pluginCodeId(entry.clientBundle));
     }
     return registry.installCatalog(
       serverId,

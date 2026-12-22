@@ -2962,6 +2962,10 @@ export const en = {
         promptTitle: "Allow plugin in this app?",
         promptDescription:
           "This plugin runs unsandboxed code in Paseo and can reach your connected hosts. Only allow plugins you trust.",
+        promptChangedDescription:
+          "This plugin's code changed since you allowed it. It runs unsandboxed code in Paseo and can reach your connected hosts. Only allow it if you expected the change.",
+        promptUnrecordedDescription:
+          "You allowed this plugin before Paseo recorded which code you allowed, so it asks once more. The plugin runs unsandboxed code in Paseo and can reach your connected hosts.",
         pluginLabel: "Plugin",
         hostLabel: "Host",
         queueProgress: "{{step}} of {{total}}",
@@ -2975,6 +2979,7 @@ export const en = {
         blockAction: "Block on this device",
         allowedToast: "Allowed {{name}} on this device",
         blockedToast: "Blocked {{name}} on this device",
+        askLaterToast: "Paseo will ask about {{name}} when its current code arrives",
       },
       trustedTitle: "Plugins are trusted code",
       trustedDescription:

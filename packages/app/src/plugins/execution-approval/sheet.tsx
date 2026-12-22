@@ -11,7 +11,14 @@ import {
   pluginExecutionApprovals,
   usePluginExecutionApprovalQueue,
   type PluginExecutionApprovalQueueState,
+  type PluginExecutionPromptReason,
 } from "./index";
+
+const PROMPT_DESCRIPTION_KEYS = {
+  new: "settings.plugins.clientExecution.promptDescription",
+  changed: "settings.plugins.clientExecution.promptChangedDescription",
+  unrecorded: "settings.plugins.clientExecution.promptUnrecordedDescription",
+} as const satisfies Record<PluginExecutionPromptReason, string>;
 
 /**
  * Shows the sequential client plugin execution prompt queue. Mount once at the app root.
@@ -88,8 +95,8 @@ export function PluginExecutionApprovalSheet() {
     >
       {request ? (
         <>
-          <Text style={styles.confirmText}>
-            {t("settings.plugins.clientExecution.promptDescription")}
+          <Text style={styles.confirmText} testID="plugin-execution-approval-description">
+            {t(PROMPT_DESCRIPTION_KEYS[request.reason])}
           </Text>
           <SettingsCard>
             <DetailRow

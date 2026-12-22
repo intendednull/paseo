@@ -46,6 +46,10 @@
     "./internal/hosts": {
       "types": "./dist/hosts/index.d.ts",
       "default": "./dist/hosts/index.js"
+    },
+    "./internal/sha256": {
+      "types": "./dist/sha256.d.ts",
+      "default": "./dist/sha256.js"
     }
   },
   "publishConfig": {

@@ -39,6 +39,7 @@ vi.mock("../icons", () => ({
 }));
 
 import { pluginExecutionApprovals } from "../execution-approval";
+import { installApprovedCatalog } from "../execution-approval/fixtures";
 import { pluginRegistry } from "../registry";
 import { PluginTimelineItemView } from "./view";
 
@@ -110,7 +111,6 @@ const daemonClient = {} as DaemonClient;
 beforeEach(() => {
   vi.stubGlobal("React", React);
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  pluginExecutionApprovals.setDecision("host-1", "reports", "approved");
 });
 afterEach(() => {
   for (const root of roots.splice(0)) act(() => root.unmount());
@@ -124,7 +124,7 @@ afterEach(() => {
 
 describe("PluginTimelineItemView", () => {
   it("validates and renders the matching plugin component", async () => {
-    pluginRegistry.installCatalog(
+    installApprovedCatalog(
       "host-1",
       [{ id: "reports", requirements: { paseo: `>=${appPackage.version}` }, clientBundle: bundle }],
       {
@@ -148,7 +148,7 @@ describe("PluginTimelineItemView", () => {
   it("contains renderer crashes to one timeline item", async () => {
     vi.spyOn(console, "warn").mockImplementation(() => undefined);
     vi.spyOn(console, "error").mockImplementation(() => undefined);
-    pluginRegistry.installCatalog(
+    installApprovedCatalog(
       "host-1",
       [
         {
@@ -186,7 +186,7 @@ describe("PluginTimelineItemView", () => {
   it("recovers when a streaming item's data changes", async () => {
     vi.spyOn(console, "warn").mockImplementation(() => undefined);
     vi.spyOn(console, "error").mockImplementation(() => undefined);
-    pluginRegistry.installCatalog(
+    installApprovedCatalog(
       "host-1",
       [
         {
@@ -311,7 +311,7 @@ it("a renderer releases its observation on the plugin's client when it crashes, 
   const updates: unknown[] = [];
   survivor.subscribe({ snapshot: () => {}, update: (message) => updates.push(message) });
   await survivor.ready;
-  pluginRegistry.installCatalog(
+  installApprovedCatalog(
     "host-1",
     [
       {

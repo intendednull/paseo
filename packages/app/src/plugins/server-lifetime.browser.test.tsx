@@ -26,6 +26,7 @@ import { pluginButtonStore } from "./buttons";
 import { PluginHeaderButtons } from "./buttons/view";
 import { usePluginAttachmentPicker } from "./attachments/picker";
 import { pluginExecutionApprovals } from "./execution-approval";
+import { installApprovedCatalog } from "./execution-approval/fixtures";
 import { pluginRegistry } from "./registry";
 import { createHostServerChannel } from "./server-channel";
 import { PluginSettingsContent } from "./settings";
@@ -171,7 +172,6 @@ function queryEl(host: HTMLElement, testID: string): HTMLElement {
 
 function installProbePlugin(c1: DaemonClient) {
   const channel = createHostServerChannel(getHostRuntimeStore(), SERVER_ID);
-  pluginExecutionApprovals.setDecision(SERVER_ID, PLUGIN_ID, "approved");
   const entry = {
     id: PLUGIN_ID,
     requirements: { paseo: ">=0.8.0" },
@@ -194,7 +194,7 @@ function installProbePlugin(c1: DaemonClient) {
       }};
     })`,
   };
-  pluginRegistry.installCatalog(SERVER_ID, [entry], {
+  installApprovedCatalog(SERVER_ID, [entry], {
     client: c1,
     channel,
     audio: { play: async () => 0 },
@@ -440,8 +440,7 @@ describe("mounted plugin UI surfaces stay mounted across C1 -> null -> C2", () =
     });
     setHostRuntimeState(SERVER_ID, { client: c1, connectionStatus: "online" });
     const channel = createHostServerChannel(getHostRuntimeStore(), SERVER_ID);
-    pluginExecutionApprovals.setDecision(SERVER_ID, PLUGIN_ID, "approved");
-    pluginRegistry.installCatalog(
+    installApprovedCatalog(
       SERVER_ID,
       [
         {

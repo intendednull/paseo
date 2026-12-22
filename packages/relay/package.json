@@ -23,6 +23,10 @@
       "types": "./dist/e2ee.d.ts",
       "default": "./dist/e2ee.js"
     },
+    "./sha256": {
+      "types": "./dist/sha256.d.ts",
+      "default": "./dist/sha256.js"
+    },
     "./cloudflare": {
       "types": "./dist/cloudflare-adapter.d.ts",
       "default": "./dist/cloudflare-adapter.js"

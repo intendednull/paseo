@@ -13,6 +13,7 @@ import { providerSnapshotIcons, replaceProviderSnapshotIcons } from "@/data/prov
 import { syncPluginCatalog } from "./catalog-sync-model";
 import { createPluginHosts } from "./hosts";
 import { openPluginNotification } from "./notification-open";
+import { pluginCodeId } from "./execution-approval/code-id";
 import { PluginExecutionApprovals } from "./execution-approval/store";
 import { PluginRegistry } from "./registry";
 import { pluginSettingsKey } from "./settings/query";
@@ -676,10 +677,27 @@ it("still installs the plugin catalog when provider icon hydration fails", async
   expect(h.installed().id).toBe("reports");
 });
 
+/** Saved decisions; an approval covers the probe code the host serves for that plugin. */
+function storedDecisions(initial: Record<string, Record<string, "approved" | "declined">>) {
+  return Object.fromEntries(
+    Object.entries(initial).map(([serverId, decisions]) => [
+      serverId,
+      Object.fromEntries(
+        Object.entries(decisions).map(([id, decision]) => [
+          id,
+          decision === "approved"
+            ? { approvedCodeId: pluginCodeId(probeEntry(id).clientBundle) }
+            : decision,
+        ]),
+      ),
+    ]),
+  );
+}
+
 function memoryApprovalStorage(initial?: Record<string, Record<string, "approved" | "declined">>) {
   const values = new Map<string, string>();
   if (initial) {
-    values.set("@paseo:plugin-execution-approvals", JSON.stringify(initial));
+    values.set("@paseo:plugin-execution-approvals", JSON.stringify(storedDecisions(initial)));
   }
   return {
     async getItem(key: string) {
@@ -701,7 +719,7 @@ function approvalHarness(initial?: Record<string, Record<string, "approved" | "d
   const registry = new PluginRegistry({
     localeSource: { getLocale: () => "en", subscribe: () => () => {} },
     version: appPackage.version,
-    isExecutionApproved: (serverId, pluginId) => approvals.isApproved(serverId, pluginId),
+    isExecutionApproved: (...args) => approvals.isApproved(...args),
     createRuntime(installation) {
       executed.push(`${installation.serverId}/${installation.id}`);
       return {
@@ -808,12 +826,12 @@ it("disposes running client plugins immediately when approval is revoked or host
   expect(h.approvals.getQueueState().current).toBeNull();
 
   // Revoking approval disposes alpha immediately.
-  h.approvals.setDecision("host", "alpha", "declined");
+  h.approvals.block("host", "alpha");
   expect(h.registry.getSnapshot()).toEqual([]);
   expect(h.disposals()).toBe(1);
 
   // Re-allowing activates alpha again immediately.
-  h.approvals.setDecision("host", "alpha", "approved");
+  h.approvals.allow("host", "alpha", pluginCodeId(probeEntry("alpha").clientBundle));
   expect(h.registry.getSnapshot().map((plugin) => plugin.id)).toEqual(["alpha"]);
 
   // Clearing host trust (e.g. host key change) disposes alpha and re-prompts.
@@ -856,7 +874,7 @@ it("disposes retained client plugins immediately when blocked while the host is 
   const stopOffline = h.sync({ connected: false });
   expect(h.registry.getSnapshot().map((plugin) => plugin.id)).toEqual(["alpha"]);
 
-  h.approvals.setDecision("host", "alpha", "declined");
+  h.approvals.block("host", "alpha");
   expect(h.registry.getSnapshot()).toEqual([]);
   expect(h.disposals()).toBe(1);
   stopOffline();
@@ -883,7 +901,7 @@ it("disposes retained client plugins immediately when blocked while reconnect ca
   expect(h.registry.getSnapshot().map((plugin) => plugin.id)).toEqual(["alpha"]);
 
   // Blocking alpha while the reconnect catalog has not arrived must dispose it immediately.
-  h.approvals.setDecision("host", "alpha", "declined");
+  h.approvals.block("host", "alpha");
   expect(h.registry.getSnapshot()).toEqual([]);
   expect(h.disposals()).toBe(1);
 

@@ -1,7 +1,7 @@
 import appPackage from "../../../package.json";
 import { describe, expect, it, vi } from "vitest";
 import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
-import { pluginExecutionApprovals } from "../execution-approval";
+import { installApprovedCatalog } from "../execution-approval/fixtures";
 import { pluginRegistry } from "../registry";
 import { panelTargetSupportsHost, resolvePluginPanelOpenLocation } from "./locations";
 
@@ -35,8 +35,7 @@ function install(locations: readonly ("workspace" | "explorer")[]) {
       return function() {};
     }};
   })`;
-  pluginExecutionApprovals.setDecision("host-1", "review", "approved");
-  pluginRegistry.installCatalog(
+  installApprovedCatalog(
     "host-1",
     [{ id: "review", requirements: { paseo: `>=${appPackage.version}` }, clientBundle: bundle }],
     {

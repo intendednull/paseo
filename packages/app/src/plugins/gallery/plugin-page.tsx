@@ -32,7 +32,11 @@ import {
 } from "@/constants/layout";
 import { useToast } from "@/contexts/toast-api-context";
 import { useContainerWidthBelow } from "@/hooks/use-container-width";
-import { pluginExecutionApprovals, usePluginExecutionDecision } from "@/plugins/execution-approval";
+import {
+  pluginExecutionApprovals,
+  usePluginCurrentCodeId,
+  usePluginExecutionDecision,
+} from "@/plugins/execution-approval";
 import { pluginDisplayName } from "@/plugins/plugin-list";
 import {
   useInstalledPlugin,
@@ -519,13 +523,16 @@ function PluginClientBlockedAlert({
   const { t } = useTranslation();
   const toast = useToast();
   const decision = usePluginExecutionDecision(serverId, plugin.id);
+  const codeId = usePluginCurrentCodeId(serverId, plugin.id);
   const allow = useCallback(() => {
-    pluginExecutionApprovals.setDecision(serverId, plugin.id, "approved");
-    toast.show(
-      t("settings.plugins.clientExecution.allowedToast", { name: pluginDisplayName(plugin) }),
-      { variant: "success" },
-    );
-  }, [plugin, serverId, t, toast]);
+    const allowed = pluginExecutionApprovals.allow(serverId, plugin.id, codeId);
+    const toastKey = allowed
+      ? "settings.plugins.clientExecution.allowedToast"
+      : "settings.plugins.clientExecution.askLaterToast";
+    toast.show(t(toastKey, { name: pluginDisplayName(plugin) }), {
+      variant: allowed ? "success" : "default",
+    });
+  }, [codeId, plugin, serverId, t, toast]);
   if (!plugin.enabled || decision !== "declined") return null;
   return (
     <View style={styles.block}>

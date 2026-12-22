@@ -10,6 +10,7 @@ import { getHostRuntimeStore, type HostRuntimeController } from "@/runtime/host-
 import { useSessionStore, type Agent } from "@/stores/session-store";
 import { seedSessionHosts } from "@/test/seed-session";
 import { pluginExecutionApprovals } from "../execution-approval";
+import { installApprovedCatalog } from "../execution-approval/fixtures";
 import { pluginRegistry } from "../registry";
 import { PluginComposerItems } from "./index";
 
@@ -91,8 +92,7 @@ function installComposerItemPlugin() {
       updateSnapshot: (patch: { client: unknown }) => void;
     }
   ).updateSnapshot({ client });
-  pluginExecutionApprovals.setDecision(SERVER_ID, PLUGIN_ID, "approved");
-  pluginRegistry.installCatalog(
+  installApprovedCatalog(
     SERVER_ID,
     [
       {

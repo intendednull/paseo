@@ -17,6 +17,7 @@ import {
 } from "@/panels/pane-context";
 import { CoreRegistriesProvider } from "@/core-actions/testing";
 import { pluginExecutionApprovals } from "@/plugins/execution-approval";
+import { installApprovedCatalog } from "@/plugins/execution-approval/fixtures";
 import { pluginRegistry } from "@/plugins/registry";
 import { pluginWorkspaceLayoutSource } from "@/plugins/workspace-layout";
 import {
@@ -137,12 +138,11 @@ function agentDescriptor(): Agent {
 function installPanelPlugin(context: "workspace" | "agent") {
   const client = createFakeClient();
   setHostRuntimeClient(SERVER_ID, client);
-  pluginExecutionApprovals.setDecision(SERVER_ID, PLUGIN_ID, "approved");
   const registrationCall =
     context === "agent"
       ? `client.addAgentPanel({ id: "decision", title: "Decision", icon: "File", Component: Placeholder });`
       : `client.addWorkspacePanel({ id: "decision", title: "Decision", icon: "File", Component: Placeholder });`;
-  pluginRegistry.installCatalog(
+  installApprovedCatalog(
     SERVER_ID,
     [
       {

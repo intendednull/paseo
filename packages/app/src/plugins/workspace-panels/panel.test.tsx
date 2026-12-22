@@ -15,6 +15,7 @@ import { useSessionStore, type Agent, type WorkspaceDescriptor } from "@/stores/
 import { collectAllTabs, useWorkspaceLayoutStore } from "@/stores/workspace-layout-store";
 import { seedSessionHosts, seedSessionWorkspaces } from "@/test/seed-session";
 import { pluginExecutionApprovals } from "../execution-approval";
+import { installApprovedCatalog } from "../execution-approval/fixtures";
 import { pluginRegistry } from "../registry";
 import { pluginWorkspaceLayoutSource } from "../workspace-layout";
 import { pluginPanelRegistration } from "./panel";
@@ -93,8 +94,7 @@ vi.mock("@/runtime/host-runtime", async (importOriginal) => {
 });
 
 function installPluginWithBundle(bundleCode: string) {
-  pluginExecutionApprovals.setDecision(SERVER_ID, "test-plugin", "approved");
-  pluginRegistry.installCatalog(
+  installApprovedCatalog(
     SERVER_ID,
     [
       {

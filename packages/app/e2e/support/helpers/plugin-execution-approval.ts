@@ -14,6 +14,8 @@ export interface ClientProbePluginSpec {
 
 export async function createClientProbePlugin(spec: ClientProbePluginSpec): Promise<{
   directory: string;
+  /** Rewrites the client source; the plugin needs a reload to serve it. */
+  writeClient: (markerKey: string) => Promise<void>;
   cleanup: () => Promise<void>;
 }> {
   const directory = await mkdtemp(path.join(tmpdir(), `paseo-plugin-approval-${spec.id}-`));
@@ -29,14 +31,15 @@ export async function createClientProbePlugin(spec: ClientProbePluginSpec): Prom
     path.join(directory, "index.server.ts"),
     `export default function contribute() { return () => {}; }\n`,
   );
-  await writeFile(
-    path.join(directory, "index.client.tsx"),
-    `import React from "react";
+  const writeClient = (markerKey: string) =>
+    writeFile(
+      path.join(directory, "index.client.tsx"),
+      `import React from "react";
 import { Text, View } from "react-native";
 import { SidebarRow } from "@getpaseo/plugin/client/ui";
 
 const executed = (globalThis.__paseoPluginExecutions = globalThis.__paseoPluginExecutions || []);
-executed.push(${JSON.stringify(spec.markerKey)});
+executed.push(${JSON.stringify(markerKey)});
 
 function ProbeScreen({ theme }) {
   return (
@@ -66,15 +69,20 @@ export default function contribute(client) {
   return () => {};
 }
 `,
-  );
+    );
+  await writeClient(spec.markerKey);
   return {
     directory,
+    writeClient,
     cleanup: () => rm(directory, { recursive: true, force: true }),
   };
 }
 
 export interface InstalledClientPluginsContext {
   install: (spec: ClientProbePluginSpec) => Promise<void>;
+  /** Deploys client code that records `markerKey` when it runs, then reloads the plugin. */
+  redeploy: (pluginId: string, markerKey: string) => Promise<void>;
+  reload: (pluginId: string) => Promise<void>;
 }
 
 export async function withInstalledClientPlugins<T>(
@@ -83,18 +91,35 @@ export async function withInstalledClientPlugins<T>(
 ): Promise<T> {
   const client = await connectNewWorkspaceDaemonClient({ ownProjects: false });
   const previous = await client.getDaemonConfig();
-  const created: Array<{ id: string; cleanup: () => Promise<void> }> = [];
+  const created: Array<{
+    id: string;
+    writeClient: (markerKey: string) => Promise<void>;
+    cleanup: () => Promise<void>;
+  }> = [];
   const install = async (spec: ClientProbePluginSpec) => {
     const fixture = await createClientProbePlugin(spec);
-    created.push({ id: spec.id, cleanup: fixture.cleanup });
+    created.push({
+      id: spec.id,
+      writeClient: fixture.writeClient,
+      cleanup: fixture.cleanup,
+    });
     await client.installDirectoryPlugin(fixture.directory);
+  };
+  const reload = async (pluginId: string) => {
+    await client.reloadPlugin(pluginId);
+  };
+  const redeploy = async (pluginId: string, markerKey: string) => {
+    const plugin = created.find((item) => item.id === pluginId);
+    if (!plugin) throw new Error(`Plugin ${pluginId} is not installed by this fixture`);
+    await plugin.writeClient(markerKey);
+    await reload(pluginId);
   };
   try {
     await client.patchDaemonConfig({ pluginsEnabled: true });
     for (const spec of specs) {
       await install(spec);
     }
-    return await run({ install });
+    return await run({ install, redeploy, reload });
   } finally {
     for (const item of created.toReversed()) {
       await client.removePlugin(item.id).catch(() => undefined);

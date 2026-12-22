@@ -24,6 +24,7 @@ import { createPluginAgentActionContext, createPluginWorkspaceActionContext } fr
 import { createPluginClientStateSource } from "../client-state/source";
 import { buildPluginCommandCenterContributions } from "../command-center/contributions";
 import { pluginExecutionApprovals } from "../execution-approval";
+import { installApprovedCatalog } from "../execution-approval/fixtures";
 import { pluginRegistry } from "../registry";
 import { pluginWorkspaceLayoutSource } from "./index";
 
@@ -93,9 +94,7 @@ const REVIEW_PANELS = [
 let daemon: ReturnType<typeof createFakeDaemon>;
 
 function install(reviewPanels = REVIEW_PANELS): void {
-  pluginExecutionApprovals.setDecision(SERVER_ID, "review", "approved");
-  pluginExecutionApprovals.setDecision(SERVER_ID, "other", "approved");
-  pluginRegistry.installCatalog(
+  installApprovedCatalog(
     SERVER_ID,
     [bundle("review", reviewPanels), bundle("other", workspacePanel("board"))],
     { client: daemon.client, audio: { play: async () => 0 } },

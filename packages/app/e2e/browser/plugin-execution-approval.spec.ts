@@ -7,6 +7,7 @@ import { waitForSettledPosition } from "../support/helpers/sheet-layout";
 import { openPluginPage, openPluginPageActions } from "../support/helpers/plugin-gallery";
 import {
   allowPluginExecution,
+  approveClientPluginsInUi,
   cancelPluginExecutionBypassConfirm,
   confirmPluginExecutionBypass,
   declinePluginExecution,
@@ -132,6 +133,47 @@ test("prompts sequentially before evaluating stacked client plugins, holds layou
       await openPluginPageActions(page, BETA.name);
       await page.getByRole("menuitem", { name: "Block on this device", exact: true }).click();
       await expect(page.getByTestId("plugin-client-blocked-alert")).toBeVisible();
+    });
+  });
+});
+
+test("asks again when an approved plugin's client code changes, and not when it stays the same", async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const artifacts = await ensureArtifactsDir(REPO_ROOT);
+  const description = page.getByTestId("plugin-execution-approval-description");
+
+  await withInstalledClientPlugins([ALPHA], async ({ redeploy, reload }) => {
+    await gotoAppShell(page);
+    await expectPluginApprovalPrompt(page, { pluginId: ALPHA.id });
+    await expect(description).not.toContainText("changed since you allowed it");
+    // The built-in voice-transcript plugin has client code too, so the app asks about both.
+    await approveClientPluginsInUi(page, [ALPHA.id, "voice-transcript"]);
+    await expectExecutedPluginMarkers(page, [ALPHA.markerKey]);
+
+    await test.step("reloading unchanged code runs it without a prompt", async () => {
+      await reload(ALPHA.id);
+      await expectExecutedPluginMarkers(page, [ALPHA.markerKey, ALPHA.markerKey]);
+      await expect(pluginApprovalSheet(page)).toHaveCount(0);
+    });
+
+    await test.step("changed code waits for a new approval", async () => {
+      await redeploy(ALPHA.id, "alpha-v2");
+      await expectPluginApprovalPrompt(page, { pluginId: ALPHA.id });
+      await expect(description).toContainText("changed since you allowed it");
+      await expect(page.getByText(ALPHA.sidebarTitle, { exact: true })).toHaveCount(0);
+      expect(await getExecutedPluginMarkers(page)).toEqual([ALPHA.markerKey, ALPHA.markerKey]);
+      await page.screenshot({ path: path.join(artifacts, "plugin-approval-code-changed.png") });
+    });
+
+    await test.step("approving it runs it, now and after a page reload", async () => {
+      await allowPluginExecution(page);
+      await expectExecutedPluginMarkersContain(page, "alpha-v2");
+      await reloadKeepingPersistedState(page);
+      await expectExecutedPluginMarkers(page, ["alpha-v2"]);
+      await expect(pluginApprovalSheet(page)).toHaveCount(0);
     });
   });
 });

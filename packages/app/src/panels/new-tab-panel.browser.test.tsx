@@ -10,6 +10,7 @@ import { defaultHostAppearance } from "@/hosts/appearance";
 import { PaneFocusProvider, PaneProvider } from "@/panels/pane-context";
 import { ensurePanelsRegistered } from "@/panels/register-panels";
 import { pluginExecutionApprovals } from "@/plugins/execution-approval";
+import { installApprovedCatalog } from "@/plugins/execution-approval/fixtures";
 import { pluginRegistry } from "@/plugins/registry";
 import {
   getHostRuntimeStore,
@@ -233,8 +234,7 @@ describe("NewTabPanel spacing and plugin panel grouping", () => {
     document.body.appendChild(host);
     root = createRoot(host);
 
-    pluginExecutionApprovals.setDecision(SERVER_ID, "launcher-plugin", "approved");
-    pluginRegistry.installCatalog(
+    installApprovedCatalog(
       SERVER_ID,
       [
         {

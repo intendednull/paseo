@@ -6,13 +6,26 @@ import {
   type PluginExecutionApprovalStorage,
   type PluginExecutionDecision,
   type StoredPluginExecutionApprovals,
+  type StoredPluginExecutionDecision,
 } from "./storage";
 
-export interface PluginExecutionApprovalRequest {
+/** A plugin's client code as the app received it; `codeId` comes from `pluginCodeId`. */
+export interface PluginClientCode {
+  pluginId: string;
+  codeId: string;
+}
+
+/**
+ * Why the app asks: the device has no decision, it approved other code, or it approved the
+ * plugin before apps recorded which code that was.
+ */
+export type PluginExecutionPromptReason = "new" | "changed" | "unrecorded";
+
+export interface PluginExecutionApprovalRequest extends PluginClientCode {
   /** Monotonic ID so an answer for an older prompt can never answer a newer one. */
   id: number;
   serverId: string;
-  pluginId: string;
+  reason: PluginExecutionPromptReason;
 }
 
 export interface PluginExecutionApprovalQueueState {
@@ -40,12 +53,14 @@ function pluginKey(serverId: string, pluginId: string): string {
 /**
  * Owns per-host client plugin execution consent and the sequential review queue.
  *
- * Decisions persist across reloads and reconnects keyed by `(serverId, pluginId)`.
- * Unreviewed and unhydrated entries fail closed so no client bundle can execute
- * before explicit user approval.
+ * Decisions persist across reloads and reconnects keyed by `(serverId, pluginId)`. An approval
+ * covers only the code it was given for; a decline covers the plugin. Unreviewed, changed and
+ * unhydrated entries fail closed so no client bundle can execute before explicit user approval.
  */
 export class PluginExecutionApprovals {
-  private readonly decisions = new Map<string, Map<string, PluginExecutionDecision>>();
+  private readonly decisions = new Map<string, Map<string, StoredPluginExecutionDecision>>();
+  /** The code each host last sent, kept across transient disconnects. */
+  private readonly currentCode = new Map<string, Map<string, string>>();
   private readonly queue: PluginExecutionApprovalRequest[] = [];
   private readonly listeners = new Set<() => void>();
   private queueState: PluginExecutionApprovalQueueState = IDLE_QUEUE_STATE;
@@ -55,7 +70,7 @@ export class PluginExecutionApprovals {
   private bypass = false;
   private loadPromise: Promise<void> | null = null;
   /** Local edits recorded before storage hydration finishes win over older stored entries. */
-  private readonly preHydrationOverrides = new Map<string, PluginExecutionDecision | null>();
+  private readonly preHydrationOverrides = new Map<string, StoredPluginExecutionDecision | null>();
   private readonly preHydrationClearedHosts = new Set<string>();
   private preHydrationBypass: boolean | null = null;
   private persistChain: Promise<void> = Promise.resolve();
@@ -145,8 +160,21 @@ export class PluginExecutionApprovals {
     });
   }
 
+  /**
+   * The decision that applies to the code the host last sent. Changed code has none. While the
+   * code is unknown (e.g. offline), an approval still shows so it can be revoked.
+   */
   getDecision(serverId: string, pluginId: string): PluginExecutionDecision | null {
-    return this.decisions.get(serverId)?.get(pluginId) ?? null;
+    const stored = this.decisions.get(serverId)?.get(pluginId);
+    if (stored === undefined) return null;
+    if (stored === "declined") return "declined";
+    const codeId = this.getCurrentCodeId(serverId, pluginId);
+    return codeId === null || this.isCodeApproved(serverId, pluginId, codeId) ? "approved" : null;
+  }
+
+  /** The code the host last sent for this plugin, or `null` when the app has not received any. */
+  getCurrentCodeId(serverId: string, pluginId: string): string | null {
+    return this.currentCode.get(serverId)?.get(pluginId) ?? null;
   }
 
   getEffectiveDecision(serverId: string, pluginId: string): PluginExecutionDecision | null {
@@ -158,7 +186,8 @@ export class PluginExecutionApprovals {
     return hostMap ? [...hostMap.keys()] : [];
   }
 
-  isApproved(serverId: string, pluginId: string): boolean {
+  /** Whether this exact code may run. `codeId` must come from the bundle about to be evaluated. */
+  isApproved(serverId: string, pluginId: string, codeId: string): boolean {
     if (!this.hydrated) {
       if (this.preHydrationBypass === true) {
         return true;
@@ -166,36 +195,54 @@ export class PluginExecutionApprovals {
       if (!this.preHydrationOverrides.has(pluginKey(serverId, pluginId))) {
         return false;
       }
-      return this.getDecision(serverId, pluginId) === "approved";
+      return this.isCodeApproved(serverId, pluginId, codeId);
     }
     if (this.bypass) {
       return true;
     }
-    return this.getDecision(serverId, pluginId) === "approved";
+    return this.isCodeApproved(serverId, pluginId, codeId);
   }
 
   /**
    * Aligns queued prompts for `serverId` with the host's current compatible client plugins.
-   * Plugins no longer present are pruned; unreviewed plugins are enqueued in arrival order.
+   * Prompts for code the host no longer serves are dropped or replaced in place under a new ID;
+   * plugins whose code has no decision are enqueued in arrival order.
    */
-  reconcileHostPlugins(serverId: string, pluginIds: readonly string[]): void {
+  reconcileHostPlugins(serverId: string, plugins: readonly PluginClientCode[]): void {
+    const previous = this.currentCode.get(serverId);
+    const current = new Map(plugins.map(({ pluginId, codeId }) => [pluginId, codeId]));
+    this.currentCode.set(serverId, current);
+    const codeChanged =
+      (previous?.size ?? 0) !== current.size ||
+      plugins.some(({ pluginId, codeId }) => previous?.get(pluginId) !== codeId);
     if (!this.hydrated) return;
     if (this.bypass) {
-      if (this.pruneQueue((item) => item.serverId === serverId)) {
+      if (this.pruneQueue((item) => item.serverId === serverId) || codeChanged) {
         this.publish();
       }
       return;
     }
-    const activeIds = new Set(pluginIds);
-    let changed = this.pruneQueue(
-      (item) => item.serverId === serverId && !activeIds.has(item.pluginId),
+    const removedPending = this.pruneQueue(
+      (item) =>
+        item.serverId === serverId &&
+        (!current.has(item.pluginId) || this.getDecision(serverId, item.pluginId) !== null),
     );
-    for (const pluginId of pluginIds) {
+    let changed = codeChanged || removedPending;
+    for (const { pluginId, codeId } of plugins) {
       if (this.getDecision(serverId, pluginId) !== null) continue;
-      if (this.queue.some((item) => item.serverId === serverId && item.pluginId === pluginId)) {
-        continue;
-      }
-      this.queue.push({ id: this.nextRequestId++, serverId, pluginId });
+      const index = this.queue.findIndex(
+        (item) => item.serverId === serverId && item.pluginId === pluginId,
+      );
+      if (index !== -1 && this.queue[index]!.codeId === codeId) continue;
+      const request: PluginExecutionApprovalRequest = {
+        id: this.nextRequestId++,
+        serverId,
+        pluginId,
+        codeId,
+        reason: this.promptReason(serverId, pluginId),
+      };
+      if (index === -1) this.queue.push(request);
+      else this.queue[index] = request;
       changed = true;
     }
     if (changed) {
@@ -213,7 +260,11 @@ export class PluginExecutionApprovals {
     } else {
       this.completedInBatch = 0;
     }
-    this.recordDecision(current.serverId, current.pluginId, decision);
+    this.recordDecision(
+      current.serverId,
+      current.pluginId,
+      decision === "approved" ? { approvedCodeId: current.codeId } : "declined",
+    );
     this.schedulePersist();
     this.publish();
   }
@@ -233,14 +284,39 @@ export class PluginExecutionApprovals {
     this.publish();
   }
 
-  /** Directly records a user decision (e.g. Allow or Block from Settings -> Plugins). */
-  setDecision(serverId: string, pluginId: string, decision: PluginExecutionDecision): void {
-    const previous = this.getDecision(serverId, pluginId);
+  /**
+   * Allows a plugin from Settings or its screen. `codeId` is the code the user was looking at, so
+   * code that arrived since is asked about separately. Without a code there is nothing to approve
+   * yet: the block is lifted and the app asks when the code arrives. Returns whether the plugin's
+   * code is approved now.
+   */
+  allow(serverId: string, pluginId: string, codeId: string | null): boolean {
+    if (codeId === null) {
+      if (this.decisions.get(serverId)?.get(pluginId) === "declined") {
+        this.removeDecision(serverId, pluginId);
+        this.schedulePersist();
+        this.publish();
+      }
+      return false;
+    }
+    const removedPending = this.pruneQueue(
+      (item) => item.serverId === serverId && item.pluginId === pluginId && item.codeId === codeId,
+    );
+    if (!this.isCodeApproved(serverId, pluginId, codeId) || removedPending) {
+      this.recordDecision(serverId, pluginId, { approvedCodeId: codeId });
+      this.schedulePersist();
+      this.publish();
+    }
+    return this.getDecision(serverId, pluginId) === "approved";
+  }
+
+  /** Blocks a plugin from Settings, whatever its code. */
+  block(serverId: string, pluginId: string): void {
     const removedPending = this.pruneQueue(
       (item) => item.serverId === serverId && item.pluginId === pluginId,
     );
-    if (previous === decision && !removedPending) return;
-    this.recordDecision(serverId, pluginId, decision);
+    if (this.decisions.get(serverId)?.get(pluginId) === "declined" && !removedPending) return;
+    this.recordDecision(serverId, pluginId, "declined");
     this.schedulePersist();
     this.publish();
   }
@@ -283,12 +359,15 @@ export class PluginExecutionApprovals {
 
   /** Drops transient queued prompts for a disconnected or unmounted host without forgetting trust. */
   clearHostPending(serverId: string): void {
-    if (!this.pruneQueue((item) => item.serverId === serverId)) return;
+    const hadCode = this.currentCode.delete(serverId);
+    const removedPending = this.pruneQueue((item) => item.serverId === serverId);
+    if (!hadCode && !removedPending) return;
     this.publish();
   }
 
   /** Clears all persisted decisions and pending prompts for a removed or re-keyed host. */
   clearHost(serverId: string): void {
+    this.currentCode.delete(serverId);
     if (!this.hydrated) {
       this.preHydrationClearedHosts.add(serverId);
       for (const key of this.preHydrationOverrides.keys()) {
@@ -343,10 +422,21 @@ export class PluginExecutionApprovals {
     this.publish();
   }
 
+  private isCodeApproved(serverId: string, pluginId: string, codeId: string): boolean {
+    const stored = this.decisions.get(serverId)?.get(pluginId);
+    return typeof stored === "object" && stored.approvedCodeId === codeId;
+  }
+
+  private promptReason(serverId: string, pluginId: string): PluginExecutionPromptReason {
+    const stored = this.decisions.get(serverId)?.get(pluginId);
+    if (stored === undefined) return "new";
+    return typeof stored === "object" ? "changed" : "unrecorded";
+  }
+
   private recordDecision(
     serverId: string,
     pluginId: string,
-    decision: PluginExecutionDecision,
+    decision: StoredPluginExecutionDecision,
   ): void {
     if (!this.hydrated) {
       this.preHydrationOverrides.set(pluginKey(serverId, pluginId), decision);
@@ -357,7 +447,7 @@ export class PluginExecutionApprovals {
   private writeDecisionToMap(
     serverId: string,
     pluginId: string,
-    decision: PluginExecutionDecision,
+    decision: StoredPluginExecutionDecision,
   ): void {
     let hostMap = this.decisions.get(serverId);
     if (!hostMap) {
@@ -397,7 +487,7 @@ export class PluginExecutionApprovals {
     const serialized: StoredPluginExecutionApprovals = {};
     for (const [serverId, hostMap] of this.decisions) {
       if (hostMap.size === 0) continue;
-      const entries: Record<string, PluginExecutionDecision> = {};
+      const entries: Record<string, StoredPluginExecutionDecision> = {};
       for (const [pluginId, decision] of hostMap) {
         entries[pluginId] = decision;
       }

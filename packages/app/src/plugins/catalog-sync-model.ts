@@ -2,6 +2,7 @@ import { CancelledError } from "@tanstack/react-query";
 import type { AudioEngine } from "@/audio";
 import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import { fetchProvidersSnapshot } from "@/data/providers-snapshot";
+import { pluginCodeId } from "./execution-approval/code-id";
 import type { PluginExecutionApprovals } from "./execution-approval/store";
 import type { PluginRegistry } from "./registry";
 import type { ServerChannel } from "./server-channel";
@@ -94,12 +95,12 @@ export function syncPluginCatalog({
     applying = true;
     try {
       if (approvals) {
-        const promptableIds = latestCatalog
+        const promptable = latestCatalog
           .filter(
             (entry) => Boolean(entry.clientBundle) && (registry.isCompatible?.(entry) ?? true),
           )
-          .map((entry) => entry.id);
-        approvals.reconcileHostPlugins(serverId, promptableIds);
+          .map((entry) => ({ pluginId: entry.id, codeId: pluginCodeId(entry.clientBundle) }));
+        approvals.reconcileHostPlugins(serverId, promptable);
       }
       registry.installCatalog(serverId, latestCatalog, { ...installationOptions, replacePluginId });
     } finally {

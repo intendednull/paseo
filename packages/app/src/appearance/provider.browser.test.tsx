@@ -8,6 +8,7 @@ import type { PluginThemeContribution } from "@getpaseo/plugin";
 import { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import { APP_SETTINGS_KEY, useAppSettings } from "@/hooks/use-settings";
 import { pluginExecutionApprovals } from "@/plugins/execution-approval";
+import { installApprovedCatalog } from "@/plugins/execution-approval/fixtures";
 import { pluginRegistry } from "@/plugins/registry";
 import { getHostRuntimeStore } from "@/runtime/host-runtime";
 import { useSessionStore } from "@/stores/session-store";
@@ -58,8 +59,7 @@ function createFakeClient(): DaemonClient {
 
 function installThemePlugin(serverId: string, contribution: PluginThemeContribution): void {
   const client = createFakeClient();
-  pluginExecutionApprovals.setDecision(serverId, "catppuccin", "approved");
-  pluginRegistry.installCatalog(
+  installApprovedCatalog(
     serverId,
     [
       {

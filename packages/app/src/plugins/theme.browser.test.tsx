@@ -19,7 +19,7 @@ import {
 } from "@/runtime/host-runtime";
 import { DEFAULT_CONTENT_MAX_WIDTH } from "@/styles/theme";
 import { seedSessionHosts } from "@/test/seed-session";
-import { pluginExecutionApprovals } from "./execution-approval";
+import { installApprovedCatalog } from "./execution-approval/fixtures";
 import { pluginRegistry } from "./registry";
 import { PluginSurfaceScreenView } from "./surface-screen";
 
@@ -91,8 +91,7 @@ describe("plugin theme.fontSize", () => {
     seedSessionHosts([SERVER_ID]);
     const client = createFakeClient();
     setHostRuntimeClient(SERVER_ID, client);
-    pluginExecutionApprovals.setDecision(SERVER_ID, PLUGIN_ID, "approved");
-    pluginRegistry.installCatalog(
+    installApprovedCatalog(
       SERVER_ID,
       [
         {

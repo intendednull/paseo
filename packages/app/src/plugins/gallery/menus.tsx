@@ -56,6 +56,7 @@ import { useHostFeature } from "@/runtime/host-features";
 import { useHostRuntimeClient } from "@/runtime/host-runtime";
 import {
   pluginExecutionApprovals,
+  usePluginCurrentCodeId,
   usePluginExecutionDecision,
   type PluginExecutionDecision,
 } from "@/plugins/execution-approval";
@@ -385,16 +386,23 @@ function usePluginClientExecutionToggle(serverId: string, plugin?: PluginListIte
   const { t } = useTranslation();
   const toast = useToast();
   const decision = usePluginExecutionDecision(serverId, plugin?.id ?? "");
+  const codeId = usePluginCurrentCodeId(serverId, plugin?.id ?? "");
   const toggle = useCallback(() => {
     if (!plugin || decision === null) return;
-    const nextDecision: PluginExecutionDecision = decision === "approved" ? "declined" : "approved";
-    pluginExecutionApprovals.setDecision(serverId, plugin.id, nextDecision);
-    const toastKey =
-      nextDecision === "approved"
-        ? "settings.plugins.clientExecution.allowedToast"
-        : "settings.plugins.clientExecution.blockedToast";
-    toast.show(t(toastKey, { name: pluginDisplayName(plugin) }), { variant: "success" });
-  }, [decision, plugin, serverId, t, toast]);
+    const name = pluginDisplayName(plugin);
+    if (decision === "approved") {
+      pluginExecutionApprovals.block(serverId, plugin.id);
+      toast.show(t("settings.plugins.clientExecution.blockedToast", { name }), {
+        variant: "success",
+      });
+      return;
+    }
+    const allowed = pluginExecutionApprovals.allow(serverId, plugin.id, codeId);
+    const toastKey = allowed
+      ? "settings.plugins.clientExecution.allowedToast"
+      : "settings.plugins.clientExecution.askLaterToast";
+    toast.show(t(toastKey, { name }), { variant: allowed ? "success" : "default" });
+  }, [codeId, decision, plugin, serverId, t, toast]);
   return { decision, toggle };
 }
 

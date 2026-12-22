@@ -1,6 +1,7 @@
 import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { pluginExecutionApprovals } from "@/plugins/execution-approval";
+import { installApprovedCatalog } from "@/plugins/execution-approval/fixtures";
 import { pluginRegistry } from "@/plugins/registry";
 import type { NewTabSelection } from "@/workspace-tabs/new-tab";
 import { buildPluginWorkspaceTabLaunchItems } from "./index";
@@ -16,8 +17,7 @@ const fakeDaemon = {
 
 describe("buildPluginWorkspaceTabLaunchItems", () => {
   beforeEach(() => {
-    pluginExecutionApprovals.setDecision(SERVER_ID, "launcher-plugin", "approved");
-    pluginRegistry.installCatalog(
+    installApprovedCatalog(
       SERVER_ID,
       [
         {

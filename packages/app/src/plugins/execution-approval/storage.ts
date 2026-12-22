@@ -7,9 +7,20 @@ export const PLUGIN_EXECUTION_BYPASS_STORAGE_KEY = "@paseo:plugin-execution-appr
 export const PluginExecutionDecisionSchema = z.enum(["approved", "declined"]);
 export type PluginExecutionDecision = z.infer<typeof PluginExecutionDecisionSchema>;
 
+/**
+ * What a device remembers about a plugin. A decline covers the plugin whatever its code. An
+ * approval covers one version of its code; a bare "approved" was saved before apps recorded the
+ * code, so it covers none.
+ */
+const StoredPluginExecutionDecisionSchema = z.union([
+  PluginExecutionDecisionSchema,
+  z.object({ approvedCodeId: z.string().min(1) }),
+]);
+export type StoredPluginExecutionDecision = z.infer<typeof StoredPluginExecutionDecisionSchema>;
+
 const StoredPluginExecutionApprovalsSchema = z.record(
   z.string().min(1),
-  z.record(z.string().min(1), PluginExecutionDecisionSchema),
+  z.record(z.string().min(1), StoredPluginExecutionDecisionSchema),
 );
 const StoredPluginExecutionBypassSchema = z.boolean();
 

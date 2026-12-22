@@ -100,6 +100,11 @@ plugin before compiling and starting from disk. A failed reload stays failed; Pa
 the old code. Use `enable`, `disable`, and `remove` to manage one plugin. Removing a directory source
 never deletes it. The global `pluginsEnabled` switch remains available.
 
+Each app asks before it runs a plugin's client code, and the approval covers only that code: a
+reload whose compiled client bundle changed asks again on every device, and the plugin's client
+contributions stay out until the user allows it. The app identifies code by hashing the bundle it
+received. `clientBundleHash` is the host's claim and only a cache key; never approve against it.
+
 ## Client translations
 
 Plugin runtime translations follow the connected app, so never send a daemon locale through RPCs or add plugin resources to the app catalog. The installation owns the translation engine; native portal bridges must carry it alongside RPC and client-state contexts. Keep host label resolution at presentation time so language changes preserve the installation lifetime.

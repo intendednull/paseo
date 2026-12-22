@@ -21,7 +21,7 @@ import { APP_SETTINGS_KEY, DEFAULT_CLIENT_SETTINGS } from "@/hooks/use-settings"
 import { i18n } from "@/i18n/i18next";
 import { getTopOverlayLayer, hasActiveOverlay } from "@/keyboard";
 import { MobilePanelsProvider } from "@/mobile-panels/provider";
-import { pluginExecutionApprovals } from "@/plugins/execution-approval";
+import { installApprovedCatalog } from "@/plugins/execution-approval/fixtures";
 import { pluginRegistry } from "@/plugins/registry";
 import { defaultSidebarViewSelectionStore } from "@/plugins/sidebar-view/selection";
 import {
@@ -217,8 +217,7 @@ function installUsageHost(options: {
     },
   }));
   if (options.withHeaderPlugin) {
-    pluginExecutionApprovals.setDecision(USAGE_HOST_ID, "usage-test-plugin", "approved");
-    pluginRegistry.installCatalog(
+    installApprovedCatalog(
       USAGE_HOST_ID,
       [
         {
@@ -389,8 +388,7 @@ function installPluginSidebarView() {
     ) => void;
   };
   controller.updateSnapshot({ client, connectionStatus: "online" });
-  pluginExecutionApprovals.setDecision(PLUGIN_HOST_ID, PLUGIN_ID, "approved");
-  pluginRegistry.installCatalog(
+  installApprovedCatalog(
     PLUGIN_HOST_ID,
     [
       {

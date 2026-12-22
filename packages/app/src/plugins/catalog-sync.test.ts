@@ -7,6 +7,7 @@ import { createPluginAudioOutput } from "./audio-output";
 import { startPluginCatalogSync } from "./catalog-sync";
 import { createPluginClientRuntime } from "./client-runtime";
 import { getPluginClientApi } from "./client-state/api";
+import { pluginCodeId } from "./execution-approval/code-id";
 import { PluginExecutionApprovals } from "./execution-approval/store";
 import { createPluginHosts } from "./hosts";
 import { PluginRegistry } from "./registry";
@@ -15,10 +16,27 @@ type Catalog = Awaited<ReturnType<DaemonClient["getPluginCatalog"]>>;
 type Observation = ReturnType<DaemonClient["observeEvents"]>;
 type Observer = Parameters<Observation["subscribe"]>[0];
 
+/** Saved decisions; an approval covers the probe code the host serves for that plugin. */
+function storedDecisions(initial: Record<string, Record<string, "approved" | "declined">>) {
+  return Object.fromEntries(
+    Object.entries(initial).map(([serverId, decisions]) => [
+      serverId,
+      Object.fromEntries(
+        Object.entries(decisions).map(([id, decision]) => [
+          id,
+          decision === "approved"
+            ? { approvedCodeId: pluginCodeId(probeCatalog(id)[0]!.clientBundle) }
+            : decision,
+        ]),
+      ),
+    ]),
+  );
+}
+
 function memoryStorage(initial?: Record<string, Record<string, "approved" | "declined">>) {
   const values = new Map<string, string>();
   if (initial) {
-    values.set("@paseo:plugin-execution-approvals", JSON.stringify(initial));
+    values.set("@paseo:plugin-execution-approvals", JSON.stringify(storedDecisions(initial)));
   }
   return {
     async getItem(key: string) {
@@ -250,7 +268,7 @@ function createHarness(initialApprovals?: Record<string, Record<string, "approve
   const registry = new PluginRegistry({
     localeSource: { getLocale: () => "en", subscribe: () => () => {} },
     version: appPackage.version,
-    isExecutionApproved: (serverId, pluginId) => approvals.isApproved(serverId, pluginId),
+    isExecutionApproved: (...args) => approvals.isApproved(...args),
     createRuntime(installation) {
       evaluations += 1;
       return {
@@ -545,7 +563,7 @@ it("enforces local approval revocation immediately while client is null", async 
   h.hosts.setHost("host-a", { client: null, connected: false });
   expect(h.registry.getSnapshot()).toHaveLength(1);
 
-  h.approvals.setDecision("host-a", "alpha", "declined");
+  h.approvals.block("host-a", "alpha");
   expect(h.registry.getSnapshot()).toEqual([]);
   expect(h.removedHosts).toEqual([]);
 });
@@ -659,7 +677,7 @@ it("forwards plugin playAudio through late-bound audio output across engine swap
   const customRegistry = new PluginRegistry({
     localeSource: { getLocale: () => "en", subscribe: () => () => {} },
     version: appPackage.version,
-    isExecutionApproved: (serverId, pluginId) => h.approvals.isApproved(serverId, pluginId),
+    isExecutionApproved: (...args) => h.approvals.isApproved(...args),
     createRuntime(installation, audio) {
       const runtime = createPluginClientRuntime(installation, audio);
       capturedPlayAudio = runtime.playAudio;

@@ -13,6 +13,7 @@ import { PaneFocusProvider, PaneProvider, type PaneContextValue } from "@/panels
 import { CoreRegistriesProvider } from "@/core-actions/testing";
 import { registerPanel } from "@/panels/panel-registry";
 import { pluginExecutionApprovals } from "@/plugins/execution-approval";
+import { installApprovedCatalog } from "@/plugins/execution-approval/fixtures";
 import { pluginRegistry } from "@/plugins/registry";
 import { pluginPanelRegistration } from "@/plugins/workspace-panels/panel";
 import {
@@ -341,8 +342,7 @@ function buildBundle(versionLabel: string): string {
 }
 
 function installTestPlugin(client: DaemonClient, versionLabel = "v1") {
-  pluginExecutionApprovals.setDecision(SERVER_ID, PLUGIN_ID, "approved");
-  pluginRegistry.installCatalog(
+  installApprovedCatalog(
     SERVER_ID,
     [
       {

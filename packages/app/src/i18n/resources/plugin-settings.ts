@@ -28,6 +28,10 @@ export const pluginSettings = {
       promptTitle: "السماح للإضافة بالعمل في هذا التطبيق؟",
       promptDescription:
         "تشغّل هذه الإضافة تعليمات برمجية غير معزولة داخل Paseo ويمكنها الوصول إلى المضيفين المتصلين. اسمح فقط بالإضافات التي تثق بها.",
+      promptChangedDescription:
+        "تغيّرت التعليمات البرمجية لهذه الإضافة منذ أن سمحت بها. تعمل دون عزل داخل Paseo ويمكنها الوصول إلى المضيفين المتصلين. اسمح بها فقط إذا كنت تتوقع هذا التغيير.",
+      promptUnrecordedDescription:
+        "سمحت بهذه الإضافة قبل أن يسجّل Paseo التعليمات البرمجية التي سمحت بها، لذلك يسألك مرة أخرى. تعمل الإضافة دون عزل داخل Paseo ويمكنها الوصول إلى المضيفين المتصلين.",
       pluginLabel: "الإضافة",
       hostLabel: "المضيف",
       queueProgress: "{{step}} من {{total}}",
@@ -41,6 +45,7 @@ export const pluginSettings = {
       blockAction: "الحظر على هذا الجهاز",
       allowedToast: "تم السماح لـ {{name}} على هذا الجهاز",
       blockedToast: "تم حظر {{name}} على هذا الجهاز",
+      askLaterToast: "سيسألك Paseo عن {{name}} عند وصول تعليماتها البرمجية الحالية",
     },
     trustedTitle: "الإضافات تعليمات برمجية موثوقة",
     trustedDescription:
@@ -111,6 +116,10 @@ export const pluginSettings = {
       promptTitle: "¿Permitir este plugin en la app?",
       promptDescription:
         "Este plugin ejecuta código sin aislamiento en Paseo y puede acceder a tus hosts conectados. Permite solo plugins de confianza.",
+      promptChangedDescription:
+        "El código de este plugin cambió desde que lo permitiste. Se ejecuta sin aislamiento en Paseo y puede acceder a tus hosts conectados. Permítelo solo si esperabas el cambio.",
+      promptUnrecordedDescription:
+        "Permitiste este plugin antes de que Paseo registrara qué código permitías, así que lo pregunta una vez más. El plugin ejecuta código sin aislamiento en Paseo y puede acceder a tus hosts conectados.",
       pluginLabel: "Plugin",
       hostLabel: "Host",
       queueProgress: "{{step}} de {{total}}",
@@ -125,6 +134,7 @@ export const pluginSettings = {
       blockAction: "Bloquear en este dispositivo",
       allowedToast: "{{name}} permitido en este dispositivo",
       blockedToast: "{{name}} bloqueado en este dispositivo",
+      askLaterToast: "Paseo preguntará por {{name}} cuando llegue su código actual",
     },
     trustedTitle: "Los plugins son código de confianza",
     trustedDescription:
@@ -200,6 +210,10 @@ export const pluginSettings = {
       promptTitle: "Autoriser ce plugin dans l’app ?",
       promptDescription:
         "Ce plugin exécute du code sans isolation dans Paseo et peut atteindre vos hôtes connectés. N’autorisez que les plugins fiables.",
+      promptChangedDescription:
+        "Le code de ce plugin a changé depuis que vous l’avez autorisé. Il s’exécute sans isolation dans Paseo et peut atteindre vos hôtes connectés. Ne l’autorisez que si vous attendiez ce changement.",
+      promptUnrecordedDescription:
+        "Vous avez autorisé ce plugin avant que Paseo n’enregistre le code autorisé ; il vous le demande donc une fois de plus. Le plugin exécute du code sans isolation dans Paseo et peut atteindre vos hôtes connectés.",
       pluginLabel: "Plugin",
       hostLabel: "Hôte",
       queueProgress: "{{step}} sur {{total}}",
@@ -214,6 +228,7 @@ export const pluginSettings = {
       blockAction: "Bloquer sur cet appareil",
       allowedToast: "{{name}} autorisé sur cet appareil",
       blockedToast: "{{name}} bloqué sur cet appareil",
+      askLaterToast: "Paseo vous interrogera sur {{name}} à la réception de son code actuel",
     },
     trustedTitle: "Les plugins sont du code de confiance",
     trustedDescription:
@@ -284,6 +299,10 @@ export const pluginSettings = {
       promptTitle: "このアプリでプラグインを許可しますか？",
       promptDescription:
         "このプラグインは Paseo 内で分離されずにコードを実行し、接続中のホストにアクセスできます。信頼できるプラグインのみ許可してください。",
+      promptChangedDescription:
+        "このプラグインのコードは、許可した後に変更されました。Paseo 内で分離されずに実行され、接続中のホストにアクセスできます。想定していた変更の場合のみ許可してください。",
+      promptUnrecordedDescription:
+        "このプラグインは、許可したコードを Paseo が記録するようになる前に許可されたため、もう一度確認します。プラグインは Paseo 内で分離されずにコードを実行し、接続中のホストにアクセスできます。",
       pluginLabel: "プラグイン",
       hostLabel: "ホスト",
       queueProgress: "{{step}} / {{total}}",
@@ -298,6 +317,7 @@ export const pluginSettings = {
       blockAction: "このデバイスでブロック",
       allowedToast: "このデバイスで {{name}} を許可しました",
       blockedToast: "このデバイスで {{name}} をブロックしました",
+      askLaterToast: "{{name}} の現在のコードを受信したら、Paseo が確認します",
     },
     trustedTitle: "プラグインは信頼済みコードです",
     trustedDescription:
@@ -368,6 +388,10 @@ export const pluginSettings = {
       promptTitle: "이 앱에서 플러그인 실행을 허용할까요?",
       promptDescription:
         "이 플러그인은 Paseo 내에서 격리 없이 코드를 실행하며 연결된 호스트에 접근할 수 있습니다. 신뢰하는 플러그인만 허용하세요.",
+      promptChangedDescription:
+        "허용한 이후 이 플러그인의 코드가 변경되었습니다. Paseo 내에서 격리 없이 실행되며 연결된 호스트에 접근할 수 있습니다. 예상한 변경인 경우에만 허용하세요.",
+      promptUnrecordedDescription:
+        "Paseo가 허용된 코드를 기록하기 전에 이 플러그인을 허용했으므로 한 번 더 확인합니다. 이 플러그인은 Paseo 내에서 격리 없이 코드를 실행하며 연결된 호스트에 접근할 수 있습니다.",
       pluginLabel: "플러그인",
       hostLabel: "호스트",
       queueProgress: "{{step}} / {{total}}",
@@ -382,6 +406,7 @@ export const pluginSettings = {
       blockAction: "이 기기에서 차단",
       allowedToast: "이 기기에서 {{name}} 실행을 허용했습니다",
       blockedToast: "이 기기에서 {{name}} 실행을 차단했습니다",
+      askLaterToast: "{{name}}의 현재 코드를 받으면 Paseo가 확인을 요청합니다",
     },
     trustedTitle: "플러그인은 신뢰하는 코드입니다",
     trustedDescription: "호스트와 앱 안에서 격리 없이 실행됩니다. 신뢰하는 코드만 설치하세요.",
@@ -451,6 +476,10 @@ export const pluginSettings = {
       promptTitle: "Permitir plugin neste app?",
       promptDescription:
         "Este plugin executa código sem isolamento no Paseo e pode acessar seus hosts conectados. Permita apenas plugins confiáveis.",
+      promptChangedDescription:
+        "O código deste plugin mudou desde que você o permitiu. Ele é executado sem isolamento no Paseo e pode acessar seus hosts conectados. Permita apenas se você esperava a mudança.",
+      promptUnrecordedDescription:
+        "Você permitiu este plugin antes de o Paseo registrar qual código foi permitido, por isso ele pergunta mais uma vez. O plugin executa código sem isolamento no Paseo e pode acessar seus hosts conectados.",
       pluginLabel: "Plugin",
       hostLabel: "Host",
       queueProgress: "{{step}} de {{total}}",
@@ -464,6 +493,7 @@ export const pluginSettings = {
       blockAction: "Bloquear neste dispositivo",
       allowedToast: "{{name}} permitido neste dispositivo",
       blockedToast: "{{name}} bloqueado neste dispositivo",
+      askLaterToast: "O Paseo perguntará sobre {{name}} quando o código atual chegar",
     },
     trustedTitle: "Plugins são código confiável",
     trustedDescription:
@@ -539,6 +569,10 @@ export const pluginSettings = {
       promptTitle: "Разрешить плагин в этом приложении?",
       promptDescription:
         "Этот плагин выполняет код в Paseo без изоляции и может обращаться к подключённым хостам. Разрешайте только доверенные плагины.",
+      promptChangedDescription:
+        "Код этого плагина изменился с тех пор, как вы его разрешили. Он выполняется в Paseo без изоляции и может обращаться к подключённым хостам. Разрешайте, только если вы ожидали это изменение.",
+      promptUnrecordedDescription:
+        "Вы разрешили этот плагин до того, как Paseo начал запоминать разрешённый код, поэтому он спрашивает ещё раз. Плагин выполняет код в Paseo без изоляции и может обращаться к подключённым хостам.",
       pluginLabel: "Плагин",
       hostLabel: "Хост",
       queueProgress: "{{step}} из {{total}}",
@@ -553,6 +587,7 @@ export const pluginSettings = {
       blockAction: "Заблокировать на этом устройстве",
       allowedToast: "{{name}} разрешён на этом устройстве",
       blockedToast: "{{name}} заблокирован на этом устройстве",
+      askLaterToast: "Paseo спросит о {{name}}, когда получит его текущий код",
     },
     trustedTitle: "Плагины — доверенный код",
     trustedDescription:
@@ -628,6 +663,10 @@ export const pluginSettings = {
       promptTitle: "允许在此应用中运行此插件？",
       promptDescription:
         "此插件会在 Paseo 中以无隔离方式运行代码，并可访问你已连接的主机。仅允许你信任的插件。",
+      promptChangedDescription:
+        "自你允许此插件以来，它的代码已更改。它会在 Paseo 中以无隔离方式运行，并可访问你已连接的主机。仅在你预期此更改时才允许。",
+      promptUnrecordedDescription:
+        "你允许此插件时，Paseo 尚未记录所允许的代码，因此需要再次询问。此插件会在 Paseo 中以无隔离方式运行代码，并可访问你已连接的主机。",
       pluginLabel: "插件",
       hostLabel: "主机",
       queueProgress: "{{step}} / {{total}}",
@@ -641,6 +680,7 @@ export const pluginSettings = {
       blockAction: "在此设备上阻止",
       allowedToast: "已在此设备上允许 {{name}}",
       blockedToast: "已在此设备上阻止 {{name}}",
+      askLaterToast: "收到 {{name}} 的当前代码后，Paseo 会询问你",
     },
     trustedTitle: "插件是受信任的代码",
     trustedDescription: "它们会在此主机和应用内运行，且没有隔离。请仅安装你信任的代码。",

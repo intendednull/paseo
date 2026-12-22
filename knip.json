@@ -57,7 +57,13 @@
       "project": ["src/**/*.{ts,tsx}", "scripts/**/*.mjs", "tests/**/*.{ts,tsx}"]
     },
     "packages/relay": {
-      "entry": ["src/index.ts", "src/e2ee.ts", "src/cloudflare-adapter.ts", "src/**/*.test.ts"],
+      "entry": [
+        "src/index.ts",
+        "src/e2ee.ts",
+        "src/sha256.ts",
+        "src/cloudflare-adapter.ts",
+        "src/**/*.test.ts"
+      ],
       "project": ["src/**/*.ts"]
     },
     "packages/website": {

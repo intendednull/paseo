@@ -15,7 +15,7 @@ import {
   type HostRuntimeSnapshot,
 } from "@/runtime/host-runtime";
 import type { HostProfile } from "@/types/host-connection";
-import { pluginExecutionApprovals } from "../execution-approval";
+import { installApprovedCatalog } from "../execution-approval/fixtures";
 import { pluginRegistry } from "../registry";
 import { SidebarViewSlot } from "./index";
 import { defaultSidebarViewSelectionStore } from "./selection";
@@ -144,9 +144,8 @@ describe("SidebarViewSlot cold-start skeleton", () => {
     // Install the plugin view and mark the catalog ready.
     const client = createFakeClient();
     setHostRuntimeSnapshot(HOST_ID, { client, connectionStatus: "online" });
-    pluginExecutionApprovals.setDecision(HOST_ID, PLUGIN_ID, "approved");
     await act(async () => {
-      pluginRegistry.installCatalog(
+      installApprovedCatalog(
         HOST_ID,
         [
           {
@@ -297,8 +296,7 @@ describe("SidebarViewSlot bottom inset", () => {
     seedConfiguredHosts([HOST_ID]);
     const client = createFakeClient();
     setHostRuntimeSnapshot(HOST_ID, { client, connectionStatus: "online" });
-    pluginExecutionApprovals.setDecision(HOST_ID, PLUGIN_ID, "approved");
-    pluginRegistry.installCatalog(
+    installApprovedCatalog(
       HOST_ID,
       [
         {

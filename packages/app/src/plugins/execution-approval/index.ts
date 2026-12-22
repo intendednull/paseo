@@ -5,14 +5,17 @@ import {
   PluginExecutionApprovals,
   type PluginExecutionApprovalQueueState,
   type PluginExecutionApprovalRequest,
+  type PluginExecutionPromptReason,
 } from "./store";
 
 export type {
   PluginExecutionApprovalQueueState,
   PluginExecutionApprovalRequest,
   PluginExecutionDecision,
+  PluginExecutionPromptReason,
 };
 export { PluginExecutionApprovals };
+export { pluginCodeId } from "./code-id";
 
 export const pluginExecutionApprovals = new PluginExecutionApprovals(AsyncStorage);
 
@@ -61,6 +64,18 @@ export function usePluginExecutionDecision(
 ): PluginExecutionDecision | null {
   const read = useCallback(
     () => pluginExecutionApprovals.getEffectiveDecision(serverId, pluginId),
+    [pluginId, serverId],
+  );
+  return useSyncExternalStore(pluginExecutionApprovals.subscribe, read, read);
+}
+
+/**
+ * Returns the plugin code this device last received, or `null` when it has none. Pass the rendered
+ * value to `allow` so the approval covers the code the user was looking at.
+ */
+export function usePluginCurrentCodeId(serverId: string, pluginId: string): string | null {
+  const read = useCallback(
+    () => pluginExecutionApprovals.getCurrentCodeId(serverId, pluginId),
     [pluginId, serverId],
   );
   return useSyncExternalStore(pluginExecutionApprovals.subscribe, read, read);
