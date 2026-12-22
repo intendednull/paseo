@@ -1,3 +1,4 @@
+import { prepareAgentMessage } from "./agent-messages/index.js";
 import {
   mkdir as makeDir,
   mkdtemp,
@@ -364,6 +365,47 @@ test("preserves skills in a plugin session's command list", async () => {
       },
       { name: "diagnose", description: "Diagnose a bug", argumentHint: "", kind: "skill" },
     ]);
+  } finally {
+    await session.close();
+  }
+});
+
+test.each([
+  ["/compact", { type: "command", name: "compact", arguments: "" }],
+  ["/compact keep names", { type: "command", name: "compact", arguments: "keep names" }],
+  // The model reads a skill's arguments, so they still name the sender.
+  [
+    "/diagnose",
+    {
+      type: "command",
+      name: "diagnose",
+      arguments: expect.stringContaining('<paseo-message kind="local-process"'),
+    },
+  ],
+  ["/unknown text", { type: "message", content: [{ type: "text", text: expect.any(String) }] }],
+])("a marked %s reaches the plugin with the typed arguments", async (text, expected) => {
+  const harness = createProviderHarness({ capabilities: [...CAPABILITIES, "prompt.command"] });
+  const registry = new PluginAgentClientRegistry(createTestLogger());
+  registry.replace([harness.registration]);
+  const session = await registry.clients()[harness.registration.id]!.createSession({
+    provider: harness.registration.id,
+    cwd: tmpdir(),
+  });
+  try {
+    const open = harness.inputs.find((input) => input.type === "session.open")!;
+    harness.emit({
+      type: "session.commands",
+      sessionId: open.sessionId,
+      commands: [
+        { name: "compact", description: "Compact the conversation" },
+        { name: "diagnose", description: "Diagnose a bug", kind: "skill" },
+      ],
+    });
+    await vi.waitFor(async () => expect(await session.listCommands!()).toHaveLength(2));
+    await session.startTurn(prepareAgentMessage(text, { kind: "local-process" }).prompt);
+    expect(harness.inputs.find((input) => input.type === "session.prompt")).toMatchObject({
+      prompt: { input: expected },
+    });
   } finally {
     await session.close();
   }

@@ -1,3 +1,4 @@
+import { parseSlashCommand } from "../agent-messages/index.js";
 import type { ProviderOptions } from "@getpaseo/protocol/agent-types";
 import { applyProviderOptionsPatch } from "../option-controls.js";
 import { assertChangesAreLive, validateProviderOptions } from "../provider-options.js";
@@ -5231,36 +5232,23 @@ class OpenCodeAgentSession implements AgentSession {
     }
   }
 
-  private parseSlashCommandInput(text: string): { commandName: string; args?: string } | null {
-    const trimmed = text.trim();
-    if (!trimmed.startsWith("/") || trimmed.length <= 1) {
-      return null;
-    }
-    const withoutPrefix = trimmed.slice(1);
-    const firstWhitespaceIdx = withoutPrefix.search(/\s/);
-    const commandName =
-      firstWhitespaceIdx === -1 ? withoutPrefix : withoutPrefix.slice(0, firstWhitespaceIdx);
-    if (!commandName || commandName.includes("/")) {
-      return null;
-    }
-    const rawArgs =
-      firstWhitespaceIdx === -1 ? "" : withoutPrefix.slice(firstWhitespaceIdx + 1).trim();
-    return rawArgs.length > 0 ? { commandName, args: rawArgs } : { commandName };
-  }
-
   private async resolveSlashCommandInvocation(
     prompt: AgentPromptInput,
   ): Promise<{ commandName: string; args?: string } | null> {
     if (typeof prompt !== "string") {
       return null;
     }
-    const parsed = this.parseSlashCommandInput(prompt);
+    const parsed = parseSlashCommand(prompt);
     if (!parsed) {
       return null;
     }
     try {
       const commands = await this.listCommands();
-      return commands.some((command) => command.name === parsed.commandName) ? parsed : null;
+      const listed = commands.find((command) => command.name === parsed.commandName);
+      if (!listed) return null;
+      // OpenCode splits a command's arguments and may run them in a shell. A skill's go to the model.
+      const args = listed.kind === "skill" ? parsed.withSender(parsed.args ?? "") : parsed.args;
+      return { commandName: parsed.commandName, ...(args ? { args } : {}) };
     } catch (error) {
       this.logger.warn(
         { err: error, commandName: parsed.commandName },

@@ -1,3 +1,4 @@
+import { prepareAgentMessage } from "../agent-messages/index.js";
 import { type ChildProcess, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { EventEmitter, once } from "node:events";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
@@ -3683,6 +3684,60 @@ describe("ACPAgentSession slash commands", () => {
     );
 
     await expect(session.listCommands()).resolves.toEqual([]);
+  });
+
+  test("a marked command the agent lists gets the typed arguments", async () => {
+    const prompt = vi.fn((_request: { prompt: unknown }) => new Promise(() => undefined));
+    class PromptedSession extends ACPAgentSession {
+      protected override async spawnProcess(): Promise<SpawnedACPProcess> {
+        return {
+          child: createProbeChildStub(),
+          connection: {
+            prompt,
+            signal: new AbortController().signal,
+            loadSession: async () => ({ modes: null, models: null, configOptions: [] }),
+          } as unknown as ClientSideConnection,
+          initialize: { agentCapabilities: { loadSession: true } },
+        } as SpawnedACPProcess;
+      }
+    }
+    const receive = async (text: string) => {
+      const session = new PromptedSession(
+        { provider: "claude-acp", cwd: "/tmp/paseo-acp-test" },
+        {
+          provider: "claude-acp",
+          logger: createTestLogger(),
+          defaultCommand: ["claude", "--acp"],
+          defaultModes: [],
+          capabilities: {
+            supportsStreaming: true,
+            supportsSessionPersistence: true,
+            supportsDynamicModes: true,
+            supportsMcpServers: true,
+            supportsReasoningStream: true,
+            supportsToolInvocations: true,
+          },
+          handle: { sessionId: "session-1", provider: "claude-acp" },
+        },
+      );
+      await session.initializeResumedSession();
+      asInternals<ACPSessionInternals>(session).translateSessionUpdate({
+        sessionUpdate: "available_commands_update",
+        availableCommands: [{ name: "web", description: "Search the web" }],
+      });
+      await session.startTurn(prepareAgentMessage(text, { kind: "local-process" }, "m1").prompt);
+      return prompt.mock.lastCall?.[0].prompt;
+    };
+
+    expect(await receive("/web agent protocol")).toEqual([
+      { type: "text", text: "/web agent protocol" },
+    ]);
+    expect(await receive("/other text")).toEqual([
+      {
+        type: "text",
+        text: prepareAgentMessage("/other text", { kind: "local-process" }, "m1").prompt,
+      },
+    ]);
   });
 
   test("waits for async available_commands_update when enabled", async () => {

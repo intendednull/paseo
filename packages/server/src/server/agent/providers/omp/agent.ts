@@ -1,3 +1,4 @@
+import { parseSlashCommand, promptForCommandHarness } from "../../agent-messages/index.js";
 import type { ProviderOptions } from "@getpaseo/protocol/agent-types";
 import { mapCustomMessageToToolCall } from "../custom-message.js";
 import {
@@ -317,11 +318,6 @@ interface OmpResumeConfig {
   thinkingOptionId?: string;
   modeId?: string;
   config: AgentSessionConfig;
-}
-
-interface OmpSlashCommandInvocation {
-  commandName: string;
-  args?: string;
 }
 
 type AutoCompactMode = boolean | "toggle" | "unknown";
@@ -997,7 +993,7 @@ export class OmpAgentSession implements AgentSession {
 
   async startTurn(prompt: AgentPromptInput, options?: AgentRunOptions): Promise<StartTurnResult> {
     if (options?.admitBeforeDispatch && typeof prompt === "string") {
-      const parsed = this.parseSlashCommandInput(prompt);
+      const parsed = parseSlashCommand(prompt);
       if (parsed?.commandName.toLowerCase() === "compact") {
         return this.startProgrammaticCompaction(parsed.args, options.admitBeforeDispatch);
       }
@@ -1143,10 +1139,10 @@ export class OmpAgentSession implements AgentSession {
 
     void (async () => {
       try {
-        if (this.runtimeDead) await this.replaceRuntime(this.currentModeId ?? "full");
-        if (this.closed) throw new Error("OMP session is closed");
+        const message = await this.promptForRuntime(payload.text, turnId);
+        if (message === null) return;
         const ack = await this.runtimeSession.prompt({
-          message: payload.text,
+          message,
           images: payload.images,
           streamingBehavior,
         });
@@ -1203,7 +1199,7 @@ export class OmpAgentSession implements AgentSession {
     const payload = await convertPromptInput(prompt, { model: this.state.model });
     if (this.closed || this.activeTurnId !== options.expectedTurnId)
       return { status: "unavailable" };
-    if (this.parseSlashCommandInput(payload.text)) return { status: "unavailable" };
+    if (parseSlashCommand(payload.text)) return { status: "unavailable" };
     const submission = this.rememberClientMessage(options.clientMessageId ?? null, payload.text);
     this.lastProviderActivityAt = Date.now();
     try {
@@ -1646,13 +1642,27 @@ export class OmpAgentSession implements AgentSession {
     return mapOmpRuntimeSlashCommands(commands);
   }
 
+  /** Null when the turn ended while the commands loaded. */
+  private async promptForRuntime(text: string, turnId: string): Promise<string | null> {
+    if (this.runtimeDead) await this.replaceRuntime(this.currentModeId ?? "full");
+    if (this.closed) throw new Error("OMP session is closed");
+    if (!parseSlashCommand(text)?.senderMarker) return text;
+    let prompt = text;
+    try {
+      prompt = promptForCommandHarness(text, await this.listCommands());
+    } catch (error) {
+      this.logger.warn({ err: error }, "Failed to list OMP commands; sending the marked prompt");
+    }
+    return this.closed || this.activeTurnId !== turnId ? null : prompt;
+  }
+
   tryHandleOutOfBand(
     prompt: AgentPromptInput,
   ): { run(ctx: { emit: (event: AgentStreamEvent) => void }): Promise<void> } | null {
     if (typeof prompt !== "string") {
       return null;
     }
-    const parsed = this.parseSlashCommandInput(prompt);
+    const parsed = parseSlashCommand(prompt);
     if (!parsed) {
       return null;
     }
@@ -1673,10 +1683,11 @@ export class OmpAgentSession implements AgentSession {
       };
     }
     if (commandName === "steer" || commandName === "follow-up") {
-      const message = parsed.args?.trim();
-      if (!message) {
+      if (!parsed.args) {
         return null;
       }
+      // The argument is a message to the model, not to OMP.
+      const message = parsed.withSender(parsed.args);
       const streamingBehavior = commandName === "steer" ? "steer" : "followUp";
       return {
         run: async () => {
@@ -1849,23 +1860,6 @@ export class OmpAgentSession implements AgentSession {
       return;
     }
     this.pendingNoTurnOutputs.push({ turnId: this.activeTurnId, message });
-  }
-
-  private parseSlashCommandInput(text: string): OmpSlashCommandInvocation | null {
-    const trimmed = text.trim();
-    if (!trimmed.startsWith("/") || trimmed.length <= 1) {
-      return null;
-    }
-    const withoutPrefix = trimmed.slice(1);
-    const firstWhitespaceIdx = withoutPrefix.search(/\s/);
-    const commandName =
-      firstWhitespaceIdx === -1 ? withoutPrefix : withoutPrefix.slice(0, firstWhitespaceIdx);
-    if (!commandName || commandName.includes("/")) {
-      return null;
-    }
-    const rawArgs =
-      firstWhitespaceIdx === -1 ? "" : withoutPrefix.slice(firstWhitespaceIdx + 1).trim();
-    return rawArgs.length > 0 ? { commandName, args: rawArgs } : { commandName };
   }
 
   private async executeCompactCommand(

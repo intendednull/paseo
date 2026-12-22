@@ -1,3 +1,4 @@
+import { promptForCommandHarness } from "./agent-messages/index.js";
 import { randomUUID } from "node:crypto";
 import { stat } from "node:fs/promises";
 import { isDeepStrictEqual } from "node:util";
@@ -2384,16 +2385,17 @@ function combineSystemPrompts(
 
 function mapPromptInput(
   prompt: AgentPromptInput,
-  commands: readonly { name: string }[],
+  commands: readonly { name: string; kind?: "command" | "skill" }[],
 ): ProviderPrompt["input"] {
   if (typeof prompt === "string" && prompt.startsWith("/")) {
-    const separator = prompt.indexOf(" ");
-    const name = prompt.slice(1, separator === -1 ? undefined : separator);
+    const text = promptForCommandHarness(prompt, commands);
+    const separator = text.indexOf(" ");
+    const name = text.slice(1, separator === -1 ? undefined : separator);
     if (commands.some((command) => command.name === name)) {
       return {
         type: "command",
         name,
-        arguments: separator === -1 ? "" : prompt.slice(separator + 1),
+        arguments: separator === -1 ? "" : text.slice(separator + 1),
       };
     }
   }

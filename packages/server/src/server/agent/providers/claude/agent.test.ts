@@ -21,6 +21,7 @@ import { buildAgentAttentionNotificationPayload } from "@getpaseo/protocol/agent
 import {
   ClaudeAgentClient,
   convertClaudeHistoryEntry,
+  extractUserMessageText,
   normalizeClaudeAskUserQuestionRequestInput,
   normalizeClaudeAskUserQuestionUpdatedInput,
   resolveClaudeCodeVersion,
@@ -1923,17 +1924,22 @@ describe("ClaudeAgentSession features", () => {
     ]);
   });
 
-  // Claude Code reads the whole rest of these commands as their argument.
-  test("sends a marked setting command bare and keeps the marker on everything else", async () => {
+  test("a marked command keeps its exact arguments and its sender in a block ahead of it", async () => {
     const send = async (text: string) => {
-      const marked = prepareAgentMessage(text, { kind: "local-process" }, "message-1").prompt;
+      const marked = String(prepareAgentMessage(text, { kind: "local-process" }, "m1").prompt);
       const message = await captureSdkUserMessage(marked);
       return { marked, sent: message.message.content };
     };
-    for (const command of ["/model sonnet", "/effort low", "/fast"]) {
-      expect((await send(command)).sent).toEqual([{ type: "text", text: command }]);
+    for (const command of ["/model sonnet", "/compact keep the names", "/fix one two", "/usage"]) {
+      const { marked, sent } = await send(command);
+      expect(sent).toEqual([
+        { type: "text", text: marked.slice(command.length).trim() },
+        { type: "text", text: command },
+      ]);
+      // Claude Code records these blocks, so a replay reads as the message that was sent.
+      expect(extractUserMessageText(sent)).toBe(marked);
     }
-    for (const text of ["/compact", "/model of the world", "/not-a-command hello", "hello"]) {
+    for (const text of ["hello", "/etc/hosts is empty"]) {
       const { marked, sent } = await send(text);
       expect(sent).toEqual([{ type: "text", text: marked }]);
     }

@@ -408,8 +408,11 @@ app gets a marker only when it shares a provider turn with other deliveries or c
 sentence; a plugin's gets `kind="plugin"`. Both still take the user's turn: they steer, interrupt and
 run commands like the user's. `connection-origin.ts` decides which connections are which, from the
 login and the client type the client states, so the label is honest reporting and not access control.
-Claude Code reads everything after `/model`, `/effort` and similar as their argument, so its adapter
-sends those commands without the marker. Transcripts written before markers open with a
+A command keeps the arguments its sender typed: adapters read it with `parseSlashCommand`, which
+leaves the marker out of them, or pass the prompt through `promptForCommandHarness` when the harness
+reads commands from the text. Text that names no listed command stays marked. Where the model reads
+the text (a Codex goal or custom prompt, a skill's arguments), the marker follows it. Claude Code
+gets the marker as a separate block ahead of the command. Transcripts written before markers open with a
 `<paseo-system>` envelope; the projection still reads those (`COMPAT(leadingPaseoSystemEnvelope)`).
 
 The daemon decides whether a delivery is a message or a tool call, and clients render what it sends:

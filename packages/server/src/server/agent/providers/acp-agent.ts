@@ -1,3 +1,4 @@
+import { promptForCommandHarness } from "../agent-messages/index.js";
 import type { ProviderOptions } from "@getpaseo/protocol/agent-types";
 import { parseMcpToolName } from "@getpaseo/protocol/mcp-tool-name";
 import { isWebUrl } from "./tool-call-detail-primitives.js";
@@ -2395,7 +2396,7 @@ export class ACPAgentSession implements AgentSession, ACPClient {
       .prompt({
         sessionId: this.sessionId,
         messageId,
-        prompt: toACPContentBlocks(prompt),
+        prompt: toACPContentBlocks(prompt, this.cachedCommands),
       })
       .then((response) => {
         if (this.closed || this.retiringForInterrupt || this.activeForegroundTurnId !== turnId) {
@@ -4497,16 +4498,22 @@ function normalizeMcpServers(servers?: Record<string, McpServerConfig>): McpServ
   });
 }
 
-function toACPContentBlocks(prompt: AgentPromptInput): ContentBlock[] {
+function toACPContentBlocks(
+  prompt: AgentPromptInput,
+  commands: readonly AgentSlashCommand[],
+): ContentBlock[] {
   if (typeof prompt === "string") {
-    return [{ type: "text", text: prompt }];
+    return [{ type: "text", text: promptForCommandHarness(prompt, commands) }];
   }
 
   const contentBlocks: ContentBlock[] = [];
   for (const block of prompt) {
     switch (block.type) {
       case "text":
-        contentBlocks.push({ type: "text", text: block.text });
+        contentBlocks.push({
+          type: "text",
+          text: promptForCommandHarness(block.text, commands),
+        });
         break;
       case "image":
         contentBlocks.push({ type: "image", data: block.data, mimeType: block.mimeType });

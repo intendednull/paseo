@@ -132,6 +132,7 @@ The commit trailers are authoritative; this is the summary.
 | feat(voice): the voice agent defaults to Opus 5.6                          | upstream separates the voice talker from the working agent            |
 | feat(claude): settings.json's alias picks the default; voice follows it    | upstream follows settings.json for its default Claude model           |
 | feat(server): say when a message or an answer came from a local process    | upstream labels messages by the connection they came from             |
+| fix(server): a marked slash command keeps the arguments its sender typed   | upstream labels messages by the connection they came from             |
 
 ## Branches
 

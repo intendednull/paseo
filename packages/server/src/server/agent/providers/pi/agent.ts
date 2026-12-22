@@ -1,3 +1,4 @@
+import { parseSlashCommand, promptForCommandHarness } from "../../agent-messages/index.js";
 import { mapCustomMessageToToolCall } from "../custom-message.js";
 import {
   MessageContentStream,
@@ -347,11 +348,6 @@ interface PendingExtensionResult {
 interface ExtensionUiMappingOptions {
   provider?: AgentProvider;
   label?: string;
-}
-
-interface PiSlashCommandInvocation {
-  commandName: string;
-  args?: string;
 }
 
 type AutoCompactMode = boolean | "toggle" | "unknown";
@@ -1436,7 +1432,9 @@ export class PiRpcAgentSession implements AgentSession {
               return;
             }
           }
-          ack = await this.runtimeSession.prompt(payload.text, payload.images);
+          const sent = await this.promptRuntime(payload, turnId);
+          if (!sent) return;
+          ack = sent;
         } finally {
           if (this.promptPreflight === preflight) this.promptPreflight = null;
         }
@@ -1457,7 +1455,7 @@ export class PiRpcAgentSession implements AgentSession {
           agentInvoked === undefined &&
           (preflight.sawCustomMessage ||
             ack.handledByExtension ||
-            this.parseSlashCommandInput(payload.text) !== null)
+            parseSlashCommand(payload.text) !== null)
         ) {
           await this.completePromptIfHandledWithoutTurn(turnId);
         }
@@ -1509,7 +1507,7 @@ export class PiRpcAgentSession implements AgentSession {
       return { status: "unavailable" };
     // Pi rejects steer RPCs that are extension commands, so slash inputs keep the
     // interrupt-and-replace fallback where they can run directly.
-    if (this.parseSlashCommandInput(payload.text)) {
+    if (parseSlashCommand(payload.text)) {
       return { status: "unavailable" };
     }
 
@@ -1822,6 +1820,30 @@ export class PiRpcAgentSession implements AgentSession {
     return mappedCommands;
   }
 
+  /** Null when the turn ended while the commands for a marked one loaded. */
+  private promptRuntime(
+    payload: Awaited<ReturnType<typeof convertPromptInput>>,
+    turnId: string,
+  ): Promise<PiPromptAck | null> {
+    return parseSlashCommand(payload.text)?.senderMarker
+      ? this.promptMarkedCommand(payload, turnId)
+      : this.runtimeSession.prompt(payload.text, payload.images);
+  }
+
+  private async promptMarkedCommand(
+    payload: Awaited<ReturnType<typeof convertPromptInput>>,
+    turnId: string,
+  ): Promise<PiPromptAck | null> {
+    let { text } = payload;
+    try {
+      text = promptForCommandHarness(text, await this.listCommands());
+    } catch (error) {
+      this.logger.warn({ err: error }, "Failed to list Pi commands; sending the marked prompt");
+    }
+    if (this.closed || this.activeTurnId !== turnId) return null;
+    return this.runtimeSession.prompt(text, payload.images);
+  }
+
   private rememberExtensionCommands(commands: PiRpcSlashCommand[]): void {
     this.extensionCommandNames = new Set(
       commands.filter((command) => command.source === "extension").map((command) => command.name),
@@ -1834,7 +1856,7 @@ export class PiRpcAgentSession implements AgentSession {
     if (typeof prompt !== "string") {
       return null;
     }
-    const parsed = this.parseSlashCommandInput(prompt);
+    const parsed = parseSlashCommand(prompt);
     if (!parsed) {
       return null;
     }
@@ -1860,7 +1882,7 @@ export class PiRpcAgentSession implements AgentSession {
       // Pi runs extension commands as soon as the prompt arrives, even mid-turn, so the turn
       // keeps running. Pi acks only when the command returns; waiting here would hold the
       // foreground lane, and Stop with it, while an interactive command waits for an answer.
-      const text = prompt.trim();
+      const { text } = parsed;
       return {
         run: async ({ emit }) => {
           void (async () => {
@@ -2044,23 +2066,6 @@ export class PiRpcAgentSession implements AgentSession {
       return;
     }
     this.pendingNoTurnOutputs.push({ turnId: this.activeTurnId, message });
-  }
-
-  private parseSlashCommandInput(text: string): PiSlashCommandInvocation | null {
-    const trimmed = text.trim();
-    if (!trimmed.startsWith("/") || trimmed.length <= 1) {
-      return null;
-    }
-    const withoutPrefix = trimmed.slice(1);
-    const firstWhitespaceIdx = withoutPrefix.search(/\s/);
-    const commandName =
-      firstWhitespaceIdx === -1 ? withoutPrefix : withoutPrefix.slice(0, firstWhitespaceIdx);
-    if (!commandName || commandName.includes("/")) {
-      return null;
-    }
-    const rawArgs =
-      firstWhitespaceIdx === -1 ? "" : withoutPrefix.slice(firstWhitespaceIdx + 1).trim();
-    return rawArgs.length > 0 ? { commandName, args: rawArgs } : { commandName };
   }
 
   private async executeCompactCommand(

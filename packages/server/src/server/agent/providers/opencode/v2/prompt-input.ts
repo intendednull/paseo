@@ -1,4 +1,5 @@
 import type { AgentPromptInput, AgentSlashCommand } from "../../../agent-sdk-types.js";
+import { promptForCommandHarness } from "../../../agent-messages/index.js";
 import { renderPromptAttachmentAsText } from "../../../prompt-attachments.js";
 
 export interface OpenCodeSkillMention {
@@ -355,6 +356,18 @@ function resolveSkillContent(
   return buildMentionedSkillContent(rewrittenSegments);
 }
 
+/** Only typed text carries a marker, and the command is in the first of it. */
+function withoutMarkedArguments(
+  segments: readonly PromptSegment[],
+  commands: readonly AgentSlashCommand[],
+): PromptSegment[] {
+  return segments.map((segment) =>
+    segment.isUserText
+      ? { ...segment, text: promptForCommandHarness(segment.text, commands) }
+      : segment,
+  );
+}
+
 function stripLeadingCommandFromSegments(
   segments: readonly PromptSegment[],
   commandName: string,
@@ -408,7 +421,10 @@ export async function prepareOpenCodePrompt(
   if (leading) {
     const selected = available.find((item) => item.name === leading[1]);
     if (selected && selected.kind !== "skill") {
-      const commandSegments = stripLeadingCommandFromSegments(segments, selected.name);
+      const commandSegments = stripLeadingCommandFromSegments(
+        withoutMarkedArguments(segments, available),
+        selected.name,
+      );
       const content = resolveSkillContent(commandSegments, skillIds, { allowFallback: false });
       return {
         kind: "command",

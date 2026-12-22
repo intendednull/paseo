@@ -188,7 +188,12 @@ import { withTimeout } from "../../../../utils/promise-timeout.js";
 import { terminateWithTreeKill } from "../../../../utils/tree-kill.js";
 import { execCommand } from "../../../../utils/spawn.js";
 import { composeSystemPromptParts } from "../../system-prompt.js";
-import { parseAgentMessage } from "../../agent-messages/index.js";
+import {
+  isLoneSenderMarker,
+  joinReplayedBlocks,
+  parseSlashCommand,
+  type SlashCommand,
+} from "../../agent-messages/index.js";
 import { createPaseoMcpServer } from "../../mcp-server.js";
 import { PASEO_MCP_SERVER_NAME } from "../../runtime-mcp-config.js";
 import type { PaseoToolCatalog } from "../../tools/types.js";
@@ -540,22 +545,11 @@ const CLAUDE_ROOT_ONLY_COMMANDS = new Set([
   "schedule",
   "usage",
 ]);
-/**
- * Commands Claude Code runs itself and whose argument it takes literally, so a sender's marker
- * behind the argument would break them. The model never reads their text.
- */
-const CLAUDE_LITERAL_ARGUMENT_COMMANDS = new Set([REWIND_COMMAND_NAME, "effort", "fast", "model"]);
 const INTERRUPT_TOOL_USE_PLACEHOLDER = "[Request interrupted by user for tool use]";
 const NO_RESPONSE_REQUESTED_PLACEHOLDER = "No response requested.";
 const STEER_SUPERSEDED_PERMISSION_MESSAGE =
   "The user answered with a message instead of approving. Their message follows.";
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-
-interface SlashCommandInvocation {
-  commandName: string;
-  args?: string;
-  rawInput: string;
-}
 
 // Claude Code reserves `__`-prefixed commands for its own server-launched sessions
 // (for example `/__remote-workflow`); a user cannot run them from a Paseo agent.
@@ -1106,7 +1100,7 @@ export function extractUserMessageText(content: unknown): string | null {
     return null;
   }
 
-  const combined = parts.join("\n\n").trim();
+  const combined = joinReplayedBlocks(parts).trim();
   return combined.length > 0 ? combined : null;
 }
 
@@ -3848,11 +3842,11 @@ class ClaudeAgentSession implements AgentSession {
     return this.revertConversation(input);
   }
 
-  private resolveSlashCommandInvocation(prompt: AgentPromptInput): SlashCommandInvocation | null {
+  private resolveSlashCommandInvocation(prompt: AgentPromptInput): SlashCommand | null {
     if (typeof prompt !== "string") {
       return null;
     }
-    const parsed = this.parseSlashCommandInput(this.withoutLiteralCommandMarker(prompt));
+    const parsed = parseSlashCommand(prompt);
     if (!parsed) {
       return null;
     }
@@ -3860,37 +3854,6 @@ class ClaudeAgentSession implements AgentSession {
       CLAUDE_ROOT_ONLY_COMMANDS.has(parsed.commandName)
       ? parsed
       : null;
-  }
-
-  /** Longer text stays marked: only a command with one argument at most is safely the harness's. */
-  private withoutLiteralCommandMarker(text: string): string {
-    const message = parseAgentMessage(text);
-    if (!message?.source) return text;
-    const command = this.parseSlashCommandInput(message.text);
-    return command &&
-      CLAUDE_LITERAL_ARGUMENT_COMMANDS.has(command.commandName) &&
-      !/\s/.test(command.args ?? "")
-      ? message.text
-      : text;
-  }
-
-  private parseSlashCommandInput(text: string): SlashCommandInvocation | null {
-    const trimmed = text.trim();
-    if (!trimmed.startsWith("/") || trimmed.length <= 1) {
-      return null;
-    }
-    const withoutPrefix = trimmed.slice(1);
-    const firstWhitespaceIdx = withoutPrefix.search(/\s/);
-    const commandName =
-      firstWhitespaceIdx === -1 ? withoutPrefix : withoutPrefix.slice(0, firstWhitespaceIdx);
-    if (!commandName || commandName.includes("/")) {
-      return null;
-    }
-    const rawArgs =
-      firstWhitespaceIdx === -1 ? "" : withoutPrefix.slice(firstWhitespaceIdx + 1).trim();
-    return rawArgs.length > 0
-      ? { commandName, args: rawArgs, rawInput: trimmed }
-      : { commandName, rawInput: trimmed };
   }
 
   private buildRewindSuccessMessage(
@@ -4941,18 +4904,20 @@ class ClaudeAgentSession implements AgentSession {
     // so a "/command" sent with a pasted link or a screenshot would otherwise reach the model as
     // literal text instead of the command it names.
     let typedSlashCommandIndex = -1;
+    // A command's sender goes in a block of its own ahead of it: the model still reads who sent
+    // the command, and the command gets exactly the arguments that were typed.
+    const pushText = (text: string, command: SlashCommand | null) => {
+      if (command?.senderMarker) content.push({ type: "text", text: command.senderMarker });
+      content.push({ type: "text", text: command?.senderMarker ? command.text : text });
+    };
     if (Array.isArray(prompt)) {
       for (const chunk of prompt) {
         if (chunk.type === "text") {
           // Attachments rendered as text always carry a mimeType; the composer's typed text does
           // not. Only the typed block can be a slash command the user meant to invoke.
-          if (!("mimeType" in chunk) && this.parseSlashCommandInput(chunk.text)) {
-            typedSlashCommandIndex = content.length;
-          }
-          content.push({
-            type: "text",
-            text: "mimeType" in chunk ? chunk.text : this.withoutLiteralCommandMarker(chunk.text),
-          });
+          const command = "mimeType" in chunk ? null : parseSlashCommand(chunk.text);
+          pushText(chunk.text, command);
+          if (command) typedSlashCommandIndex = content.length - 1;
         } else if (chunk.type === "image") {
           if (isImageMimeType(chunk.mimeType)) {
             content.push({
@@ -4969,7 +4934,7 @@ class ClaudeAgentSession implements AgentSession {
         }
       }
     } else {
-      content.push({ type: "text", text: this.withoutLiteralCommandMarker(prompt) });
+      pushText(prompt, parseSlashCommand(prompt));
     }
     if (typedSlashCommandIndex >= 0 && typedSlashCommandIndex < content.length - 1) {
       const [slashCommand] = content.splice(typedSlashCommandIndex, 1);
@@ -5095,10 +5060,7 @@ class ClaudeAgentSession implements AgentSession {
     );
   }
 
-  private async executeRewindTurn(
-    _turnId: string,
-    invocation: SlashCommandInvocation,
-  ): Promise<void> {
+  private async executeRewindTurn(_turnId: string, invocation: SlashCommand): Promise<void> {
     this.notifySubscribers({ type: "turn_started", provider: "claude" });
     try {
       const rewindAttempt = await this.attemptRewind(invocation.args);
@@ -7086,7 +7048,7 @@ class ClaudeAgentSession implements AgentSession {
     if (textMessageType === "user_message" && userTextParts.length > 0) {
       items.unshift({
         type: "user_message",
-        text: userTextParts.join("\n\n"),
+        text: joinReplayedBlocks(userTextParts),
       });
     }
 
@@ -8659,7 +8621,8 @@ function extractClaudeUserText(messageRaw: unknown): string | null {
       const blockRecord = toObjectRecord(block);
       if (blockRecord && typeof blockRecord.text === "string") {
         const normalized = blockRecord.text.trim();
-        if (normalized && !isClaudeTranscriptNoiseText(normalized)) {
+        const isPrompt = normalized && !isLoneSenderMarker(normalized);
+        if (isPrompt && !isClaudeTranscriptNoiseText(normalized)) {
           return normalizeClaudeUserPromptText(normalized);
         }
       }

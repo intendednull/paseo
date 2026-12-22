@@ -1,3 +1,4 @@
+import { prepareAgentMessage } from "../agent-messages/index.js";
 import { describe, expect, test, vi } from "vitest";
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import { buildVoiceModeToolPolicy } from "../../voice-config.js";
@@ -1632,6 +1633,9 @@ async function runPromptFromCustomCodexHome(
     return readCaptured();
   }, providerPrompts);
 }
+
+const fromLocalProcess = (text: string): string =>
+  String(prepareAgentMessage(text, { kind: "local-process" }, "message-1").prompt);
 
 async function expandCustomPrompt(template: string, args: string): Promise<string> {
   const records = await runPromptFromCustomCodexHome(`/prompts:template ${args}`, { template });
@@ -8616,6 +8620,46 @@ describe("Codex app-server provider", () => {
         },
       },
     ]);
+  });
+
+  test("a marked /goal runs its subcommand, and an objective names its sender to the model", async () => {
+    const goals: unknown[] = [];
+    const session = createSession({}, { goalsEnabled: true });
+    session.client = {
+      request: vi.fn(async (method: string, params: unknown) => {
+        if (method.startsWith("thread/goal/")) goals.push({ method, params });
+        return method === "thread/loaded/list" ? { data: ["test-thread"] } : {};
+      }),
+    };
+    const replies: AgentStreamEvent[] = [];
+    for (const text of ["/goal pause", "/goal resume", "/goal clear", "/goal ship feature"]) {
+      await session
+        .tryHandleOutOfBand?.(fromLocalProcess(text))
+        ?.run({ emit: (event) => replies.push(event) });
+    }
+
+    const threadId = "test-thread";
+    expect(goals).toEqual([
+      { method: "thread/goal/set", params: { threadId, status: "paused" } },
+      { method: "thread/goal/set", params: { threadId, status: "active" } },
+      { method: "thread/goal/clear", params: { threadId } },
+      {
+        method: "thread/goal/set",
+        params: { threadId, objective: fromLocalProcess("ship feature"), status: "active" },
+      },
+    ]);
+    expect(replies.at(-1)).toMatchObject({ item: { text: "Goal set: ship feature\n\n" } });
+  });
+
+  test("a marked custom prompt expands the typed arguments and names its sender after them", async () => {
+    const template = "First $1, second $2, all [$ARGUMENTS], kind $kind";
+    const records = await runPromptFromCustomCodexHome(
+      fromLocalProcess("/prompts:template one two"),
+      { template },
+    );
+    expect(records.find((record) => record.method === "turn/start")?.params).toMatchObject({
+      input: [{ text: fromLocalProcess("First one, second two, all [one two], kind $kind") }],
+    });
   });
 
   test("appends blank-line spacing to /goal status messages", async () => {

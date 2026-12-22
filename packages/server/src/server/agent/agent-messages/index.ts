@@ -10,6 +10,13 @@ export {
   type ConnectionOrigin,
 } from "./envelope.js";
 export {
+  isLoneSenderMarker,
+  joinReplayedBlocks,
+  parseSlashCommand,
+  promptForCommandHarness,
+  type SlashCommand,
+} from "./slash-command.js";
+export {
   AgentMessageWithdrawnError,
   createAgentMessageDelivery,
   RECIPIENT_CLOSURE_REASONS,

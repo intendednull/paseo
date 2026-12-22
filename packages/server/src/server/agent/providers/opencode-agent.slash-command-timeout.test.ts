@@ -1,3 +1,4 @@
+import { prepareAgentMessage } from "../agent-messages/index.js";
 import { describe, expect, test } from "vitest";
 
 import { createTestLogger } from "../../../test-utils/test-logger.js";
@@ -58,6 +59,31 @@ describe("OpenCodeAgentSession slash command timeout handling", () => {
       { sessionID: "session-1", directory: "/tmp" },
     ]);
     expect(openCodeClient.calls.sessionCommand).toEqual([]);
+  });
+
+  test.each([
+    { source: "command" as const, expected: /^one two$/ },
+    // The model reads a skill's arguments, so they still name the sender.
+    { source: "skill" as const, expected: /^one two\n\n<paseo-message kind="local-process" / },
+  ])("a marked $source gets the typed arguments", async ({ source, expected }) => {
+    const runtime = new TestOpenCodeHarness();
+    const openCodeClient = createOpenCodeClientWithConnectedProvider();
+    openCodeClient.commandListResponse = {
+      data: [{ name: "fix", description: "Fix", hints: [], source }],
+    };
+    runtime.enqueueClient(openCodeClient);
+    const client = new OpenCodeAgentClient(createTestLogger(), undefined, {
+      serverManager: runtime,
+      createClient: runtime.createClient,
+    });
+    const session = await client.createSession({ provider: "opencode", cwd: "/tmp" });
+
+    await session.startTurn(prepareAgentMessage("/fix one two", { kind: "local-process" }).prompt);
+    await vi.waitFor(() => expect(openCodeClient.calls.sessionCommand).toHaveLength(1));
+    expect(openCodeClient.calls.sessionCommand[0]).toMatchObject({
+      command: "fix",
+      arguments: expect.stringMatching(expected),
+    });
   });
 
   test("waits for SSE completion when slash commands hit a header timeout", async () => {

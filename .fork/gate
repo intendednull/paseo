@@ -49,7 +49,11 @@ npm run typecheck --workspace=@getpaseo/server --workspace=@getpaseo/client --wo
   src/server/connection-origin.test.ts src/server/message-origin.e2e.test.ts \
   src/server/agent/permission-response.test.ts)
 (cd packages/server && npx vitest run \
-  src/server/agent/providers/claude/agent.test.ts -t "slash command|marked setting command")
+  src/server/agent/providers/claude/agent.test.ts src/server/agent/providers/acp-agent.test.ts \
+  src/server/agent/providers/pi/agent.test.ts src/server/agent/plugin-provider.test.ts \
+  src/server/agent/providers/opencode-agent.slash-command-timeout.test.ts \
+  src/server/agent/providers/opencode/v2/prompt-input.test.ts \
+  src/server/agent/agent-manager.test.ts -t "slash command|marked")
 (cd packages/server && npx vitest run \
   src/server/agent/agent-manager.test.ts -t "collected resumes it")
 (cd plugins && npx vitest run voice-transcript)

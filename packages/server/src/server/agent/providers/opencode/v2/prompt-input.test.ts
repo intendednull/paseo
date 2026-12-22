@@ -1,3 +1,4 @@
+import { prepareAgentMessage } from "../../../agent-messages/index.js";
 import { describe, expect, test } from "vitest";
 import type { AgentSlashCommand } from "../../../agent-sdk-types.js";
 import { prepareOpenCodePrompt } from "./prompt-input.js";
@@ -39,6 +40,23 @@ describe("prepareOpenCodePrompt", () => {
       text: "src/index.ts",
       files: [{ uri: "data:image/png;base64,BBBB" }],
     });
+  });
+
+  test("gives a marked command the typed arguments, with and without an image", async () => {
+    const image = { type: "image" as const, mimeType: "image/png", data: "BBBB" };
+    for (const typed of [
+      "/nested/docs one two",
+      [{ type: "text" as const, text: "/nested/docs one two" }, image],
+    ]) {
+      const { prompt } = prepareAgentMessage(typed, { kind: "local-process" });
+      expect(await prepareOpenCodePrompt(prompt, async () => COMMANDS)).toMatchObject({
+        kind: "command",
+        name: "nested/docs",
+        text: "one two",
+      });
+    }
+    const { prompt } = prepareAgentMessage("/compact", { kind: "local-process" });
+    expect(await prepareOpenCodePrompt(prompt, async () => COMMANDS)).toEqual({ kind: "compact" });
   });
 
   test("skips loading commands when user text has no slash mention candidate", async () => {

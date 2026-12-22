@@ -1,3 +1,4 @@
+import { parseSlashCommand, type SlashCommand } from "../agent-messages/index.js";
 import { readCodexModelPages } from "./codex-model-pages.js";
 import type { ProviderOptions } from "@getpaseo/protocol/agent-types";
 import { applyProviderOptionsPatch } from "../option-controls.js";
@@ -4989,33 +4990,18 @@ export class CodexAppServerAgentSession implements AgentSession {
     }
   }
 
-  private parseSlashCommandInput(text: string): { commandName: string; args?: string } | null {
-    const trimmed = text.trim();
-    if (!trimmed.startsWith("/") || trimmed.length <= 1) {
-      return null;
-    }
-    const withoutPrefix = trimmed.slice(1);
-    const firstWhitespaceIdx = withoutPrefix.search(/\s/);
-    const commandName =
-      firstWhitespaceIdx === -1 ? withoutPrefix : withoutPrefix.slice(0, firstWhitespaceIdx);
-    if (!commandName || commandName.includes("/")) {
-      return null;
-    }
-    const rawArgs =
-      firstWhitespaceIdx === -1 ? "" : withoutPrefix.slice(firstWhitespaceIdx + 1).trim();
-    return rawArgs.length > 0 ? { commandName, args: rawArgs } : { commandName };
-  }
-
-  private async resolveSlashCommandInvocation(
-    prompt: AgentPromptInput,
-  ): Promise<{ commandName: string; args?: string } | null> {
+  private async resolveSlashCommandInvocation(prompt: AgentPromptInput): Promise<{
+    commandName: string;
+    args?: string;
+    withSender?: SlashCommand["withSender"];
+  } | null> {
     if (this.deps.resolveSlashCommandInvocation) {
       return this.deps.resolveSlashCommandInvocation(prompt);
     }
     if (typeof prompt !== "string") {
       return null;
     }
-    const parsed = this.parseSlashCommandInput(prompt);
+    const parsed = parseSlashCommand(prompt);
     if (!parsed || !parsed.commandName.startsWith("prompts:")) {
       return null;
     }
@@ -5034,6 +5020,8 @@ export class CodexAppServerAgentSession implements AgentSession {
   private async buildCommandPromptInput(
     commandName: string,
     args?: string,
+    // The template may split the arguments, so the sender's marker follows its expansion.
+    withSender: SlashCommand["withSender"] = (text) => text,
   ): Promise<CodexPromptInput> {
     const promptName = commandName.slice("prompts:".length);
     const promptPath = path.join(this.codexHome, "prompts", `${promptName}.md`);
@@ -5044,7 +5032,7 @@ export class CodexAppServerAgentSession implements AgentSession {
       resolvedArgs && resolvedArgs.skills.length > 0 && Array.isArray(resolvedArgs.prompt)
         ? (resolvedArgs.prompt.find((block) => block.type === "text")?.text ?? args)
         : args;
-    const expandedBody = expandCodexCustomPrompt(parsed.body, expandedArgs);
+    const expandedBody = withSender(expandCodexCustomPrompt(parsed.body, expandedArgs));
     if (!resolvedArgs || resolvedArgs.skills.length === 0) {
       return expandedBody;
     }
@@ -5454,7 +5442,7 @@ export class CodexAppServerAgentSession implements AgentSession {
     prompt: AgentPromptInput,
     admitBeforeDispatch: () => boolean,
   ): Promise<{ turnId: string }> {
-    const parsed = typeof prompt === "string" ? this.parseSlashCommandInput(prompt) : null;
+    const parsed = typeof prompt === "string" ? parseSlashCommand(prompt) : null;
     if (!parsed || parsed.commandName !== "compact") {
       throw new AgentCompactionAdmitError("Codex compaction requires the /compact command");
     }
@@ -5511,7 +5499,11 @@ export class CodexAppServerAgentSession implements AgentSession {
     if (isLiteralFollowUp) return prompt;
     const slashCommand = await this.resolveSlashCommandInvocation(prompt);
     return slashCommand
-      ? await this.buildCommandPromptInput(slashCommand.commandName, slashCommand.args)
+      ? await this.buildCommandPromptInput(
+          slashCommand.commandName,
+          slashCommand.args,
+          slashCommand.withSender,
+        )
       : (await this.resolveMentionedSkills(prompt)).prompt;
   }
 
@@ -6876,7 +6868,7 @@ export class CodexAppServerAgentSession implements AgentSession {
     prompt: AgentPromptInput,
   ): { run(ctx: { emit: (event: AgentStreamEvent) => void }): Promise<void> } | null {
     if (typeof prompt !== "string") return null;
-    const parsed = this.parseSlashCommandInput(prompt);
+    const parsed = parseSlashCommand(prompt);
     if (!parsed) return null;
 
     if (parsed.commandName === "compact") {
@@ -6906,7 +6898,9 @@ export class CodexAppServerAgentSession implements AgentSession {
     const subcommand = parseGoalSubcommand(parsed.args);
     return {
       run: async ({ emit }) => {
-        const text = formatOutOfBandStatusMessage(await this.executeGoalSubcommand(subcommand));
+        const text = formatOutOfBandStatusMessage(
+          await this.executeGoalSubcommand(subcommand, parsed.withSender),
+        );
         emit({
           type: "timeline",
           provider: CODEX_PROVIDER,
@@ -6950,7 +6944,10 @@ export class CodexAppServerAgentSession implements AgentSession {
     }
   }
 
-  private async executeGoalSubcommand(subcommand: GoalSubcommand): Promise<string> {
+  private async executeGoalSubcommand(
+    subcommand: GoalSubcommand,
+    withSender: SlashCommand["withSender"],
+  ): Promise<string> {
     if (subcommand.kind === "usage") {
       return "Usage: /goal <objective>|pause|resume|clear";
     }
@@ -6970,7 +6967,8 @@ export class CodexAppServerAgentSession implements AgentSession {
         case "set": {
           await this.client.request("thread/goal/set", {
             threadId: this.currentThreadId,
-            objective: subcommand.objective,
+            // Codex shows the model the objective on every goal turn.
+            objective: withSender(subcommand.objective),
             status: "active",
           });
           return `Goal set: ${subcommand.objective}`;

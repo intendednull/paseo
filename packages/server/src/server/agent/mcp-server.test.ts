@@ -10,7 +10,11 @@ import {
 import type { AgentMessageDelivery } from "./agent-messages/index.js";
 import { createTestAgentMessages } from "../test-utils/agent-messages.js";
 import { type PromptDispatchDisposition } from "./agent-prompt.js";
-import { parseAgentMessage, parseAgentMessages } from "./agent-messages/index.js";
+import {
+  parseAgentMessage,
+  parseSlashCommand,
+  parseAgentMessages,
+} from "./agent-messages/index.js";
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -4150,7 +4154,9 @@ class HeldTurnAgentSession implements AgentSession {
   }
 
   tryHandleOutOfBand(prompt: AgentPromptInput) {
-    return prompt === "/side-command" ? { run: async () => {} } : null;
+    return parseSlashCommand(String(prompt))?.commandName === "side-command"
+      ? { run: async () => {} }
+      : null;
   }
 
   async steerActiveTurn(prompt: AgentPromptInput) {
@@ -6292,7 +6298,13 @@ describe("send_agent_prompt MCP tool to an OMP child", () => {
         flush();
         await vi.waitFor(() => {
           expect(ompSession.prompts).toEqual([
-            { message: "then summarize the logs", imageCount: 0, streamingBehavior },
+            {
+              message: expect.stringMatching(
+                /^then summarize the logs\n\n<paseo-message kind="agent-message" /,
+              ),
+              imageCount: 0,
+              streamingBehavior,
+            },
           ]);
         });
         expect(ordinaryBeforeDispatch).toBe(0);
@@ -6372,7 +6384,13 @@ describe("send_agent_prompt MCP tool to an OMP child", () => {
       });
       await vi.waitFor(() => {
         expect(ompSession.prompts).toEqual([
-          { message: "check the build", imageCount: 0, streamingBehavior: "followUp" },
+          {
+            message: expect.stringMatching(
+              /^check the build\n\n<paseo-message kind="agent-message" /,
+            ),
+            imageCount: 0,
+            streamingBehavior: "followUp",
+          },
         ]);
       });
 

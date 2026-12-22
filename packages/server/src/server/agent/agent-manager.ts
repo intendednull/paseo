@@ -147,11 +147,7 @@ import {
   RewindOutcomeUnknownError,
   type RewindMode,
 } from "./rewind/rewind.js";
-import {
-  isNotificationOnlyPrompt,
-  parseAgentMessage,
-  projectAgentMessages,
-} from "./agent-messages/index.js";
+import { isNotificationOnlyPrompt, projectAgentMessages } from "./agent-messages/index.js";
 import { isStaleProviderSessionError } from "./stale-provider-session-error.js";
 import { DefaultProviderExecutableNotFoundError } from "./provider-launch-config.js";
 import { AgentMcpTokenRegistry } from "./mcp-token-registry.js";
@@ -5128,12 +5124,9 @@ export class AgentManager {
   ): Promise<boolean> {
     const agent = await this.findOutOfBandRecipient(agentId);
     if (!agent) return false;
-    // Providers parse slash commands from the raw text, so a command another agent sent
-    // must reach them without its sender envelope.
-    const agentMessage = typeof prompt === "string" ? parseAgentMessage(prompt) : null;
-    const handler = agent.session.tryHandleOutOfBand?.(
-      agentMessage?.source ? agentMessage.text : prompt,
-    );
+    // Providers read the command with parseSlashCommand, which keeps a sender's marker out of its
+    // arguments and lets text meant for the model carry it.
+    const handler = agent.session.tryHandleOutOfBand?.(prompt);
     if (!handler) {
       return false;
     }

@@ -1,3 +1,4 @@
+import { prepareAgentMessage } from "../../agent-messages/index.js";
 import {
   closeSync,
   existsSync,
@@ -3975,6 +3976,55 @@ describe("PiRpcAgentClient", () => {
       },
     ]);
   });
+
+  test("marked Pi commands get the typed arguments", async () => {
+    const { pi, session } = await createSession();
+    const fakeSession = pi.latestSession();
+    fakeSession.commands = [
+      { name: "keepwarm", description: "Keep the cache warm", source: "extension" },
+    ];
+    const marked = (text: string) =>
+      String(prepareAgentMessage(text, { kind: "local-process" }, "message-1").prompt);
+    const run = (text: string) =>
+      session.tryHandleOutOfBand(marked(text))?.run({ emit: () => undefined });
+
+    await run("/compact focus on tests");
+    expect(fakeSession.compactRequests).toEqual([{ customInstructions: "focus on tests" }]);
+    await run("/autocompact off");
+    expect(fakeSession.state.autoCompactionEnabled).toBe(false);
+
+    await session.startTurn("run");
+    await flushTurnScheduling();
+    await run("/keepwarm on 3h");
+    await flushTurnScheduling();
+    expect(fakeSession.prompts.map((prompt) => prompt.message)).toEqual(["run", "/keepwarm on 3h"]);
+  });
+
+  test.each([
+    ["/fix-tests unit slow", /^\/fix-tests unit slow$/],
+    ["/keepwarm", /^\/keepwarm$/],
+    // The model reads a skill's arguments. Pi ends the skill's name at the first space.
+    ["/skill:review", /^\/skill:review \n\n<paseo-message kind="local-process" /],
+    [
+      "/skill:review the parser",
+      /^\/skill:review the parser\n\n<paseo-message kind="local-process" /,
+    ],
+    ["/not-listed text", /^\/not-listed text\n\n<paseo-message kind="local-process" /],
+  ])(
+    "a marked %s starts a turn that keeps the sender unless Pi splits or runs it",
+    async (text, expected) => {
+      const { pi, session } = await createSession();
+      const fakeSession = pi.latestSession();
+      fakeSession.commands = [
+        { name: "keepwarm", description: "Keep the cache warm", source: "extension" },
+        { name: "fix-tests", description: "Fix tests", source: "prompt" },
+        { name: "skill:review", description: "Review", source: "skill" },
+      ];
+      await session.startTurn(prepareAgentMessage(text, { kind: "local-process" }, "m1").prompt);
+      await vi.waitFor(() => expect(fakeSession.prompts).toHaveLength(1));
+      expect(fakeSession.prompts[0]!.message).toMatch(expected);
+    },
+  );
 
   test("executes Pi compact through RPC instead of prompt text", async () => {
     const { pi, session } = await createSession();

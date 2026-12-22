@@ -1,3 +1,4 @@
+import { prepareAgentMessage } from "../../agent-messages/index.js";
 import { describe, expect, onTestFinished, test, vi } from "vitest";
 import { setImmediate as waitForImmediate, setTimeout as delay } from "node:timers/promises";
 import { createHash, randomUUID } from "node:crypto";
@@ -102,6 +103,38 @@ test("an idle follow-up is submitted as a prompt so OMP can start a turn", async
   expect(runtime.latestSession().prompts).toEqual([
     { message: "check the build", imageCount: 0, streamingBehavior: "followUp" },
   ]);
+});
+
+const fromLocalProcess = (text: string): string =>
+  String(prepareAgentMessage(text, { kind: "local-process" }, "message-1").prompt);
+
+test("marked OMP commands get the typed arguments, and a message to the model names its sender", async () => {
+  const runtime = new FakeOmp();
+  const client = new OmpAgentClient({ logger: createTestLogger(), runtime });
+  const session = await client.createSession({ provider: "omp", cwd: process.cwd() });
+  onTestFinished(() => session.close());
+  const fakeSession = runtime.latestSession();
+  const run = (text: string) =>
+    session.tryHandleOutOfBand?.(fromLocalProcess(text))?.run({ emit: () => undefined });
+
+  await run("/compact focus on tests");
+  expect(fakeSession.compactRequests).toEqual([{ customInstructions: "focus on tests" }]);
+  await run("/autocompact off");
+  expect(fakeSession.state.autoCompactionEnabled).toBe(false);
+  await run("/follow-up check the build");
+  expect(fakeSession.prompts.map((prompt) => prompt.message)).toEqual([
+    fromLocalProcess("check the build"),
+  ]);
+});
+
+test("a marked command OMP lists reaches it with the typed arguments", async () => {
+  const runtime = new FakeOmp();
+  const client = new OmpAgentClient({ logger: createTestLogger(), runtime });
+  const session = await client.createSession({ provider: "omp", cwd: process.cwd() });
+  onTestFinished(() => session.close());
+  await session.startTurn(fromLocalProcess("/jobs kill 3"));
+  await vi.waitFor(() => expect(runtime.latestSession().prompts).toHaveLength(1));
+  expect(runtime.latestSession().prompts[0]).toMatchObject({ message: "/jobs kill 3" });
 });
 
 test("OMP ready timeout defaults to 20 seconds and RPC timeout overrides both", () => {

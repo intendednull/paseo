@@ -1,6 +1,7 @@
 import type { AttachedAgentTool, PluginSessionsRuntime } from "../plugins/agent-tools.js";
 import { createIdleRuntimeCleanup } from "./idle-runtime-cleanup/index.js";
 import {
+  parseSlashCommand,
   prepareAgentMessage,
   formatAgentMessage,
   formatSystemNotificationPrompt,
@@ -15281,7 +15282,7 @@ test("authoritative timeline records a daemon-handled submitted prompt before it
   }
 });
 
-test("tryRunOutOfBand gives providers the command another agent sent, not its envelope", async () => {
+test("tryRunOutOfBand gives providers the marked command another agent sent", async () => {
   const workdir = mkdtempSync(join(tmpdir(), "agent-manager-agent-out-of-band-"));
   const seenPrompts: AgentPromptInput[] = [];
   const acceptanceOrder: string[] = [];
@@ -15289,7 +15290,7 @@ test("tryRunOutOfBand gives providers the command another agent sent, not its en
   class SlashCommandSession extends TestAgentSession {
     override tryHandleOutOfBand(prompt: AgentPromptInput) {
       seenPrompts.push(prompt);
-      return prompt === "/handled"
+      return parseSlashCommand(String(prompt))?.text === "/handled"
         ? {
             run: async () => {
               acceptanceOrder.push("run");
@@ -15316,7 +15317,7 @@ test("tryRunOutOfBand gives providers the command another agent sent, not its en
       }),
     ).toBe(true);
     await vi.waitFor(() => expect(acceptanceOrder).toEqual(["accepted", "run"]));
-    expect(seenPrompts).toEqual(["/handled"]);
+    expect(seenPrompts).toEqual([fromAgent.prompt]);
 
     // A human who pastes an envelope gets it quoted, and it stays a plain prompt.
     const pasted = prepareAgentMessage(String(fromAgent.prompt));
