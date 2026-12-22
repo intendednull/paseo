@@ -35,6 +35,10 @@ export const CompactUsageReportSchema = z.object({
   details: z.array(DetailSchema).optional(),
 });
 
+/**
+ * An agent gets a report's `breakdown` as the source's own short version of it, in `balances` and
+ * `details`: the full one is many times longer and worded for the card.
+ */
 export function projectCompactUsageReport(
   report: TargetUsageReport,
 ): z.infer<typeof CompactUsageReportSchema> {

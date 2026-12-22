@@ -2736,6 +2736,15 @@ export const ar: TranslationResources = {
       minutes_other: "{{value}} دقيقة",
       pair: "{{first}} و{{second}}",
     },
+    // Fork feature (a usage report's breakdown); English in every language for now.
+    breakdown: {
+      showBy: "Show by",
+      about: "How this is counted",
+      ends: "ends {{time}}",
+      due: "due {{time}}",
+      wasDue: "was due {{time}}",
+      lastKnown: "Not current: these figures are from {{relativeTime}}.",
+    },
     timing: {
       lastUpdated: "آخر تحديث {{relativeTime}}",
       noSuccessfulUpdate: "لا يوجد تحديث ناجح",

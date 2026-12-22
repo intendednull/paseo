@@ -47,7 +47,12 @@ npm run typecheck --workspace=@getpaseo/server --workspace=@getpaseo/client --wo
   src/server/websocket-server.relay-reconnect.test.ts \
   src/server/agent/mcp-token-auth.e2e.test.ts \
   src/server/connection-origin.test.ts src/server/message-origin.e2e.test.ts \
-  src/server/agent/permission-response.test.ts)
+  src/server/agent/permission-response.test.ts \
+  src/server/agent/tools/usage-projection.test.ts src/server/session/usage \
+  src/server/plugins/usage-sources/)
+(cd packages/protocol && npx vitest run src/messages.wire-compat.test.ts)
+(cd packages/server && npx vitest run \
+  src/server/plugins/usage-sources.e2e.test.ts -t "lists built-in")
 (cd packages/server && npx vitest run \
   src/server/agent/providers/claude/agent.test.ts src/server/agent/providers/acp-agent.test.ts \
   src/server/agent/providers/pi/agent.test.ts src/server/agent/plugin-provider.test.ts \
@@ -75,6 +80,12 @@ npm run typecheck --workspace=@getpaseo/server --workspace=@getpaseo/client --wo
   src/types/stream.test.ts src/composer/queue/view.test.ts \
   src/runtime/replica-cache/index.test.ts \
   src/plugins/execution-approval src/plugins/registry.test.ts \
-  src/plugins/catalog-sync.test.ts src/plugins/catalog-sync-model.test.ts)
+  src/plugins/catalog-sync.test.ts src/plugins/catalog-sync-model.test.ts src/usage)
+# The views themselves, in a browser: where there is one (Playwright does not fetch it here).
+if [ -n "${PLAYWRIGHT_BROWSERS_PATH:-}" ]; then
+  (cd packages/app && npx vitest run --project browser src/usage src/components/ui/segmented-control.browser.test.tsx)
+else
+  echo "gate: PLAYWRIGHT_BROWSERS_PATH is not set: the browser tests of src/usage did not run" >&2
+fi
 (cd packages/desktop && npx vitest run src/desktop-startup.test.ts src/preload-sandbox.test.ts)
 '

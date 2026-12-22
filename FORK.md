@@ -137,6 +137,7 @@ The commit trailers are authoritative; this is the summary.
 | fix(dictation): keep waiting while a slow transcription makes progress     | upstream extends the dictation finish timeout on progress             |
 | fix(app): the microphone button says why dictation can't start             | upstream answers clicks while dictation can't start                   |
 | feat(app): offer a reload when the server has a newer page                 | upstream's web app offers a reload for a newer build                  |
+| feat(app): a usage card can show what an amount is made of                 | upstream's usage reports carry nested costs                           |
 
 ## Branches
 

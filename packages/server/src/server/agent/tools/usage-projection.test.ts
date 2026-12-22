@@ -38,6 +38,34 @@ test("projects usage without UI chrome and retains quota and balances", () => {
   });
 });
 
+test("leaves a breakdown to the card: agents get the source's short version of it", () => {
+  const projected = projectCompactUsageReport({
+    id: "costs:all",
+    status: "ready",
+    stale: false,
+    entry: {
+      id: "costs:all",
+      sourceId: "costs",
+      sourceLabel: "Costs",
+      account: {},
+      fetchedAt: "now",
+      report: {
+        status: "available",
+        windows: [],
+        balances: [{ id: "rate", label: "Per hour", used: 3, unit: "usd" }],
+        details: [{ id: "top", label: "Alpha", value: "$2.00/h" }],
+        breakdown: {
+          measures: [{ id: "rate", label: "Running now", shortLabel: "Per hour", total: "$3.00" }],
+          rows: [{ id: "alpha", label: "Alpha", values: { rate: { text: "$3.00" } } }],
+        },
+      },
+    },
+  });
+  expect(projected).not.toHaveProperty("breakdown");
+  expect(projected.balances).toHaveLength(1);
+  expect(projected.details).toEqual([{ id: "top", label: "Alpha", value: "$2.00/h" }]);
+});
+
 test("projects pending, manual and errors with retained readings", () => {
   expect(
     projectCompactUsageReport({ id: "x:a", status: "pending", sourceId: "x", sourceLabel: "X" }),

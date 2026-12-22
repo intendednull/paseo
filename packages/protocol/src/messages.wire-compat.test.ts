@@ -732,6 +732,76 @@ test("usage login errors are additive and older reports still parse", () => {
   });
 });
 
+test("a usage report's breakdown is additive: older clients keep its balances and details", () => {
+  const short = {
+    status: "available",
+    windows: [],
+    balances: [{ id: "rate", label: "Per hour", used: 3, unit: "usd" }],
+    details: [{ id: "top", label: "Alpha", value: "$2.00/h" }],
+  };
+  const breakdown = {
+    alerts: [{ id: "late", title: "Alpha: tests is 20 min past its end time", tone: "danger" }],
+    measures: [
+      {
+        id: "rate",
+        label: "Running now",
+        shortLabel: "Per hour",
+        total: "$3.00",
+        balanceId: "rate",
+      },
+    ],
+    rows: [
+      {
+        id: "alpha",
+        label: "Alpha",
+        endsAt: "2026-10-05T12:00:00.000Z",
+        values: { rate: { text: "$3.00", share: 1 } },
+        note: "Started by someone",
+        rows: [
+          {
+            id: "tests",
+            label: "tests",
+            values: { rate: { text: "$3.00", share: 1 } },
+            rows: [{ id: "one", label: "one", values: { rate: { text: "$3.00" } } }],
+          },
+        ],
+      },
+    ],
+    notes: ["List price."],
+  };
+  const message = (report: unknown) => ({
+    type: "usage.list_reports.update",
+    payload: {
+      requestId: "usage",
+      report: {
+        id: "costs:all",
+        account: {},
+        fetchedAt: "2026-10-05T00:00:00.000Z",
+        sourceId: "costs",
+        sourceLabel: "Costs",
+        report,
+      },
+    },
+  });
+  const current = message({ ...short, breakdown });
+  expect(SessionOutboundMessageSchema.parse(current)).toEqual(current);
+  // A host without the field, and a client from before it.
+  expect(SessionOutboundMessageSchema.parse(message(short))).toEqual(message(short));
+  const before = z.object({
+    payload: z.object({
+      report: z.object({
+        report: z.object({
+          status: z.literal("available"),
+          windows: z.array(z.unknown()),
+          balances: z.array(z.unknown()).optional(),
+          details: z.array(z.unknown()).optional(),
+        }),
+      }),
+    }),
+  });
+  expect(before.parse(current).payload.report.report).toEqual(short);
+});
+
 test("usage entries accept older failures and additive successful snapshots", () => {
   const oldEntry = {
     id: "source:account",

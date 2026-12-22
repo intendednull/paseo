@@ -137,6 +137,10 @@ test("lists built-in and subprocess usage; validates input and isolates fetch er
     expect(
       first.reports.find((entry) => entry.id === "fixture:one")?.report.windows[0]?.usedPct,
     ).toBe(1);
+    // From the plugin's process through the daemon to a client.
+    expect(first.reports.find((entry) => entry.id === "fixture:one")?.report).toMatchObject({
+      breakdown: { rows: [{ label: "Alpha", values: { used: { text: "$2.00", share: 1 } } }] },
+    });
     expect(first.reports.filter((entry) => entry.report.status === "error")).toHaveLength(2);
     expect(
       (await client.listUsageReports()).reports.find((entry) => entry.id === "fixture:one")?.report

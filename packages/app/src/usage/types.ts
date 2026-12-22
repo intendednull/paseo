@@ -14,6 +14,7 @@ export type UsageTone = ProviderUsageTone;
 export type AvailableUsageReport = Extract<UsageReport, { status: "available" }>;
 export type UsageWindow = AvailableUsageReport["windows"][number];
 export type UsageBalance = NonNullable<AvailableUsageReport["balances"]>[number];
+export type UsageBreakdown = NonNullable<AvailableUsageReport["breakdown"]>;
 export type UsageBalanceUnit = UsageBalance["unit"];
 
 /** What a host's usage surface shows. `unavailable` is a host state, not a failed request. */

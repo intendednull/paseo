@@ -40,6 +40,10 @@ export default function contribute(server: PluginServerContext) {
             utilizationPct: fetches,
           }),
         ],
+        breakdown: {
+          measures: [{ id: "used", label: "Used", shortLabel: "Used", total: "$2.00" }],
+          rows: [{ id: "alpha", label: "Alpha", values: { used: { text: "$2.00", share: 1 } } }],
+        },
       };
     },
   });

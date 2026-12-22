@@ -7992,6 +7992,79 @@ export const UsageProblemSchema = z.discriminatedUnion("kind", [
   }),
   z.object({ kind: z.literal("no_quota"), detail: z.string() }),
 ]);
+export const UsageBreakdownValueSchema = z.object({
+  /** The amount as shown, already rounded so the rows add up to the measure's total. */
+  text: z.string(),
+  /** The row's share of the measure, 0 to 1: its place in the order and in the strip. */
+  share: z.number().optional(),
+  /** Said about this amount only, e.g. "estimated". */
+  detail: z.string().optional(),
+});
+const usageBreakdownRowShape = {
+  id: z.string(),
+  label: z.string(),
+  /** A second line, e.g. how many hosts and who started them. */
+  detail: z.string().optional(),
+  /** Said once the row is opened, above its parts. */
+  note: z.string().optional(),
+  /** When what the row shows is due to end; the app writes it in the viewer's time zone. */
+  endsAt: z.iso.datetime().optional(),
+  tone: ProviderUsageToneSchema.optional(),
+  /** By measure ID. A row is not shown under a measure it has no value for. */
+  values: z.record(z.string(), UsageBreakdownValueSchema),
+};
+/**
+ * What an amount is made of: one or more totals side by side, and rows that add up to each. The
+ * user reads one measure's rows at a time and opens a row for the ones it is made of, up to two
+ * levels down.
+ */
+export const UsageBreakdownSchema = z.object({
+  /** Shown before the totals. */
+  alerts: z
+    .array(
+      z.object({
+        id: z.string(),
+        title: z.string(),
+        detail: z.string().optional(),
+        endsAt: z.iso.datetime().optional(),
+        tone: ProviderUsageToneSchema.optional(),
+      }),
+    )
+    .optional(),
+  measures: z.array(
+    z.object({
+      id: z.string(),
+      /** What the total is, e.g. "Running now". */
+      label: z.string(),
+      /** Names the measure in the switch between them, e.g. "Per hour". */
+      shortLabel: z.string(),
+      total: z.string(),
+      /** Read after the total, e.g. "/ hour". */
+      suffix: z.string().optional(),
+      note: z.string().optional(),
+      /** The balance that carries the same total, so it can be pinned from here. */
+      balanceId: z.string().optional(),
+      /** How the measure is counted; the user opens it while this measure is picked. */
+      about: z.array(z.string()).optional(),
+    }),
+  ),
+  rows: z.array(
+    z.object({
+      ...usageBreakdownRowShape,
+      /** Starts opened. */
+      open: z.boolean().optional(),
+      rows: z
+        .array(
+          z.object({
+            ...usageBreakdownRowShape,
+            rows: z.array(z.object(usageBreakdownRowShape)).optional(),
+          }),
+        )
+        .optional(),
+    }),
+  ),
+  notes: z.array(z.string()).optional(),
+});
 const AvailableUsageReportSchema = z.object({
   status: z.literal("available"),
   planLabel: z.string().optional(),
@@ -7999,6 +8072,11 @@ const AvailableUsageReportSchema = z.object({
   windows: z.array(ProviderUsageWindowSchema),
   balances: z.array(ProviderUsageBalanceSchema).optional(),
   details: z.array(ProviderUsageDetailSchema).optional(),
+  /**
+   * Shown instead of `balances` and `details`, which carry the same in short for older apps, the
+   * CLI and agents.
+   */
+  breakdown: UsageBreakdownSchema.optional(),
 });
 /**
  * A failed fetch. `retryAt` is when the source says asking again can succeed, such as a vendor's
@@ -9186,6 +9264,7 @@ export type ProviderInstallationUpdateCleared = Omit<
 >;
 export type ProviderUsageTone = z.infer<typeof ProviderUsageToneSchema>;
 export type UsageProblem = z.infer<typeof UsageProblemSchema>;
+export type UsageBreakdown = z.infer<typeof UsageBreakdownSchema>;
 export type UsageReport = z.infer<typeof UsageReportSchema>;
 export type UsageReportEntry = z.infer<typeof UsageReportEntrySchema>;
 export type UsageListReportsResponseMessage = z.infer<typeof UsageListReportsResponseMessageSchema>;

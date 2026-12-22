@@ -1,6 +1,6 @@
 import GripVertical from "lucide-react-native/icons/grip-vertical";
 import RotateCw from "lucide-react-native/icons/rotate-cw";
-import { useMemo } from "react";
+import { useMemo, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Text, View, type StyleProp, type TextStyle } from "react-native";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
@@ -18,6 +18,8 @@ import { useRevealsWithoutHover } from "@/hooks/hover-reveal";
 import type { TFunction } from "i18next";
 import { useCallback } from "react";
 import { UsageBalanceBar } from "./balance-bar";
+import { isReadingStale } from "./breakdown";
+import { UsageBreakdownView } from "./breakdown-view";
 import type { UsageDisplay } from "./display";
 import {
   formatAgo,
@@ -27,9 +29,16 @@ import {
 } from "./format";
 import { resolveUsageReport, type UsageRefresh } from "./model";
 import { canPinBalance } from "./pinned";
+import { UsagePinGlyph, UsagePinRow } from "./pin-row";
 import { useReportRefresh } from "./queries";
 import { UsageSourceIcon } from "./source-icon";
-import type { UsageBalance, UsageReport, UsageReportEntry, UsageWindow } from "./types";
+import type {
+  UsageBalance,
+  UsageBreakdown,
+  UsageReport,
+  UsageReportEntry,
+  UsageWindow,
+} from "./types";
 import { UsageWindowBar } from "./window-bar";
 import { useRelativeTimeTick } from "./use-relative-time-tick";
 
@@ -168,8 +177,8 @@ function UsageCardBody({
   const { t } = useTranslation();
   const {
     windows,
-    balances,
     details,
+    breakdown,
     retained,
     successfulAt,
     forecastAt,
@@ -177,6 +186,8 @@ function UsageCardBody({
     notice,
     deferredRetryAt,
   } = report;
+  // The breakdown says all the balances and details do.
+  const balances = breakdown ? [] : report.balances;
   const footer = entry.account.label ?? null;
   // A not-fetched report has no successful update to timestamp.
   const showsFreshness = showsFreshnessInline && entry.report.status !== "not_fetched";
@@ -220,7 +231,18 @@ function UsageCardBody({
         </View>
       ) : null}
 
-      {details.length > 0 ? (
+      {breakdown ? (
+        <CardBreakdown
+          entry={entry}
+          breakdown={breakdown}
+          balances={report.balances}
+          successfulAt={successfulAt}
+          display={display}
+          pinnable={pinnable}
+        />
+      ) : null}
+
+      {!breakdown && details.length > 0 ? (
         <View style={styles.details}>
           {details.map((detail) => (
             <View key={detail.id} style={styles.detailRow}>
@@ -345,6 +367,100 @@ function CardBalanceBar({
       pinLabel={`${t("providerUsage.pin")} ${entry.sourceLabel} ${formatProviderUsageLabel(balance.id, balance.label, t)}`}
       pinTestID={`usage-pin-${entry.sourceId}-balance-${balance.id}`}
     />
+  );
+}
+
+function CardBreakdown({
+  entry,
+  breakdown,
+  balances,
+  successfulAt,
+  display,
+  pinnable,
+}: {
+  entry: UsageReportEntry;
+  breakdown: UsageBreakdown;
+  balances: UsageBalance[];
+  successfulAt: string | null;
+  display: UsageDisplay;
+  pinnable: boolean;
+}) {
+  const renderTotal = useCallback(
+    (measure: UsageBreakdown["measures"][number], children: ReactNode) => {
+      const balance = balances.find((candidate) => candidate.id === measure.balanceId);
+      if (!balance) return <View style={styles.unpinnedTotal}>{children}</View>;
+      return (
+        <CardBreakdownTotal
+          entry={entry}
+          balance={balance}
+          label={measure.label}
+          value={[measure.total, measure.suffix].filter(Boolean).join(" ")}
+          note={measure.note ?? null}
+          display={display}
+          pinnable={pinnable}
+        >
+          {children}
+        </CardBreakdownTotal>
+      );
+    },
+    [balances, display, entry, pinnable],
+  );
+  return (
+    <UsageBreakdownView
+      breakdown={breakdown}
+      stale={isReadingStale(entry)}
+      successfulAt={successfulAt}
+      renderTotal={renderTotal}
+    />
+  );
+}
+
+/** A breakdown's total, which pins the balance that carries it. */
+function CardBreakdownTotal({
+  entry,
+  balance,
+  label,
+  value,
+  note,
+  display,
+  pinnable,
+  children,
+}: {
+  entry: UsageReportEntry;
+  balance: UsageBalance;
+  label: string;
+  value: string;
+  note: string | null;
+  display: UsageDisplay;
+  pinnable: boolean;
+  children: ReactNode;
+}) {
+  const { t } = useTranslation();
+  const { togglePin } = display;
+  const target = useMemo(
+    () => ({ sourceId: entry.sourceId, balanceId: balance.id }),
+    [balance.id, entry.sourceId],
+  );
+  const onTogglePin = useCallback(() => togglePin(target), [target, togglePin]);
+  const pinned = display.isPinned(target);
+  const canPin = pinnable && canPinBalance(balance);
+  const pin = useMemo(
+    () => ({
+      pinnable: canPin,
+      pinned,
+      onTogglePin,
+      pinLabel: `${t("providerUsage.pin")} ${entry.sourceLabel} ${label}`,
+      pinTestID: `usage-pin-${entry.sourceId}-balance-${balance.id}`,
+    }),
+    [balance.id, canPin, entry.sourceId, entry.sourceLabel, label, onTogglePin, pinned, t],
+  );
+  return (
+    <UsagePinRow pin={pin} value={value} trailing={note}>
+      <View style={styles.pinnableTotal}>
+        <View style={styles.pinnableTotalText}>{children}</View>
+        {canPin ? <UsagePinGlyph pinned={pinned} /> : null}
+      </View>
+    </UsagePinRow>
   );
 }
 
@@ -519,6 +635,18 @@ const styles = StyleSheet.create((theme) => ({
   },
   details: {
     gap: theme.spacing[1],
+  },
+  pinnableTotal: {
+    flexDirection: "row",
+    gap: theme.spacing[2],
+  },
+  // As high as a pin row, so totals side by side line up.
+  unpinnedTotal: {
+    paddingVertical: theme.spacing[1.5],
+  },
+  // The pin sits at the total's right edge, level with its label.
+  pinnableTotalText: {
+    flex: 1,
   },
   detailRow: {
     flexDirection: "row",

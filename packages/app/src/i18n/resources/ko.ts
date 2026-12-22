@@ -2732,6 +2732,15 @@ export const ko: TranslationResources = {
       minutes: "{{value}}분",
       pair: "{{first}} {{second}}",
     },
+    // Fork feature (a usage report's breakdown); English in every language for now.
+    breakdown: {
+      showBy: "Show by",
+      about: "How this is counted",
+      ends: "ends {{time}}",
+      due: "due {{time}}",
+      wasDue: "was due {{time}}",
+      lastKnown: "Not current: these figures are from {{relativeTime}}.",
+    },
     timing: {
       lastUpdated: "마지막 업데이트: {{relativeTime}}",
       noSuccessfulUpdate: "성공한 업데이트가 없습니다",

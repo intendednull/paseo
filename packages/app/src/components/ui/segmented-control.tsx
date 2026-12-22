@@ -209,6 +209,8 @@ function SegmentItem<T extends string>({
       accessibilityRole="button"
       accessibilityState={accessibilityState}
       aria-selected={isSelected}
+      // A button has no selected state to announce; pressed is the one screen readers say.
+      aria-pressed={isSelected}
       disabled={option.disabled}
       testID={option.testID}
       hitSlop={hitSlop}

@@ -2674,6 +2674,15 @@ export const zhCN: TranslationResources = {
       minutes: "{{value}}分钟",
       pair: "{{first}}{{second}}",
     },
+    // Fork feature (a usage report's breakdown); English in every language for now.
+    breakdown: {
+      showBy: "Show by",
+      about: "How this is counted",
+      ends: "ends {{time}}",
+      due: "due {{time}}",
+      wasDue: "was due {{time}}",
+      lastKnown: "Not current: these figures are from {{relativeTime}}.",
+    },
     timing: {
       lastUpdated: "上次更新于 {{relativeTime}}",
       noSuccessfulUpdate: "尚无成功更新",

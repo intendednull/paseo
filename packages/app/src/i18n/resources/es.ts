@@ -2761,6 +2761,15 @@ export const es: TranslationResources = {
       minutes: "{{value}} min",
       pair: "{{first}} {{second}}",
     },
+    // Fork feature (a usage report's breakdown); English in every language for now.
+    breakdown: {
+      showBy: "Show by",
+      about: "How this is counted",
+      ends: "ends {{time}}",
+      due: "due {{time}}",
+      wasDue: "was due {{time}}",
+      lastKnown: "Not current: these figures are from {{relativeTime}}.",
+    },
     timing: {
       lastUpdated: "Última actualización {{relativeTime}}",
       noSuccessfulUpdate: "No hay actualizaciones correctas",

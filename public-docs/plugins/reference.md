@@ -662,6 +662,7 @@ type UsageReport =
       windows: UsageWindow[];
       balances?: UsageBalance[];
       details?: UsageDetail[];
+      breakdown?: UsageBreakdown;
     }
   | { status: "unavailable"; problem: UsageProblem }
   | { status: "error"; error: string; retryAt?: string };
@@ -775,6 +776,12 @@ Report every number the user may want to watch, such as credits or spend, as a b
 detail. Users can pin balances to the sidebar beside windows, keyed by source and balance ID the
 same way; details are text and never pin. Give a balance a `shortLabel` as you would a window,
 such as `"cr"`, or `""` when its unit already names it, as a dollar amount does.
+
+A report may also carry a `breakdown`: one or more totals side by side, and rows that add up to
+each, which open to the rows they are made of. The card shows it instead of the balances and
+details, so keep those as the short version for the CLI, agents and apps that don't draw it. Amounts
+are text: round them so that the rows add up to the total. A measure's `balanceId` names the balance
+that pins it. Its shape is `UsageBreakdown` in `@getpaseo/plugin/server/usage`.
 
 Re-read the selected store in `fetch()` so the CLI's token rotations take effect. If you discover
 a specific account, pass its identity in the input and verify it before returning usage.

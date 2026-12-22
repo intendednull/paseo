@@ -2728,6 +2728,15 @@ export const ja: TranslationResources = {
       minutes: "{{value}}分",
       pair: "{{first}}{{second}}",
     },
+    // Fork feature (a usage report's breakdown); English in every language for now.
+    breakdown: {
+      showBy: "Show by",
+      about: "How this is counted",
+      ends: "ends {{time}}",
+      due: "due {{time}}",
+      wasDue: "was due {{time}}",
+      lastKnown: "Not current: these figures are from {{relativeTime}}.",
+    },
     timing: {
       lastUpdated: "最終更新: {{relativeTime}}",
       noSuccessfulUpdate: "正常な更新はまだありません",

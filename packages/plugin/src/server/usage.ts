@@ -46,6 +46,69 @@ export interface UsageDetail {
   tone?: UsageWindow["tone"];
 }
 
+export interface UsageBreakdownValue {
+  /** The amount as shown. Round so that the rows add up to the measure's total. */
+  text: string;
+  /** The row's share of the measure, 0 to 1. Rows are ordered by it; ones without it come last. */
+  share?: number;
+  /** Said about this amount only, e.g. "estimated". */
+  detail?: string;
+}
+
+export interface UsageBreakdownItem {
+  id: string;
+  label: string;
+  /** A second line, e.g. how many hosts and who started them. */
+  detail?: string;
+  /** Said once the row is opened, above its parts. */
+  note?: string;
+  /** ISO time when what the row shows is due to end, shown in the viewer's time zone. */
+  endsAt?: string;
+  tone?: UsageWindow["tone"];
+  /** By measure ID. A row is not shown under a measure it has no value for. */
+  values: Record<string, UsageBreakdownValue>;
+}
+
+export interface UsageBreakdownRow extends UsageBreakdownItem {
+  /** Starts opened. */
+  open?: boolean;
+  /** What the row is made of; the user opens the row to see them. One of them may have parts too. */
+  rows?: (UsageBreakdownItem & { rows?: UsageBreakdownItem[] })[];
+}
+
+/**
+ * What an amount is made of: totals side by side, and rows that add up to each. Apps that show it
+ * leave out the report's `balances` and `details`; keep those as the short version for older apps,
+ * the CLI and agents, which ignore this.
+ */
+export interface UsageBreakdown {
+  /** What needs a look, shown before the totals. */
+  alerts?: {
+    id: string;
+    title: string;
+    detail?: string;
+    endsAt?: string;
+    tone?: UsageWindow["tone"];
+  }[];
+  measures: {
+    id: string;
+    /** What the total is, e.g. "Running now". */
+    label: string;
+    /** Names the measure in the switch between them, e.g. "Per hour". */
+    shortLabel: string;
+    total: string;
+    /** Read after the total, e.g. "/ hour". */
+    suffix?: string;
+    note?: string;
+    /** The balance that carries the same total, so the user can pin it from here. */
+    balanceId?: string;
+    /** How the measure is counted; the user opens it while this measure is picked. */
+    about?: string[];
+  }[];
+  rows: UsageBreakdownRow[];
+  notes?: string[];
+}
+
 export type UsageProblem =
   | { kind: "expired"; expiresAt: string; refreshedBy?: string }
   | { kind: "rejected"; status: number; refreshedBy?: string }
@@ -60,6 +123,7 @@ export type UsageReport =
       windows: UsageWindow[];
       balances?: UsageBalance[];
       details?: UsageDetail[];
+      breakdown?: UsageBreakdown;
     }
   | { status: "unavailable"; problem: UsageProblem }
   | {
