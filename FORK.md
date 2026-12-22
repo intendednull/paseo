@@ -134,6 +134,7 @@ The commit trailers are authoritative; this is the summary.
 | feat(server): say when a message or an answer came from a local process    | upstream labels messages by the connection they came from             |
 | fix(server): a marked slash command keeps the arguments its sender typed   | upstream labels messages by the connection they came from             |
 | feat(app): a plugin approval covers only the code that was approved        | upstream ties plugin approvals to the approved code                   |
+| fix(dictation): keep waiting while a slow transcription makes progress     | upstream extends the dictation finish timeout on progress             |
 
 ## Branches
 

@@ -5,7 +5,10 @@ import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
 import { EventEmitter } from "node:events";
 import pino from "pino";
 
-import { DictationStreamManager } from "./dictation-stream-manager.js";
+import {
+  DictationStreamManager,
+  type DictationStreamOutboundMessage,
+} from "./dictation-stream-manager.js";
 import { loadPersistedConfig } from "../persisted-config.js";
 import { resolveSpeechConfig } from "../speech/speech-config-resolver.js";
 import type {
@@ -468,67 +471,6 @@ describe("DictationStreamManager (provider-agnostic provider)", () => {
     expect(session.closed).toBe(true);
   });
 
-  it("adapts finish timeout based on pending committed segments", async () => {
-    const session = new FakeRealtimeSession();
-    const emitted: Array<{ type: string; payload: unknown }> = [];
-    const manager = new DictationStreamManager({
-      logger: pino({ level: "silent" }),
-      emit: (msg) => emitted.push(msg),
-      sessionId: "s1",
-      stt: new FakeSttProvider(session),
-      finalTimeoutMs: 5000,
-    });
-
-    await manager.handleStart("d-timeout", "audio/pcm;rate=24000;bits=16");
-    await manager.handleChunk({
-      dictationId: "d-timeout",
-      seq: 0,
-      audioBase64: buildPcmBase64(2000, 2400),
-      format: "audio/pcm;rate=24000;bits=16",
-    });
-
-    // Simulate a committed segment whose final transcript is still pending.
-    session.emitCommitted("seg-pending");
-
-    await manager.handleFinish("d-timeout", 0);
-
-    const finishAccepted = emitted.find((msg) => msg.type === "dictation_stream_finish_accepted");
-    expect(finishAccepted).toBeDefined();
-    expect(
-      (finishAccepted?.payload as { timeoutMs?: number } | undefined)?.timeoutMs,
-    ).toBeGreaterThan(5000);
-  });
-
-  it("does not extend the finish timeout for abandoned non-final transcripts", async () => {
-    const session = new FakeRealtimeSession();
-    const emitted: Array<{ type: string; payload: unknown }> = [];
-    const manager = new DictationStreamManager({
-      logger: pino({ level: "silent" }),
-      emit: (msg) => emitted.push(msg),
-      sessionId: "s1",
-      stt: new FakeSttProvider(session),
-      finalTimeoutMs: 5000,
-    });
-
-    await manager.handleStart("d-uncommitted-timeout", "audio/pcm;rate=24000;bits=16");
-    await manager.handleChunk({
-      dictationId: "d-uncommitted-timeout",
-      seq: 0,
-      audioBase64: buildPcmBase64(2000, 2400),
-      format: "audio/pcm;rate=24000;bits=16",
-    });
-
-    session.emitCommitted("seg-1");
-    session.emitTranscript("seg-1", "hello", true);
-    session.emitTranscript("seg-dangling", "hel", false);
-
-    await manager.handleFinish("d-uncommitted-timeout", 0);
-
-    const finishAccepted = emitted.find((msg) => msg.type === "dictation_stream_finish_accepted");
-    expect(finishAccepted).toBeDefined();
-    expect((finishAccepted?.payload as { timeoutMs?: number } | undefined)?.timeoutMs).toBe(20_000);
-  });
-
   it("drops dangling uncommitted non-final transcripts when finishing after silence tail clear", async () => {
     vi.useFakeTimers();
     const previousDebug = process.env.PASEO_DICTATION_DEBUG;
@@ -764,5 +706,157 @@ describe("DictationStreamManager voice lock timing", () => {
       expect.objectContaining({ late: true, verdict: "reject", wouldDrop: true }),
     );
     await vi.waitFor(() => expect(session.closed).toBe(true));
+  });
+});
+
+describe("DictationStreamManager waiting for the final transcript", () => {
+  const FORMAT = "audio/pcm;rate=24000;bits=16";
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.stubEnv("PASEO_DICTATION_DEBUG", "false");
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllEnvs();
+  });
+
+  class SelfSegmentingSession extends FakeRealtimeSession {
+    segmentsItself = true;
+
+    override commit(): void {
+      super.commit();
+      this.emitCommitted("seg");
+    }
+  }
+
+  function setup() {
+    const sessions: SelfSegmentingSession[] = [];
+    const emitted: DictationStreamOutboundMessage[] = [];
+    const manager = new DictationStreamManager({
+      logger: pino({ level: "silent" }),
+      emit: (msg) => emitted.push(msg),
+      sessionId: "s1",
+      stt: {
+        id: "fake",
+        createSession: () => {
+          const session = new SelfSegmentingSession();
+          sessions.push(session);
+          return session;
+        },
+      },
+    });
+    const submit = async (dictationId: string) => {
+      await manager.handleStart(dictationId, FORMAT);
+      await manager.handleChunk({
+        dictationId,
+        seq: 0,
+        audioBase64: buildPcmBase64(2000, 24000),
+        format: FORMAT,
+      });
+      await manager.handleFinish(dictationId, 0);
+      return sessions[sessions.length - 1]!;
+    };
+    const outcome = (dictationId: string) =>
+      emitted.find(
+        (msg) =>
+          (msg.type === "dictation_stream_final" || msg.type === "dictation_stream_error") &&
+          msg.payload.dictationId === dictationId,
+      );
+    return { manager, emitted, submit, outcome };
+  }
+
+  it.each([
+    ["reads audio", (session: FakeRealtimeSession) => session.emit("progress")],
+    [
+      "sends partials",
+      (session: FakeRealtimeSession, i: number) =>
+        session.emitTranscript("seg", `part ${i}`, false),
+    ],
+  ])("keeps waiting while a slow service still %s", async (_name, advance) => {
+    const { submit, outcome, emitted } = setup();
+    const session = await submit("slow");
+
+    for (let i = 0; i < 15; i += 1) {
+      await vi.advanceTimersByTimeAsync(40_000);
+      expect(outcome("slow")).toBeUndefined();
+      advance(session, i);
+    }
+    session.emitTranscript("seg", "all of it", true);
+    await tick();
+
+    expect(outcome("slow")).toMatchObject({
+      type: "dictation_stream_final",
+      payload: { text: "all of it" },
+    });
+    // The apps wait a fixed time from this message, so it must outlast the slow transcription.
+    const waits = emitted.flatMap((msg) =>
+      msg.type === "dictation_stream_finish_accepted" ? [msg.payload.timeoutMs] : [],
+    );
+    expect(waits).toHaveLength(1);
+    expect(waits[0]).toBeGreaterThan(15 * 40_000);
+  });
+
+  it("fails a dead service after a minute without progress, and the retry can then be slow", async () => {
+    const { submit, outcome } = setup();
+    const dead = await submit("first");
+
+    await vi.advanceTimersByTimeAsync(59_000);
+    expect(outcome("first")).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(outcome("first")).toMatchObject({
+      type: "dictation_stream_error",
+      payload: { retryable: true },
+    });
+    expect(dead.closed).toBe(true);
+
+    const retry = await submit("retry");
+    for (let i = 0; i < 10; i += 1) {
+      await vi.advanceTimersByTimeAsync(40_000);
+      dead.emit("progress");
+      retry.emit("progress");
+    }
+    retry.emitTranscript("seg", "second time", true);
+    await tick();
+    expect(outcome("retry")).toMatchObject({
+      type: "dictation_stream_final",
+      payload: { text: "second time" },
+    });
+  });
+
+  it("fails a service that dies partway, a minute after its last progress", async () => {
+    const { submit, outcome } = setup();
+    const session = await submit("partway");
+    await vi.advanceTimersByTimeAsync(50_000);
+    session.emit("progress");
+    await vi.advanceTimersByTimeAsync(59_000);
+    expect(outcome("partway")).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(outcome("partway")).toMatchObject({ type: "dictation_stream_error" });
+  });
+
+  it("counts audio still arriving after the finish request as progress", async () => {
+    const { manager, outcome } = setup();
+    await manager.handleStart("late", FORMAT);
+    const send = (seq: number) =>
+      manager.handleChunk({
+        dictationId: "late",
+        seq,
+        audioBase64: buildPcmBase64(2000, 2400),
+        format: FORMAT,
+      });
+    await send(0);
+    await manager.handleFinish("late", 9);
+    for (let seq = 1; seq <= 5; seq += 1) {
+      await vi.advanceTimersByTimeAsync(40_000);
+      await send(seq);
+    }
+    expect(outcome("late")).toBeUndefined();
+    // A chunk it already has is not progress.
+    await vi.advanceTimersByTimeAsync(40_000);
+    await send(5);
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(outcome("late")).toMatchObject({ type: "dictation_stream_error" });
   });
 });

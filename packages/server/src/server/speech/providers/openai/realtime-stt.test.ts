@@ -9,7 +9,7 @@ import type {
   StreamingTranscriptionEvent,
   StreamingTurnSignalEvent,
 } from "../../speech-provider.js";
-import { RealtimeSTT, realtimeUrl } from "./realtime-stt.js";
+import { REALTIME_SAMPLE_RATE, RealtimeSTT, realtimeUrl } from "./realtime-stt.js";
 
 interface TurnSignalSession {
   on(event: "turn_signal", handler: (payload: StreamingTurnSignalEvent) => void): unknown;
@@ -56,7 +56,10 @@ async function fakeVoxswap(signals?: unknown): Promise<FakeServer> {
       if (!current) throw new Error("no connection");
       return current;
     },
-    close: () => new Promise((resolve) => wss.close(() => resolve())),
+    close: () => {
+      for (const ws of wss.clients) ws.terminate();
+      return new Promise((resolve) => wss.close(() => resolve()));
+    },
   };
 }
 
@@ -396,6 +399,49 @@ describe("RealtimeSTT", () => {
     await waitFor(() => (transcripts.length >= 2 ? true : undefined));
     expect(transcripts[1]!.segmentId).not.toBe(cleared);
     session.close();
+  });
+
+  test("reports progress as the server reads audio and finishes parts, not for side signals", async () => {
+    const { server, session } = await connected();
+    let progress = 0;
+    session.on("progress", () => {
+      progress += 1;
+    });
+    const second = Buffer.alloc(REALTIME_SAMPLE_RATE * 2, 1);
+
+    // A server that stopped reading answers nothing.
+    server.socket().pause();
+    session.appendPcm16(second);
+    session.appendPcm16(second);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(progress).toBe(0);
+    server.socket().resume();
+    await waitFor(() => (progress === 2 ? true : undefined));
+
+    const ws = server.socket();
+    ws.send(JSON.stringify({ type: "turn.signal", audio_ms: 10, speech: 0.9, turn: 0.1 }));
+    ws.send(JSON.stringify({ type: "transcript.segment", item_id: "i1", index: 0, text: "a" }));
+    ws.send(JSON.stringify({ type: "input_audio_buffer.committed", item_id: "i1" }));
+    await waitFor(() => (progress >= 4 ? true : undefined));
+    expect(progress).toBe(4);
+    session.close();
+  });
+
+  test("close drops a server too busy to answer, so its abandoned work can stop", async () => {
+    const { server, session } = await connected();
+    const ws = server.socket();
+    let dropped = false;
+    ws.once("close", () => {
+      dropped = true;
+    });
+    // Too much unread audio for the server to reach the close frame.
+    ws.pause();
+    session.appendPcm16(Buffer.alloc(16 * 1024 * 1024, 1));
+    session.close();
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    ws.resume();
+    await waitFor(() => (dropped ? true : undefined));
+    expect(server.received).toHaveLength(0);
   });
 
   test("a server error and an unexpected close surface as errors", async () => {

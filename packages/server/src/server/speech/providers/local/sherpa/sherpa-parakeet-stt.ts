@@ -102,7 +102,10 @@ export class SherpaOnnxParakeetSTT implements SpeechToTextProvider {
         connected = false;
         pcm16 = Buffer.alloc(0);
       },
-      on(event: "committed" | "transcript" | "error", handler: (payload: never) => void) {
+      on(
+        event: "committed" | "transcript" | "error" | "progress",
+        handler: (payload: never) => void,
+      ) {
         emitter.on(event, handler as (...args: unknown[]) => void);
         return undefined;
       },

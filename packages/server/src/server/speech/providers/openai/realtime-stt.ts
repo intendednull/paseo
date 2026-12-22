@@ -44,6 +44,11 @@ import type { STTConfig } from "./stt.js";
  * Optional tone readings (with `signals.tone`): `tone.classify {item_id, labels, top, speech_ms,
  * events?, cues?, early?, reason?}` reads a committed item and becomes a `tone` event
  * (session/voice/operator-tone.ts). Like a verdict, it may come before or after the final.
+ *
+ * `progress`: a loaded server can read audio much slower than we send it, and everything unread
+ * waits in the socket, the commit behind it. A ping goes out with each second of audio; the server
+ * answers it when it has read that far, so each pong is a second more read. No ping follows the
+ * audio, so a server that reads but never transcribes stops making progress.
  */
 
 /** A `tone.classify` event's scored labels, vocal events and cues, keeping only well-formed entries. */
@@ -75,6 +80,10 @@ function readToneLists(ev: ServerEvent): {
 
 export const REALTIME_SAMPLE_RATE = 16000;
 const CONNECT_TIMEOUT_MS = 60_000;
+/** PCM16 bytes between progress pings: one second. */
+const PING_EVERY_BYTES = REALTIME_SAMPLE_RATE * 2;
+/** How long a closing server may take to answer before the socket is dropped. */
+const CLOSE_GRACE_MS = 1_000;
 
 interface ServerEvent {
   type?: string;
@@ -137,6 +146,7 @@ class RealtimeSession {
   /** Segment ids of completed items, for a speaker verdict that comes after the final. */
   private readonly completedItems = new Map<string, string>();
   private previousCommitted: string | null = null;
+  private bytesSincePing = 0;
   /** The side models the stream declared in `session.created`; undefined when it declared none. */
   signals: StreamSignals | undefined;
 
@@ -175,6 +185,7 @@ class RealtimeSession {
         }
         this.handleEvent(ev);
       });
+      ws.on("pong", () => this.emitter.emit("progress"));
       ws.on("error", (err) => {
         if (this.open) this.emitter.emit("error", err);
         settle(err);
@@ -191,7 +202,11 @@ class RealtimeSession {
   }
 
   appendPcm16(chunk: Buffer): void {
-    if (chunk.length > 0) this.send(chunk);
+    if (chunk.length === 0 || !this.send(chunk)) return;
+    this.bytesSincePing += chunk.length;
+    if (this.bytesSincePing < PING_EVERY_BYTES) return;
+    this.bytesSincePing = 0;
+    this.socket?.ping();
   }
 
   commit(): void {
@@ -213,8 +228,14 @@ class RealtimeSession {
   close(): void {
     this.closedByUs = true;
     this.open = false;
-    this.socket?.close();
+    const socket = this.socket;
     this.socket = null;
+    if (!socket) return;
+    socket.close();
+    // A server behind on the audio reaches the close frame late and works on for nobody until
+    // then, slowing the retry. Dropping the connection tells it now.
+    const drop = setTimeout(() => socket.terminate(), CLOSE_GRACE_MS);
+    socket.once("close", () => clearTimeout(drop));
   }
 
   private current(): LocalSegment {
@@ -259,6 +280,10 @@ class RealtimeSession {
         return this.onTone(ev);
       case "input_audio_buffer.committed":
         this.segmentFor(ev.item_id);
+        this.emitter.emit("progress");
+        return;
+      case "transcript.segment":
+        this.emitter.emit("progress");
         return;
       case "error":
         this.emitter.emit(

@@ -21,12 +21,15 @@ import {
 
 const PCM_CHANNELS = 1;
 const PCM_BITS_PER_SAMPLE = 16;
-const DEFAULT_DICTATION_FINAL_TIMEOUT_MS = 10000;
+/** After a finish request, how long the speech service may show no progress before we give up. */
+const DEFAULT_DICTATION_FINAL_TIMEOUT_MS = 60_000;
+/**
+ * Sent to the apps as `timeoutMs`. They stop waiting a fixed time after the finish request, so it
+ * has to outlast any slow transcription that still makes progress: the daemon decides when to give
+ * up, and its error reaches the app first. A lost connection ends the app's wait by itself.
+ */
+const DICTATION_CLIENT_WAIT_MS = 60 * 60 * 1000;
 const DEFAULT_DICTATION_AUTO_COMMIT_SECONDS = 15;
-const DICTATION_FINAL_TIMEOUT_MAX_MS = 5 * 60 * 1000;
-const DICTATION_FINAL_TIMEOUT_PER_PENDING_SEGMENT_MS = 15 * 1000;
-const DICTATION_FINAL_TIMEOUT_PER_PENDING_AUDIO_SECOND_MS = 1500;
-const DICTATION_FINAL_TIMEOUT_PER_MISSING_SEQ_MS = 250;
 const DICTATION_SILENCE_PEAK_THRESHOLD = Number.parseInt(
   process.env.PASEO_DICTATION_SILENCE_PEAK_THRESHOLD ?? "300",
   10,
@@ -162,6 +165,7 @@ export class DictationStreamManager {
     sessionId: string;
     stt: Resolvable<SpeechToTextProvider | null>;
     language?: string;
+    /** How long a finished dictation may go without progress before it fails. */
     finalTimeoutMs?: number;
     autoCommitSeconds?: number;
     /** Drop segments the STT stream's speaker model says are another voice (voice lock). */
@@ -318,11 +322,17 @@ export class DictationStreamManager {
         this.maybeFinalizeDictationStream(dictationId);
     });
 
+    stt.on("progress", () => {
+      const state = this.streams.get(dictationId);
+      if (state?.stt === stt) this.noteProgress(state);
+    });
+
     stt.on("committed", ({ segmentId }) => {
       const state = this.streams.get(dictationId);
       if (state?.stt !== stt) {
         return;
       }
+      this.noteProgress(state);
       if (state.inFlightCommitCount > 0) {
         state.inFlightCommitCount -= 1;
       }
@@ -340,6 +350,7 @@ export class DictationStreamManager {
       if (state?.stt !== stt) {
         return;
       }
+      this.noteProgress(state);
       state.transcriptsBySegmentId.set(segmentId, transcript);
       if (isFinal) {
         state.finalTranscriptSegmentIds.add(segmentId);
@@ -421,6 +432,7 @@ export class DictationStreamManager {
 
     if (!state.receivedChunks.has(params.seq)) {
       state.receivedChunks.set(params.seq, Buffer.from(params.audioBase64, "base64"));
+      this.noteProgress(state);
     }
 
     while (state.receivedChunks.has(state.nextSeqToForward)) {
@@ -505,37 +517,16 @@ export class DictationStreamManager {
       return;
     }
 
-    const timeoutEstimate = this.estimateFinalizationTimeout(updatedState);
-    if (updatedState.finalTimeout) {
-      clearTimeout(updatedState.finalTimeout);
-    }
-    updatedState.finalTimeout = setTimeout(() => {
-      void this.failAndCleanupDictationStream(
-        dictationId,
-        "Timed out waiting for final transcription",
-        true,
-      );
-    }, timeoutEstimate.timeoutMs);
+    this.armFinalTimeout(updatedState);
 
     this.emit({
       type: "dictation_stream_finish_accepted",
-      payload: {
-        dictationId,
-        timeoutMs: timeoutEstimate.timeoutMs,
-      },
+      payload: { dictationId, timeoutMs: DICTATION_CLIENT_WAIT_MS },
     });
 
     this.logger.debug(
-      {
-        dictationId,
-        finalSeq,
-        ackSeq: updatedState.ackSeq,
-        pendingSegments: timeoutEstimate.pendingSegments,
-        pendingAudioSeconds: timeoutEstimate.pendingAudioSeconds,
-        missingSeqCount: timeoutEstimate.missingSeqCount,
-        timeoutMs: timeoutEstimate.timeoutMs,
-      },
-      "Accepted dictation finish request with adaptive timeout budget",
+      { dictationId, finalSeq, ackSeq: updatedState.ackSeq, quietTimeoutMs: this.finalTimeoutMs },
+      "Accepted dictation finish request",
     );
   }
 
@@ -667,37 +658,20 @@ export class DictationStreamManager {
     }
   }
 
-  private estimateFinalizationTimeout(state: DictationStreamState): {
-    timeoutMs: number;
-    pendingSegments: number;
-    pendingAudioSeconds: number;
-    missingSeqCount: number;
-  } {
-    const bytesPerSecond = Math.max(1, state.outputRate * PCM_CHANNELS * (PCM_BITS_PER_SAMPLE / 8));
-    const pendingCommittedSegments = state.committedSegmentIds.reduce((count, segmentId) => {
-      return state.finalTranscriptSegmentIds.has(segmentId) ? count : count + 1;
-    }, 0);
-    const pendingSegments = pendingCommittedSegments + state.inFlightCommitCount;
-    const pendingAudioSeconds = Math.ceil(Math.max(0, state.bytesSinceCommit) / bytesPerSecond);
-    const missingSeqCount =
-      state.finalSeq === null ? 0 : Math.max(0, state.finalSeq - state.ackSeq);
+  /** The service (or the app, sending audio) got further: a requested final gets a fresh wait. */
+  private noteProgress(state: DictationStreamState): void {
+    if (state.finalTimeout) this.armFinalTimeout(state);
+  }
 
-    const extraMs =
-      pendingSegments * DICTATION_FINAL_TIMEOUT_PER_PENDING_SEGMENT_MS +
-      pendingAudioSeconds * DICTATION_FINAL_TIMEOUT_PER_PENDING_AUDIO_SECOND_MS +
-      missingSeqCount * DICTATION_FINAL_TIMEOUT_PER_MISSING_SEQ_MS;
-
-    const timeoutMs = Math.max(
-      this.finalTimeoutMs,
-      Math.min(DICTATION_FINAL_TIMEOUT_MAX_MS, this.finalTimeoutMs + extraMs),
-    );
-
-    return {
-      timeoutMs,
-      pendingSegments,
-      pendingAudioSeconds,
-      missingSeqCount,
-    };
+  private armFinalTimeout(state: DictationStreamState): void {
+    if (state.finalTimeout) clearTimeout(state.finalTimeout);
+    state.finalTimeout = setTimeout(() => {
+      void this.failAndCleanupDictationStream(
+        state.dictationId,
+        "Timed out waiting for final transcription",
+        true,
+      );
+    }, this.finalTimeoutMs);
   }
 
   private maybeAutoCommitDictationSegment(state: DictationStreamState): void {

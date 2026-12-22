@@ -151,6 +151,11 @@ export interface StreamingTranscriptionSession {
   on(event: "committed", handler: (payload: StreamingTranscriptionCommittedEvent) => void): unknown;
   on(event: "transcript", handler: (payload: StreamingTranscriptionEvent) => void): unknown;
   on(event: "error", handler: (err: unknown) => void): unknown;
+  /**
+   * The service got further without new text: it read more of the audio, or finished a part.
+   * Optional; callers count the events above as progress too.
+   */
+  on(event: "progress", handler: () => void): unknown;
 }
 
 export interface SpeechToTextProvider {
