@@ -152,6 +152,19 @@ The commit trailers are authoritative; this is the summary.
 `origin` is intendednull/paseo; `upstream`'s push URL is `no_push`, which guards
 only `git push`. `gh repo set-default intendednull/paseo` keeps `gh` off the upstream.
 
+## Before a machine pins a new commit
+
+A machine can serve the app and run the daemon from different builds: they are switched at
+different times, and a phone can lag both. Two checks come before a pin moves:
+
+1. `.fork/gate` passes on the commit.
+2. The new build works with the build that is running there, both ways, and the running build can
+   still open the data the new one has written (`docs/protocol-compatibility.md`, and "Daemon
+   database" in `docs/data-model.md`). On fly-z13 one command tests this:
+   `~/concierge/bin/paseo-pair-check --config <checkout with the new pin>`. Quote its result where
+   the pin is handed off. If it fails, say there that app and daemon must switch together, or that
+   there is no way back.
+
 ## Updating to a new upstream tag
 
 Upstream tags each sit on their own release branch: the old tag is usually not an
