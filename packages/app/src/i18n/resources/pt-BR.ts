@@ -2638,6 +2638,12 @@ export const ptBR: TranslationResources = {
     rename: "Renomear",
     saving: "Salvando...",
   },
+  pageUpdate: {
+    title: "Nova versão pronta",
+    description: "Recarregue para usá-la. O texto que você não enviou é mantido.",
+    reload: "Recarregar",
+    saveFailed: "O Paseo não recarregou porque não conseguiu salvar seu texto não enviado",
+  },
   sidebarCallout: {
     dismiss: "Dispensar",
   },

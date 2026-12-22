@@ -2654,6 +2654,12 @@ export const fr: TranslationResources = {
     rename: "Renommer",
     saving: "Enregistrement…",
   },
+  pageUpdate: {
+    title: "Nouvelle version prête",
+    description: "Rechargez pour l’utiliser. Le texte non envoyé est conservé.",
+    reload: "Recharger",
+    saveFailed: "Paseo ne s’est pas rechargé, car il n’a pas pu enregistrer votre texte non envoyé",
+  },
   sidebarCallout: {
     dismiss: "Ignorer",
   },

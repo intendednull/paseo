@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { AudioCaptureStartError, type AudioCaptureStartFailure } from "@/audio";
+import { beginDictationActivity } from "@/dictation/activity";
 import { DictationStreamSender } from "@/dictation/dictation-stream-sender";
 import { useDictationAudioSource } from "@/hooks/use-dictation-audio-source";
 import { generateMessageId } from "@/types/stream";
@@ -36,6 +37,8 @@ export function useDictation(options: UseDictationOptions): UseDictationResult {
   const [startError, setStartError] = useState<AudioCaptureStartFailure | null>(null);
   const clearStartError = useCallback(() => setStartError(null), []);
   const [status, setStatus] = useState<DictationStatus>("idle");
+  const isActive = status !== "idle" || isRecording || isProcessing;
+  useEffect(() => (isActive ? beginDictationActivity() : undefined), [isActive]);
   const latestPartialTranscriptRef = useRef("");
 
   const onTranscriptRef = useRef(onTranscript);

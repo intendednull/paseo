@@ -2569,6 +2569,12 @@ export const zhCN: TranslationResources = {
     rename: "重命名",
     saving: "正在保存...",
   },
+  pageUpdate: {
+    title: "新版本已就绪",
+    description: "重新加载即可使用。未发送的文字会保留。",
+    reload: "重新加载",
+    saveFailed: "无法保存未发送的文字，因此 Paseo 没有重新加载",
+  },
   sidebarCallout: {
     dismiss: "关闭",
   },

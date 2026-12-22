@@ -2645,6 +2645,12 @@ export const ru: TranslationResources = {
     rename: "Переименовать",
     saving: "Сохранение...",
   },
+  pageUpdate: {
+    title: "Новая версия готова",
+    description: "Перезагрузите страницу, чтобы перейти на неё. Неотправленный текст сохранится.",
+    reload: "Перезагрузить",
+    saveFailed: "Paseo не перезагрузился: не удалось сохранить неотправленный текст",
+  },
   sidebarCallout: {
     dismiss: "Закрыть",
   },

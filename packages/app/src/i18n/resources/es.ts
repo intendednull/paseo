@@ -2656,6 +2656,12 @@ export const es: TranslationResources = {
     rename: "Rebautizar",
     saving: "Guardando...",
   },
+  pageUpdate: {
+    title: "Nueva versión lista",
+    description: "Recarga para usarla. Se conserva el texto que no has enviado.",
+    reload: "Recargar",
+    saveFailed: "Paseo no se recargó porque no pudo guardar tu texto sin enviar",
+  },
   sidebarCallout: {
     dismiss: "Despedir",
   },

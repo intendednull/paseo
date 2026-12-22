@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { PersistStorage, StorageValue } from "zustand/middleware";
 import {
   createDraftPersistStorage,
@@ -14,9 +14,11 @@ function createDraftPersistence() {
   let nowMs = 0;
   let saved: StorageValue<DraftState> | null = null;
   let scheduled: { callback: () => void; dueAt: number } | null = null;
+  let full = false;
   const storage: PersistStorage<DraftState> = {
     getItem: () => saved,
     setItem: (_name, value) => {
+      if (full) throw new Error("Storage is full");
       saved = value;
     },
     removeItem: () => {
@@ -41,6 +43,9 @@ function createDraftPersistence() {
     },
     flush() {
       return drafts.flush();
+    },
+    setFull(next: boolean) {
+      full = next;
     },
     advance(ms: number) {
       nowMs += ms;
@@ -105,5 +110,21 @@ describe("draft persistence", () => {
     await drafts.flush();
 
     expect(drafts.text()).toBe("pending checkpoint");
+  });
+
+  it("reports a failed save and keeps the change for the next one", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const drafts = createDraftPersistence();
+    drafts.save("first checkpoint");
+    drafts.save("pending checkpoint");
+
+    drafts.setFull(true);
+    expect(await drafts.flush()).toBe(false);
+    expect(drafts.text()).toBe("first checkpoint");
+
+    drafts.setFull(false);
+    expect(await drafts.flush()).toBe(true);
+    expect(drafts.text()).toBe("pending checkpoint");
+    warn.mockRestore();
   });
 });

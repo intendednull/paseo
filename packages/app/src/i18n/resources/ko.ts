@@ -2627,6 +2627,12 @@ export const ko: TranslationResources = {
     rename: "이름 변경",
     saving: "저장하는 중...",
   },
+  pageUpdate: {
+    title: "새 버전이 준비되었습니다",
+    description: "새로고침하면 사용할 수 있습니다. 보내지 않은 텍스트는 유지됩니다.",
+    reload: "새로고침",
+    saveFailed: "보내지 않은 텍스트를 저장할 수 없어 새로고침하지 않았습니다",
+  },
   sidebarCallout: {
     dismiss: "닫기",
   },

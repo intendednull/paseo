@@ -136,6 +136,7 @@ The commit trailers are authoritative; this is the summary.
 | feat(app): a plugin approval covers only the code that was approved        | upstream ties plugin approvals to the approved code                   |
 | fix(dictation): keep waiting while a slow transcription makes progress     | upstream extends the dictation finish timeout on progress             |
 | fix(app): the microphone button says why dictation can't start             | upstream answers clicks while dictation can't start                   |
+| feat(app): offer a reload when the server has a newer page                 | upstream's web app offers a reload for a newer build                  |
 
 ## Branches
 

@@ -2613,6 +2613,12 @@ export const ar: TranslationResources = {
     rename: "إعادة تسمية",
     saving: "جارٍ الحفظ...",
   },
+  pageUpdate: {
+    title: "إصدار جديد جاهز",
+    description: "أعد التحميل لاستخدامه. يُحتفظ بالنص الذي لم ترسله.",
+    reload: "إعادة التحميل",
+    saveFailed: "لم تتم إعادة تحميل Paseo لأنه تعذّر حفظ النص غير المرسل",
+  },
   sidebarCallout: {
     dismiss: "رفض",
   },

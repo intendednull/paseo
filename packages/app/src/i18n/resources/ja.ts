@@ -2622,6 +2622,12 @@ export const ja: TranslationResources = {
     rename: "名前を変更",
     saving: "保存中...",
   },
+  pageUpdate: {
+    title: "新しいバージョンの準備ができました",
+    description: "再読み込みすると使用できます。未送信のテキストは保持されます。",
+    reload: "再読み込み",
+    saveFailed: "未送信のテキストを保存できなかったため、再読み込みしませんでした",
+  },
   sidebarCallout: {
     dismiss: "閉じる",
   },

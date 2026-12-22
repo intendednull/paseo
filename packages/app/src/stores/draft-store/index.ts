@@ -116,8 +116,10 @@ const draftPersistStorage = createDraftPersistStorage(
   createValidatedPersistStorage(AsyncStorage, PersistedDraftStoreSchema),
 );
 
-export function flushDraftPersistStorage(): Promise<void> {
-  return draftPersistStorage?.flush() ?? Promise.resolve();
+/** Saves every draft now, including keystrokes still staged. False when they could not be saved. */
+export function flushDraftPersistStorage(): Promise<boolean> {
+  for (const publication of stagedDraftText.values()) publication.flush();
+  return draftPersistStorage?.flush() ?? Promise.resolve(false);
 }
 
 function createDraftRecord(input: {

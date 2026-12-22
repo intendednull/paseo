@@ -2629,6 +2629,12 @@ export const en = {
     rename: "Rename",
     saving: "Saving...",
   },
+  pageUpdate: {
+    title: "New version ready",
+    description: "Reload to use it. Text you haven't sent is kept.",
+    reload: "Reload",
+    saveFailed: "Paseo didn't reload because it couldn't save your unsent text",
+  },
   sidebarCallout: {
     dismiss: "Dismiss",
   },
