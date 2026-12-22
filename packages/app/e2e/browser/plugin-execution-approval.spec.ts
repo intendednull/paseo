@@ -29,6 +29,9 @@ import {
 
 const REPO_ROOT = path.resolve(__dirname, "../../../..");
 
+/** Built-in with client code: the app asks about it after the plugins each test installs. */
+const BUILTIN_PLUGIN_ID = "voice-transcript";
+
 const ALPHA: ClientProbePluginSpec = {
   id: "alpha-probe",
   name: "Alpha Probe",
@@ -61,12 +64,12 @@ test("prompts sequentially before evaluating stacked client plugins, holds layou
     await gotoAppShell(page);
 
     await test.step("no client plugin executes before user approval", async () => {
-      await expectPluginApprovalPrompt(page, { pluginId: ALPHA.id, progress: "1 of 3" });
+      await expectPluginApprovalPrompt(page, { pluginId: ALPHA.id, progress: "1 of 4" });
       expect(await getExecutedPluginMarkers(page)).toEqual([]);
       await expect(page.getByText(ALPHA.sidebarTitle, { exact: true })).toHaveCount(0);
       await expect(page.getByText(BETA.sidebarTitle, { exact: true })).toHaveCount(0);
       await expect(page.getByText(GAMMA.sidebarTitle, { exact: true })).toHaveCount(0);
-      await page.screenshot({ path: path.join(artifacts, "02-after-prompt-1-of-3.png") });
+      await page.screenshot({ path: path.join(artifacts, "02-after-prompt-1-of-4.png") });
     });
 
     await test.step("approving the first advances in place with steady button geometry", async () => {
@@ -79,7 +82,7 @@ test("prompts sequentially before evaluating stacked client plugins, holds layou
       expect(beforeDecline).not.toBeNull();
 
       await allowPluginExecution(page);
-      await expectPluginApprovalPrompt(page, { pluginId: BETA.id, progress: "2 of 3" });
+      await expectPluginApprovalPrompt(page, { pluginId: BETA.id, progress: "2 of 4" });
       await expectExecutedPluginMarkers(page, [ALPHA.markerKey]);
       await expect(page.getByText(ALPHA.sidebarTitle, { exact: true })).toBeVisible();
       await expect(page.getByText(BETA.sidebarTitle, { exact: true })).toHaveCount(0);
@@ -88,14 +91,16 @@ test("prompts sequentially before evaluating stacked client plugins, holds layou
       const afterDecline = await declineButton.boundingBox();
       expect(afterAllow).toEqual(beforeAllow);
       expect(afterDecline).toEqual(beforeDecline);
-      await page.screenshot({ path: path.join(artifacts, "03-after-prompt-2-of-3.png") });
+      await page.screenshot({ path: path.join(artifacts, "03-after-prompt-2-of-4.png") });
     });
 
     await test.step("declining the second and approving the third settles cleanly", async () => {
       await declinePluginExecution(page);
-      await expectPluginApprovalPrompt(page, { pluginId: GAMMA.id, progress: "3 of 3" });
+      await expectPluginApprovalPrompt(page, { pluginId: GAMMA.id, progress: "3 of 4" });
       expect(await getExecutedPluginMarkers(page)).toEqual([ALPHA.markerKey]);
 
+      await allowPluginExecution(page);
+      await expectPluginApprovalPrompt(page, { pluginId: BUILTIN_PLUGIN_ID, progress: "4 of 4" });
       await allowPluginExecution(page);
       await expect(pluginApprovalSheet(page)).toHaveCount(0);
       await expectExecutedPluginMarkers(page, [ALPHA.markerKey, GAMMA.markerKey]);
@@ -149,8 +154,7 @@ test("asks again when an approved plugin's client code changes, and not when it 
     await gotoAppShell(page);
     await expectPluginApprovalPrompt(page, { pluginId: ALPHA.id });
     await expect(description).not.toContainText("changed since you allowed it");
-    // The built-in voice-transcript plugin has client code too, so the app asks about both.
-    await approveClientPluginsInUi(page, [ALPHA.id, "voice-transcript"]);
+    await approveClientPluginsInUi(page, [ALPHA.id, BUILTIN_PLUGIN_ID]);
     await expectExecutedPluginMarkers(page, [ALPHA.markerKey]);
 
     await test.step("reloading unchanged code runs it without a prompt", async () => {
@@ -189,15 +193,15 @@ test("presents the queued approval bottom sheet cleanly on compact viewports and
     await gotoAppShell(page);
 
     await test.step("shows the first prompt in a compact bottom sheet", async () => {
-      await expectPluginApprovalPrompt(page, { pluginId: ALPHA.id, progress: "1 of 2" });
+      await expectPluginApprovalPrompt(page, { pluginId: ALPHA.id, progress: "1 of 3" });
       await waitForSettledPosition(pluginApprovalSheet(page));
       expect(await getExecutedPluginMarkers(page)).toEqual([]);
-      await page.screenshot({ path: path.join(artifacts, "06-after-compact-sheet-1-of-2.png") });
+      await page.screenshot({ path: path.join(artifacts, "06-after-compact-sheet-1-of-3.png") });
     });
 
     await test.step("approves the first and dismisses the remaining queue cleanly", async () => {
       await allowPluginExecution(page);
-      await expectPluginApprovalPrompt(page, { pluginId: BETA.id, progress: "2 of 2" });
+      await expectPluginApprovalPrompt(page, { pluginId: BETA.id, progress: "2 of 3" });
       await expectExecutedPluginMarkers(page, [ALPHA.markerKey]);
 
       await page.getByRole("button", { name: "Close", exact: true }).click();
@@ -218,10 +222,12 @@ test("lets Settings -> General toggle bypass client plugin approval, persists ac
     await gotoAppShell(page);
 
     await test.step("approve one plugin and decline the other before opening Settings -> General", async () => {
-      await expectPluginApprovalPrompt(page, { pluginId: ALPHA.id, progress: "1 of 2" });
+      await expectPluginApprovalPrompt(page, { pluginId: ALPHA.id, progress: "1 of 3" });
       await allowPluginExecution(page);
-      await expectPluginApprovalPrompt(page, { pluginId: BETA.id, progress: "2 of 2" });
+      await expectPluginApprovalPrompt(page, { pluginId: BETA.id, progress: "2 of 3" });
       await declinePluginExecution(page);
+      await expectPluginApprovalPrompt(page, { pluginId: BUILTIN_PLUGIN_ID, progress: "3 of 3" });
+      await allowPluginExecution(page);
       await expect(pluginApprovalSheet(page)).toHaveCount(0);
       await expectExecutedPluginMarkers(page, [ALPHA.markerKey]);
     });
