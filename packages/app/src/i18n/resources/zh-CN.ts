@@ -762,6 +762,7 @@ export const zhCN: TranslationResources = {
       },
     },
     terminal: {
+      programCopied: "终端中的程序复制了文本",
       hostDisconnected: "Host 未连接",
       updateHost: "请更新主机以使用原生终端渲染器。",
       restoreRequiresUpdate: "更新主机以查看终端。",

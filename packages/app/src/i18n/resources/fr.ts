@@ -769,6 +769,7 @@ export const fr: TranslationResources = {
       },
     },
     terminal: {
+      programCopied: "Un programme du terminal a copié du texte",
       hostDisconnected: "L’hôte n’est pas connecté",
       updateHost: "Mettez à jour l’hôte pour utiliser le rendu natif du terminal.",
       restoreRequiresUpdate: "Mettez à jour l’hôte pour afficher les terminaux.",

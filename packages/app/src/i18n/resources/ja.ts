@@ -767,6 +767,7 @@ export const ja: TranslationResources = {
       },
     },
     terminal: {
+      programCopied: "ターミナル内のプログラムがテキストをコピーしました",
       hostDisconnected: "ホストが接続されていません",
       updateHost: "ネイティブターミナルを使用するにはホストを更新してください。",
       restoreRequiresUpdate: "ターミナルを表示するにはホストを更新してください。",

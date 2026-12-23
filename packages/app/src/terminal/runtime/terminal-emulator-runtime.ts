@@ -33,6 +33,7 @@ import {
 } from "../local-links/terminal-local-link-provider";
 import { isFindShortcut, type FindShortcutPlatform } from "@/pane-find/find-shortcut";
 import { isMacUserAgent } from "@/utils/mac-user-agent";
+import { ProgramClipboard } from "./program-clipboard";
 import { resolveTerminalFontFamily, resolveTerminalFontSize } from "./terminal-font";
 import { imageExtension, readTerminalFile, type TerminalFile } from "../file-paste";
 
@@ -76,6 +77,8 @@ export interface TerminalEmulatorRuntimeCallbacks {
   }) => Promise<void> | void;
   onPendingModifiersConsumed?: () => Promise<void> | void;
   onOpenExternalUrl?: (url: string) => Promise<void> | void;
+  /** A program in the terminal put text on the clipboard. */
+  onProgramCopied?: () => void;
   onResolveLocalFileLink?: (
     source: TerminalLocalFileLinkSource,
   ) => Promise<TerminalLocalFileLinkTarget | null> | TerminalLocalFileLinkTarget | null;
@@ -625,7 +628,10 @@ export class TerminalEmulatorRuntime {
     terminal.onScroll(() => {
       if (this.findQuery) this.emitFindResult();
     });
-    terminal.loadAddon(new ClipboardAddon());
+    const programClipboard = new ProgramClipboard(input.host, this.clipboard, () =>
+      this.callbacks.onProgramCopied?.(),
+    );
+    terminal.loadAddon(new ClipboardAddon(undefined, programClipboard));
     try {
       terminal.loadAddon(new LigaturesAddon());
     } catch {
@@ -912,6 +918,7 @@ export class TerminalEmulatorRuntime {
           input.host.removeEventListener(type, recordUserInputEvent, true);
         }
         this.userInputEvent = null;
+        programClipboard.dispose();
       },
       restoreDocumentStyles,
       restoreViewportStyles,

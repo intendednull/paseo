@@ -768,6 +768,7 @@ export const ru: TranslationResources = {
       },
     },
     terminal: {
+      programCopied: "Программа в терминале скопировала текст",
       hostDisconnected: "Хост не подключён",
       updateHost: "Обновите хост, чтобы использовать нативный рендерер терминала.",
       restoreRequiresUpdate: "Обновите хост, чтобы просматривать терминалы.",

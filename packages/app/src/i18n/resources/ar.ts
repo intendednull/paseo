@@ -762,6 +762,7 @@ export const ar: TranslationResources = {
       },
     },
     terminal: {
+      programCopied: "نسخ برنامج في الطرفية نصًا",
       hostDisconnected: "Host غير متصل",
       updateHost: "حدّث المضيف لاستخدام عارض الطرفية الأصلي.",
       restoreRequiresUpdate: "حدّث المضيف لعرض الطرفيات.",

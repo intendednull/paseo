@@ -72,6 +72,7 @@ export interface TerminalEmulatorProps {
     disposition: "main" | "side",
   ) => Promise<void> | void;
   onOpenExternalUrl?: (url: string) => Promise<void> | void;
+  onProgramCopied?: () => void;
   onRendererReadyChange?: (change: TerminalRendererReadyChange) => void;
   pendingModifiers?: PendingTerminalModifiers;
   focusRequestToken?: number;

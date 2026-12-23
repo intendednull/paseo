@@ -761,6 +761,7 @@ export const en = {
       },
     },
     terminal: {
+      programCopied: "A program in the terminal copied text",
       hostDisconnected: "Host is not connected",
       updateHost: "Update the host to use the native terminal renderer.",
       restoreRequiresUpdate: "Update the host to view terminals.",

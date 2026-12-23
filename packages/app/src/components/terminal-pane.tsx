@@ -1251,6 +1251,10 @@ export function TerminalPane({
     [onOpenBrowserUrl, serverId],
   );
 
+  const handleProgramCopied = useCallback(() => {
+    toast.show(t("workspace.terminal.programCopied"));
+  }, [t, toast]);
+
   if (!client || !isConnected) {
     return (
       <View style={styles.centerState}>
@@ -1293,6 +1297,7 @@ export function TerminalPane({
             onResolveLocalFileLink={handleResolveLocalFileLink}
             onOpenLocalFileLink={handleOpenLocalFileLink}
             onOpenExternalUrl={handleOpenExternalUrl}
+            onProgramCopied={handleProgramCopied}
             onPendingModifiersConsumed={handlePendingModifiersConsumed}
             pendingModifiers={modifiers}
             focusRequestToken={focusRequestToken}

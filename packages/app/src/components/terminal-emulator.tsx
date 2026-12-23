@@ -143,6 +143,7 @@ interface TerminalEmulatorProps {
     disposition: "main" | "side",
   ) => Promise<void> | void;
   onOpenExternalUrl?: (url: string) => Promise<void> | void;
+  onProgramCopied?: () => void;
   onRendererReadyChange?: (change: TerminalRendererReadyChange) => void;
   onFilePaste?: (file: Promise<TerminalFile | null>) => void;
   pendingModifiers?: PendingTerminalModifiers;
@@ -181,6 +182,7 @@ export default function TerminalEmulator({
   onResolveLocalFileLink,
   onOpenLocalFileLink,
   onOpenExternalUrl,
+  onProgramCopied,
   onRendererReadyChange,
   onFilePaste,
   pendingModifiers = { ctrl: false, shift: false, alt: false },
@@ -215,6 +217,7 @@ export default function TerminalEmulator({
     onResolveLocalFileLink,
     onOpenLocalFileLink,
     onOpenExternalUrl: onOpenExternalUrl ?? openExternalUrl,
+    onProgramCopied,
     onFilePaste,
   });
   mountCallbacksRef.current = {
@@ -228,6 +231,7 @@ export default function TerminalEmulator({
     onResolveLocalFileLink,
     onOpenLocalFileLink,
     onOpenExternalUrl: onOpenExternalUrl ?? openExternalUrl,
+    onProgramCopied,
     onFilePaste,
   };
   const pendingModifiersRef = useRef(pendingModifiers);
@@ -500,6 +504,7 @@ export default function TerminalEmulator({
         onOpenLocalFileLink,
         onFilePaste,
         onOpenExternalUrl: onOpenExternalUrl ?? openExternalUrl,
+        onProgramCopied,
       },
     });
   }, [
@@ -511,6 +516,7 @@ export default function TerminalEmulator({
     onOpenExternalUrl,
     onOpenLocalFileLink,
     onPendingModifiersConsumed,
+    onProgramCopied,
     onResolveLocalFileLink,
     onResize,
     onTerminalKey,

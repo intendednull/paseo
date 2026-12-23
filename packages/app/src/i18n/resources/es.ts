@@ -767,6 +767,7 @@ export const es: TranslationResources = {
       },
     },
     terminal: {
+      programCopied: "Un programa del terminal ha copiado texto",
       hostDisconnected: "Hostno está conectado",
       updateHost: "Actualiza el host para usar el renderizador de terminal nativo.",
       restoreRequiresUpdate: "Actualiza el host para ver las terminales.",
