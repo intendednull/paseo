@@ -8,7 +8,8 @@ import { useSessionStore } from "@/stores/session-store";
 import { resolveMarkdownFileDirectory } from "@/components/markdown/image-source";
 import { FileHtmlPreview } from "./html-preview";
 import { useHtmlWithLocalResources } from "./use-html-preview-resources";
-import { localFileToOpen } from "./html-preview-resources";
+import { localFileToOpen, outsideLinkToShow } from "./html-preview-resources";
+import { OutsideLinkBar } from "./outside-link-bar";
 import { usePaneContext } from "@/panels/pane-context";
 import { FilePanelLoading } from "./loading";
 import { FileMarkdownPreview } from "./markdown-preview";
@@ -65,8 +66,12 @@ function HtmlPreview({ text, params, workspaceId, host }: TextFilePreviewProps) 
   const page = useHtmlWithLocalResources(text, directory, client);
   const { openFileInWorkspace } = usePaneContext();
   const pagePath = params.path;
+  const [outsideLink, setOutsideLink] = useState<string | null>(null);
+  const closeOutsideLink = useCallback(() => setOutsideLink(null), []);
   const handleMessage = useCallback(
     (data: unknown) => {
+      const outside = outsideLinkToShow(data);
+      if (outside) setOutsideLink(outside);
       const path = localFileToOpen(pagePath, data);
       if (path) openFileInWorkspace({ location: { path }, disposition: "main" });
     },
@@ -79,6 +84,7 @@ function HtmlPreview({ text, params, workspaceId, host }: TextFilePreviewProps) 
       ) : (
         <FileHtmlPreview html={page.html} testID="file-html-preview" onMessage={handleMessage} />
       )}
+      {outsideLink ? <OutsideLinkBar url={outsideLink} onClose={closeOutsideLink} /> : null}
     </View>
   );
 }

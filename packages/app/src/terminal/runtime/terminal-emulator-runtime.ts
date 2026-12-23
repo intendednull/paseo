@@ -1,3 +1,4 @@
+import { describeClickedLink } from "@/outside-links/page";
 import { ClipboardAddon } from "@xterm/addon-clipboard";
 import { FitAddon } from "@xterm/addon-fit";
 import { ImageAddon } from "@xterm/addon-image";
@@ -556,8 +557,17 @@ export class TerminalEmulatorRuntime {
     this.inputModeTracker.reset();
     this.emitInputModeChange();
 
+    // xterm calls these for any button; the middle one often pastes.
     const openExternalLink = (event: MouseEvent, uri: string) => {
       event.preventDefault();
+      if (event.button !== 0) return;
+      describeClickedLink({ address: uri });
+      void this.callbacks.onOpenExternalUrl?.(uri);
+    };
+    const openNamedLink = (event: MouseEvent, uri: string) => {
+      event.preventDefault();
+      if (event.button !== 0) return;
+      describeClickedLink("only-a-name");
       void this.callbacks.onOpenExternalUrl?.(uri);
     };
     const terminal = new Terminal({
@@ -568,7 +578,7 @@ export class TerminalEmulatorRuntime {
       fontFamily: resolveTerminalFontFamily(input.fontFamily),
       fontSize: resolveTerminalFontSize(input.fontSize),
       // OSC 8 hyperlinks; without a handler xterm prompts and calls window.open().
-      linkHandler: { activate: openExternalLink },
+      linkHandler: { activate: openNamedLink },
       lineHeight: 1.0,
       macOptionIsMeta: true,
       minimumContrastRatio: 1,

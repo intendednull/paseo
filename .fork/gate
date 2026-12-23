@@ -73,6 +73,7 @@ npm run typecheck --workspace=@getpaseo/server --workspace=@getpaseo/client --wo
   src/voice/voice-runtime.test.ts src/composer/input/state.test.ts \
   src/composer/input/labels.test.ts \
   src/page-update src/stores/draft-store \
+  src/outside-links src/utils/open-external-url.test.ts src/file-panels/html-preview \
   src/audio/play-audio.test.ts src/audio/playback.test.ts src/audio/native-audio-engine.test.ts \
   src/components/live-caption src/file-panels/html-preview-resources.test.ts \
   src/hosts/ephemeral.test.ts src/components/hosts src/types/host-connection.test.ts \
@@ -83,9 +84,9 @@ npm run typecheck --workspace=@getpaseo/server --workspace=@getpaseo/client --wo
   src/plugins/catalog-sync.test.ts src/plugins/catalog-sync-model.test.ts src/usage)
 # The views themselves, in a browser: where there is one (Playwright does not fetch it here).
 if [ -n "${PLAYWRIGHT_BROWSERS_PATH:-}" ]; then
-  (cd packages/app && npx vitest run --project browser src/usage src/components/ui/segmented-control.browser.test.tsx)
+  (cd packages/app && npx vitest run --project browser src/usage src/outside-links src/components/ui/segmented-control.browser.test.tsx)
 else
-  echo "gate: PLAYWRIGHT_BROWSERS_PATH is not set: the browser tests of src/usage did not run" >&2
+  echo "gate: PLAYWRIGHT_BROWSERS_PATH is not set: the browser tests of src/usage and src/outside-links did not run" >&2
 fi
 (cd packages/desktop && npx vitest run src/desktop-startup.test.ts src/preload-sandbox.test.ts)
 '

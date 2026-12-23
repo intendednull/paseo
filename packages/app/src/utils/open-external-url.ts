@@ -5,10 +5,13 @@ import { isWeb } from "@/constants/platform";
 import { getDesktopHost } from "@/desktop/host";
 import { authorizeMobileExternalProtocol } from "@/external-protocol";
 import { openInternalLink } from "@/navigation/open-internal-link";
+import { outsideLinkOpener } from "@/outside-links/page";
 
 export interface LinkOpenerDeps {
   isWeb: boolean;
   getDesktopOpenUrl: () => ((url: string) => Promise<void>) | undefined;
+  /** Set when this window can't load web links and the machine opens them in the normal browser. */
+  getOutsideOpenUrl: () => ((url: string) => Promise<void>) | null;
   openBrowserWindow: (url: string) => void;
   openNativeUrl: (url: string) => Promise<unknown>;
   authorizeMobileExternalProtocol: (url: string) => Promise<boolean>;
@@ -18,6 +21,7 @@ export interface LinkOpenerDeps {
 const DEFAULT_DEPS: LinkOpenerDeps = {
   isWeb,
   getDesktopOpenUrl: () => getDesktopHost()?.opener?.openUrl,
+  getOutsideOpenUrl: outsideLinkOpener,
   openBrowserWindow: (url) => {
     window.open(url, "_blank", "noopener,noreferrer");
   },
@@ -42,6 +46,12 @@ export function createLinkOpener(deps: LinkOpenerDeps): (url: string) => Promise
       const opener = deps.getDesktopOpenUrl();
       if (typeof opener === "function") {
         await opener(classified.url);
+        return;
+      }
+
+      const openOutside = deps.getOutsideOpenUrl();
+      if (openOutside) {
+        await openOutside(classified.url);
         return;
       }
 

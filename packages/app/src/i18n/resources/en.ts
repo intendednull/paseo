@@ -2629,6 +2629,18 @@ export const en = {
     rename: "Rename",
     saving: "Saving...",
   },
+  outsideLinks: {
+    askTitle: "Open {{site}} in your browser?",
+    textNamesAnotherSite: "The link's text names a different site.",
+    lookAlikeLetters:
+      "This address uses letters from another alphabet, which can look like a site you know.",
+    justChanged: "This link appeared or changed under your pointer a moment ago.",
+    addressNotShown:
+      "Nothing showed where this leads. For ordinary buttons, Paseo asks only once per site.",
+    previewHint: "A preview can't open links. Copy the address to open it in your browser.",
+    copyFailed: "Couldn't copy the address",
+    close: "Close",
+  },
   pageUpdate: {
     title: "New version ready",
     description: "Reload to use it. Text you haven't sent is kept.",

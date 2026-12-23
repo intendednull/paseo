@@ -2638,6 +2638,18 @@ export const ptBR: TranslationResources = {
     rename: "Renomear",
     saving: "Salvando...",
   },
+  outsideLinks: {
+    askTitle: "Abrir {{site}} no seu navegador?",
+    textNamesAnotherSite: "O texto do link indica outro site.",
+    lookAlikeLetters:
+      "Este endereço usa letras de outro alfabeto, que podem parecer um site conhecido.",
+    justChanged: "Este link acabou de aparecer ou mudar sob o ponteiro.",
+    addressNotShown:
+      "Nada mostrava para onde isso leva. Para botões comuns, o Paseo pergunta só uma vez por site.",
+    previewHint: "Uma prévia não pode abrir links. Copie o endereço para abri-lo no seu navegador.",
+    copyFailed: "Não foi possível copiar o endereço",
+    close: "Fechar",
+  },
   pageUpdate: {
     title: "Nova versão pronta",
     description: "Recarregue para usá-la. O texto que você não enviou é mantido.",

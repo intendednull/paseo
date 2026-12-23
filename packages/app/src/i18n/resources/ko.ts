@@ -2627,6 +2627,17 @@ export const ko: TranslationResources = {
     rename: "이름 변경",
     saving: "저장하는 중...",
   },
+  outsideLinks: {
+    askTitle: "브라우저에서 {{site}}을(를) 열까요?",
+    textNamesAnotherSite: "링크 텍스트가 다른 사이트를 가리킵니다.",
+    lookAlikeLetters:
+      "이 주소에는 다른 문자 체계의 글자가 있어 익숙한 사이트처럼 보일 수 있습니다.",
+    justChanged: "이 링크는 방금 포인터 아래에 나타났거나 바뀌었습니다.",
+    addressNotShown: "이동할 주소가 표시되지 않았습니다. 일반 버튼은 사이트마다 한 번만 묻습니다.",
+    previewHint: "미리보기에서는 링크를 열 수 없습니다. 주소를 복사해 브라우저에서 여세요.",
+    copyFailed: "주소를 복사하지 못했습니다",
+    close: "닫기",
+  },
   pageUpdate: {
     title: "새 버전이 준비되었습니다",
     description: "새로고침하면 사용할 수 있습니다. 보내지 않은 텍스트는 유지됩니다.",

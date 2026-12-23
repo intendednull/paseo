@@ -138,6 +138,7 @@ The commit trailers are authoritative; this is the summary.
 | fix(app): the microphone button says why dictation can't start             | upstream answers clicks while dictation can't start                   |
 | feat(app): offer a reload when the server has a newer page                 | upstream's web app offers a reload for a newer build                  |
 | feat(app): a usage card can show what an amount is made of                 | upstream's usage reports carry nested costs                           |
+| feat(app): links leave a window that reaches only its host                 | upstream's web app hands links to a helper of the serving machine     |
 
 ## Branches
 

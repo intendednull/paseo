@@ -2654,6 +2654,19 @@ export const fr: TranslationResources = {
     rename: "Renommer",
     saving: "Enregistrement…",
   },
+  outsideLinks: {
+    askTitle: "Ouvrir {{site}} dans votre navigateur ?",
+    textNamesAnotherSite: "Le texte du lien indique un autre site.",
+    lookAlikeLetters:
+      "Cette adresse contient des lettres d'un autre alphabet, qui peuvent imiter un site connu.",
+    justChanged: "Ce lien vient d'apparaître ou de changer sous le pointeur.",
+    addressNotShown:
+      "Rien n'indiquait où cela mène. Pour les boutons ordinaires, Paseo ne demande qu'une fois par site.",
+    previewHint:
+      "Un aperçu ne peut pas ouvrir de liens. Copiez l'adresse pour l'ouvrir dans votre navigateur.",
+    copyFailed: "Impossible de copier l'adresse",
+    close: "Fermer",
+  },
   pageUpdate: {
     title: "Nouvelle version prête",
     description: "Rechargez pour l’utiliser. Le texte non envoyé est conservé.",

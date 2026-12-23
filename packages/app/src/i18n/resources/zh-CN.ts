@@ -2569,6 +2569,16 @@ export const zhCN: TranslationResources = {
     rename: "重命名",
     saving: "正在保存...",
   },
+  outsideLinks: {
+    askTitle: "在浏览器中打开 {{site}}？",
+    textNamesAnotherSite: "链接文字显示的是另一个网站。",
+    lookAlikeLetters: "此地址包含其他文字体系的字母，可能看起来像你熟悉的网站。",
+    justChanged: "此链接刚刚出现在指针下方或发生了变化。",
+    addressNotShown: "之前没有显示它通向哪里。对于普通按钮，每个网站只询问一次。",
+    previewHint: "预览无法打开链接。请复制地址，然后在浏览器中打开。",
+    copyFailed: "无法复制地址",
+    close: "关闭",
+  },
   pageUpdate: {
     title: "新版本已就绪",
     description: "重新加载即可使用。未发送的文字会保留。",

@@ -2613,6 +2613,16 @@ export const ar: TranslationResources = {
     rename: "إعادة تسمية",
     saving: "جارٍ الحفظ...",
   },
+  outsideLinks: {
+    askTitle: "هل تريد فتح {{site}} في متصفحك؟",
+    textNamesAnotherSite: "نص الرابط يشير إلى موقع آخر.",
+    lookAlikeLetters: "يستخدم هذا العنوان حروفًا من أبجدية أخرى قد تشبه موقعًا تعرفه.",
+    justChanged: "ظهر هذا الرابط أو تغيّر تحت المؤشر قبل لحظة.",
+    addressNotShown: "لم يظهر إلى أين يؤدي هذا. للأزرار العادية يسأل Paseo مرة واحدة لكل موقع.",
+    previewHint: "لا يمكن للمعاينة فتح الروابط. انسخ العنوان لفتحه في متصفحك.",
+    copyFailed: "تعذّر نسخ العنوان",
+    close: "إغلاق",
+  },
   pageUpdate: {
     title: "إصدار جديد جاهز",
     description: "أعد التحميل لاستخدامه. يُحتفظ بالنص الذي لم ترسله.",

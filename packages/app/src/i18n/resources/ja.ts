@@ -2622,6 +2622,19 @@ export const ja: TranslationResources = {
     rename: "名前を変更",
     saving: "保存中...",
   },
+  outsideLinks: {
+    askTitle: "{{site}} をブラウザーで開きますか？",
+    textNamesAnotherSite: "リンクの文字は別のサイトを示しています。",
+    lookAlikeLetters:
+      "このアドレスには別の文字体系の文字が含まれ、よく知るサイトに見えることがあります。",
+    justChanged: "このリンクは直前にポインターの下に現れたか、変わりました。",
+    addressNotShown:
+      "リンク先が表示されていませんでした。通常のボタンでは、サイトごとに一度だけ確認します。",
+    previewHint:
+      "プレビューからリンクは開けません。アドレスをコピーしてブラウザーで開いてください。",
+    copyFailed: "アドレスをコピーできませんでした",
+    close: "閉じる",
+  },
   pageUpdate: {
     title: "新しいバージョンの準備ができました",
     description: "再読み込みすると使用できます。未送信のテキストは保持されます。",

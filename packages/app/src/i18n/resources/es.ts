@@ -2656,6 +2656,19 @@ export const es: TranslationResources = {
     rename: "Rebautizar",
     saving: "Guardando...",
   },
+  outsideLinks: {
+    askTitle: "¿Abrir {{site}} en tu navegador?",
+    textNamesAnotherSite: "El texto del enlace indica otro sitio.",
+    lookAlikeLetters:
+      "Esta dirección usa letras de otro alfabeto, que pueden parecer un sitio conocido.",
+    justChanged: "Este enlace acaba de aparecer o cambiar bajo el puntero.",
+    addressNotShown:
+      "Nada mostraba adónde lleva. Con los botones normales, Paseo pregunta solo una vez por sitio.",
+    previewHint:
+      "Una vista previa no puede abrir enlaces. Copia la dirección para abrirla en tu navegador.",
+    copyFailed: "No se pudo copiar la dirección",
+    close: "Cerrar",
+  },
   pageUpdate: {
     title: "Nueva versión lista",
     description: "Recarga para usarla. Se conserva el texto que no has enviado.",

@@ -25,6 +25,7 @@ describe("unified link opening", () => {
 
     const open = createLinkOpener({
       isWeb: true,
+      getOutsideOpenUrl: () => null,
       getDesktopOpenUrl: () => async (url) => {
         desktopOpened.push(url);
       },
@@ -54,6 +55,7 @@ describe("unified link opening", () => {
 
     const open = createLinkOpener({
       isWeb: true,
+      getOutsideOpenUrl: () => null,
       getDesktopOpenUrl: () => undefined,
       openBrowserWindow: (url) => browserOpened.push(url),
       openNativeUrl: vi.fn(),
@@ -79,6 +81,7 @@ describe("unified link opening", () => {
 
     const open = createLinkOpener({
       isWeb: false,
+      getOutsideOpenUrl: () => null,
       getDesktopOpenUrl: () => undefined,
       openBrowserWindow: vi.fn(),
       openNativeUrl: async (url) => {
@@ -109,6 +112,7 @@ describe("unified link opening", () => {
   it("propagates native open failures to callers such as plugins and ExternalLink", async () => {
     const open = createLinkOpener({
       isWeb: false,
+      getOutsideOpenUrl: () => null,
       getDesktopOpenUrl: () => undefined,
       openBrowserWindow: vi.fn(),
       openNativeUrl: async () => {

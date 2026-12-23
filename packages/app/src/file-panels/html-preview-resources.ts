@@ -1,3 +1,4 @@
+import { outsideAddress } from "@/outside-links/open";
 import { decodeUtf8 } from "@/utils/decode-utf8";
 
 // A preview is a sandboxed document with no base URL and a policy that loads nothing from outside
@@ -219,30 +220,45 @@ export function bridgeLocalLinks(html: string): string {
     marked += 1;
     return `${tag.slice(0, -1)} data-paseo-local="${path.replace(/&/g, "&amp;").replace(/"/g, "&quot;")}">`;
   });
-  return marked ? LINK_BRIDGE + out : out;
+  return marked || OUTSIDE_LINK.test(html) ? LINK_BRIDGE + out : out;
 }
+
+const OUTSIDE_LINK = /<a\b[^>]*\shref\s*=\s*["']?\s*[a-z][a-z0-9+.-]*:/i;
+
+/** The message a click on a web link sends to Paseo, which shows the address: a preview opens nothing. */
+export const OUTSIDE_LINK_MESSAGE = "paseo-preview-outside-link";
 
 /** The message a marked link's click sends to Paseo. */
 export const OPEN_LOCAL_FILE_MESSAGE = "paseo-preview-open-file";
 
 // On `window`, so it runs after the page's own handlers, delegated ones included, and a page that
-// calls preventDefault keeps its click. Only a plain left click opens the file.
-const LINK_BRIDGE = `<script>window.addEventListener("click",function(e){if(e.defaultPrevented||e.button!==0||e.metaKey||e.ctrlKey||e.shiftKey||e.altKey)return;var t=e.target,a=t&&t.closest?t.closest("a[data-paseo-local]"):null;if(!a)return;e.preventDefault();var m=JSON.stringify({type:"${OPEN_LOCAL_FILE_MESSAGE}",path:a.getAttribute("data-paseo-local")});if(window.ReactNativeWebView)window.ReactNativeWebView.postMessage(m);else window.parent.postMessage(m,"*");});</script>`;
+// calls preventDefault keeps its click. Only a plain left click opens the file; a web link shows
+// its address on any click, and other links do nothing. In a phone's web view a web link keeps its own way out (html-preview-navigation.ts).
+const LINK_BRIDGE = `<script>(function(){function go(e){if(e.defaultPrevented||e.button>1)return;var t=e.target,a=t&&t.closest?t.closest("a[href]"):null,p=a&&a.getAttribute("data-paseo-local"),native=!!window.ReactNativeWebView,m;if(!a)return;var plain=e.button===0&&!e.metaKey&&!e.ctrlKey&&!e.shiftKey&&!e.altKey;if(p){if(!plain)return;m={type:"${OPEN_LOCAL_FILE_MESSAGE}",path:p}}else if(!native&&/^https?:$/.test(a.protocol))m={type:"${OUTSIDE_LINK_MESSAGE}",url:a.href};else if(native||/^#/.test(a.getAttribute("href")))return;e.preventDefault();if(!m)return;m=JSON.stringify(m);if(native)window.ReactNativeWebView.postMessage(m);else window.parent.postMessage(m,"*")}window.addEventListener("click",go);window.addEventListener("auxclick",go)})();</script>`;
+
+function readMessage(message: unknown): { type?: unknown; path?: unknown; url?: unknown } {
+  if (typeof message !== "string") return {};
+  try {
+    const parsed: unknown = JSON.parse(message);
+    return parsed && typeof parsed === "object" ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+/** The web address a preview's message asks to show. Its page can send any, clicked or not. */
+export function outsideLinkToShow(message: unknown): string | null {
+  const { type, url } = readMessage(message);
+  if (type !== OUTSIDE_LINK_MESSAGE || typeof url !== "string") return null;
+  return outsideAddress(url)?.href ?? null;
+}
 
 /**
  * The file a preview's message asks to open, checked again here: the page can send anything, so
  * only a path inside the page's own directory is honoured. Returned in the page path's own form.
  */
 export function localFileToOpen(pagePath: string, message: unknown): string | null {
-  if (typeof message !== "string") return null;
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(message);
-  } catch {
-    return null;
-  }
-  if (!parsed || typeof parsed !== "object") return null;
-  const { type, path } = parsed as { type?: unknown; path?: unknown };
+  const { type, path } = readMessage(message);
   if (type !== OPEN_LOCAL_FILE_MESSAGE || typeof path !== "string") return null;
   const inside = resolveInsideDirectory(path);
   if (!inside) return null;

@@ -4,6 +4,8 @@ import {
   findLocalResources,
   localFileToOpen,
   OPEN_LOCAL_FILE_MESSAGE,
+  OUTSIDE_LINK_MESSAGE,
+  outsideLinkToShow,
   inlineLocalResources,
   mimeForPath,
   resolveInsideDirectory,
@@ -113,5 +115,18 @@ describe("local links", () => {
     ).toBeNull();
     expect(localFileToOpen("a/index.html", "not json")).toBeNull();
     expect(localFileToOpen("a/index.html", { type: OPEN_LOCAL_FILE_MESSAGE })).toBeNull();
+  });
+
+  it("shows a web link's address instead of following it, and only a web address", () => {
+    expect(bridgeLocalLinks('<a href="https://example.com/x">x</a>')).toContain(
+      OUTSIDE_LINK_MESSAGE,
+    );
+    expect(bridgeLocalLinks("<a href='#top'>x</a>")).toBe("<a href='#top'>x</a>");
+    const message = (url: unknown) => JSON.stringify({ type: OUTSIDE_LINK_MESSAGE, url });
+    expect(outsideLinkToShow(message("https://example.com/x"))).toBe("https://example.com/x");
+    for (const url of ["javascript:alert(1)", "file:///etc/passwd", "https://a@b.example/", 7]) {
+      expect(outsideLinkToShow(message(url))).toBeNull();
+    }
+    expect(localFileToOpen("a/index.html", message("https://example.com/x"))).toBeNull();
   });
 });
