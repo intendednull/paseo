@@ -106,6 +106,8 @@ The commit trailers are authoritative; this is the summary.
 | feat(app): group ephemeral hosts and hide inactive ones                    | upstream groups or hides short-lived connected hosts                  |
 | feat(voice): operator tone: a hint of how the user sounded                 | the voice agent hears the user's audio, or upstream passes tone       |
 | feat(app): forget routed hosts whose origin is no longer saved             | upstream prunes routed hosts whose origin is removed                  |
+| fix(server): keep custom Claude minor versions selected                    | v0.22.3 (backport of #14380)                                          |
+| feat(claude): add Opus 5.6 and Sonnet 5.6                                  | v0.22.3 (backport of #14389, without its SDK bump)                    |
 
 ## Branches
 
