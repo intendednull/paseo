@@ -1,3 +1,4 @@
+import { isInertType } from "@/attachments/preview-url";
 import type { AttachmentMetadata } from "@/attachments/types";
 import { fileUriToPath } from "@/attachments/utils";
 import { invokeDesktopCommand } from "@/desktop/electron/invoke";
@@ -33,6 +34,8 @@ export function createBrowserObjectUrlMinter(): ObjectUrlMinter {
       if (typeof URL === "undefined" || typeof URL.createObjectURL !== "function") {
         return null;
       }
+      // The caller makes a data: URL then, which has no origin to run a script in.
+      if (!isInertType(mimeType)) return null;
       const bytes = base64ToUint8Array(base64);
       const buffer = new ArrayBuffer(bytes.byteLength);
       new Uint8Array(buffer).set(bytes);

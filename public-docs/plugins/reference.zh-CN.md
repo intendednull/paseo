@@ -2242,16 +2242,16 @@ export default function contribute(client: PluginClientContext) {
 
 Paseo 在知道文件存在及其大小后就会挂载你的面板，不会先读取文件。`file` 对象保持不变，它的 stat 字段保存 Paseo 已知的最新版本。请在渲染时读取这些字段；它们变化时不会重新渲染你的面板。面板要通过 `watch` 监听器，或 `useFileText`、`useFileBytes`、`useFileUrl` 引起的重新渲染，得知它们已变化：
 
-| 成员                             | 含义                                                                          |
-| -------------------------------- | ----------------------------------------------------------------------------- |
-| `path`、`name`、`extension`      | 主机上的绝对路径、basename，以及不带点的小写扩展名（没有时为 `""`）。         |
-| `size`、`modifiedAt`、`mimeType` | 以字节计的大小、修改时间戳，以及主机报告的 MIME 类型。                        |
-| `readText()`                     | 以 UTF-8 读取文件。字节顺序标记（BOM）会被去掉，并由 `writeText` 写回。       |
-| `readBytes()`                    | 读取文件的字节。                                                              |
-| `url()`                          | 当前字节的本地 `blob:`（Web）或 `file:`（原生）URL，供 `DocumentFrame` 使用。 |
-| `writeText(text, options?)`      | 如果文件在磁盘上自该句柄上次读取或写入后没有变化，则以 UTF-8 写入文本。       |
-| `writeBytes(bytes, options?)`    | 与上面相同，但写入字节。                                                      |
-| `watch(listener)`                | 用 `PluginFileEvent` 调用 `listener(event)`；返回取消订阅函数。               |
+| 成员                             | 含义                                                                                     |
+| -------------------------------- | ---------------------------------------------------------------------------------------- |
+| `path`、`name`、`extension`      | 主机上的绝对路径、basename，以及不带点的小写扩展名（没有时为 `""`）。                    |
+| `size`、`modifiedAt`、`mimeType` | 以字节计的大小、修改时间戳，以及主机报告的 MIME 类型。                                   |
+| `readText()`                     | 以 UTF-8 读取文件。字节顺序标记（BOM）会被去掉，并由 `writeText` 写回。                  |
+| `readBytes()`                    | 读取文件的字节。                                                                         |
+| `url()`                          | 当前字节的本地 `blob:` 或 `data:`（Web）或 `file:`（原生）URL，供 `DocumentFrame` 使用。 |
+| `writeText(text, options?)`      | 如果文件在磁盘上自该句柄上次读取或写入后没有变化，则以 UTF-8 写入文本。                  |
+| `writeBytes(bytes, options?)`    | 与上面相同，但写入字节。                                                                 |
+| `watch(listener)`                | 用 `PluginFileEvent` 调用 `listener(event)`；返回取消订阅函数。                          |
 
 `PluginFileEvent` 是 `{ type: "changed" }` 或 `{ type: "deleted" }`。请根据 `type` 分支处理；以后的版本可能会增加字段。文件被删除时，你的面板保持挂载。`watch` 会在一次读取确认文件已不存在后报告 `{ type: "deleted" }`，因此某个程序删除文件后又写回时，只会报告 `{ type: "changed" }`。被删除的文件重新出现时，会报告 `{ type: "changed" }`。
 
@@ -2311,10 +2311,10 @@ hook 的重新读取会采用磁盘上的版本，因此下一次写入会覆盖
 
 从 `@getpaseo/plugin/client/ui` 导入 `DocumentFrame`，用来显示 `file.url()` 或 `useFileUrl` 返回的本地文件 URL：
 
-| 属性     | 必填 | 含义                                                                 |
-| -------- | ---- | -------------------------------------------------------------------- |
-| `url`    | 是   | 本地文件 URL；Web 上为 `blob:`，原生上为 `file:`。其他协议会被拒绝。 |
-| `testID` | 否   | 该框架的测试标识。                                                   |
+| 属性     | 必填 | 含义                                                                            |
+| -------- | ---- | ------------------------------------------------------------------------------- |
+| `url`    | 是   | 本地文件 URL；Web 上为 `blob:` 或 `data:`，原生上为 `file:`。其他协议会被拒绝。 |
+| `testID` | 否   | 该框架的测试标识。                                                              |
 
 在 Web 上，挂载 iframe 之前会先检查本地 URL 的媒体类型。PDF 使用浏览器的 PDF 查看器，不加沙箱；其他所有类型，包括 HTML 和未知类型，都保持完整沙箱，不允许脚本或同源访问。原生平台使用禁用了 JavaScript、存储和后续导航的 WebView。在平台无法内联显示文档的地方，例如 Android 上的 PDF，`DocumentFrame` 会改为显示一条说明文件类型的消息，因此请在所有平台上渲染它。
 

@@ -139,6 +139,8 @@ The commit trailers are authoritative; this is the summary.
 | feat(app): offer a reload when the server has a newer page                 | upstream's web app offers a reload for a newer build                  |
 | feat(app): a usage card can show what an amount is made of                 | upstream's usage reports carry nested costs                           |
 | feat(app): links leave a window that reaches only its host                 | upstream's web app hands links to a helper of the serving machine     |
+| fix(app): an opened preview has none of the page's rights                  | upstream opens active file types outside the page's origin            |
+| fix(app): terminal programs can't read or silently set the clipboard       | upstream asks or limits OSC 52 in its web terminal                    |
 
 ## Branches
 

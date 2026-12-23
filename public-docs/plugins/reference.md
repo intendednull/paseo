@@ -2767,16 +2767,16 @@ Paseo mounts your panel once it knows the file exists and its size, without read
 rendering; changing them does not re-render your panel. A `watch` listener, or a re-render from
 `useFileText`, `useFileBytes`, or `useFileUrl`, is how your panel learns they changed:
 
-| Member                           | Meaning                                                                                     |
-| -------------------------------- | ------------------------------------------------------------------------------------------- |
-| `path`, `name`, `extension`      | Absolute path on the host, basename, and lowercase extension without the dot (or `""`).     |
-| `size`, `modifiedAt`, `mimeType` | Size in bytes, modification timestamp, and host-reported MIME type.                         |
-| `readText()`                     | Reads the file as UTF-8. A byte order mark is dropped and written back by `writeText`.      |
-| `readBytes()`                    | Reads the file's bytes.                                                                     |
-| `url()`                          | A local `blob:` (web) or `file:` (native) URL of the current bytes, for `DocumentFrame`.    |
-| `writeText(text, options?)`      | Writes UTF-8 text if the file has not changed on disk since this handle last read or wrote. |
-| `writeBytes(bytes, options?)`    | The same for bytes.                                                                         |
-| `watch(listener)`                | Calls `listener(event)` with a `PluginFileEvent`; returns the unsubscribe function.         |
+| Member                           | Meaning                                                                                             |
+| -------------------------------- | --------------------------------------------------------------------------------------------------- |
+| `path`, `name`, `extension`      | Absolute path on the host, basename, and lowercase extension without the dot (or `""`).             |
+| `size`, `modifiedAt`, `mimeType` | Size in bytes, modification timestamp, and host-reported MIME type.                                 |
+| `readText()`                     | Reads the file as UTF-8. A byte order mark is dropped and written back by `writeText`.              |
+| `readBytes()`                    | Reads the file's bytes.                                                                             |
+| `url()`                          | A local `blob:` or `data:` (web) or `file:` (native) URL of the current bytes, for `DocumentFrame`. |
+| `writeText(text, options?)`      | Writes UTF-8 text if the file has not changed on disk since this handle last read or wrote.         |
+| `writeBytes(bytes, options?)`    | The same for bytes.                                                                                 |
+| `watch(listener)`                | Calls `listener(event)` with a `PluginFileEvent`; returns the unsubscribe function.                 |
 
 A `PluginFileEvent` is `{ type: "changed" }` or `{ type: "deleted" }`. Switch on `type`; later
 versions may add fields. Your panel stays mounted when the file is deleted. `watch` reports
@@ -2873,10 +2873,10 @@ have no Source panel.
 Import `DocumentFrame` from `@getpaseo/plugin/client/ui` to display a local file URL from
 `file.url()` or `useFileUrl`:
 
-| Prop     | Required | Meaning                                                                          |
-| -------- | -------- | -------------------------------------------------------------------------------- |
-| `url`    | Yes      | Local file URL; `blob:` on web or `file:` on native. Other schemes are rejected. |
-| `testID` | No       | Test identifier for the frame.                                                   |
+| Prop     | Required | Meaning                                                                                   |
+| -------- | -------- | ----------------------------------------------------------------------------------------- |
+| `url`    | Yes      | Local file URL; `blob:` or `data:` on web, `file:` on native. Other schemes are rejected. |
+| `testID` | No       | Test identifier for the frame.                                                            |
 
 Web inspects the local URL’s media type before mounting the iframe. PDF uses the browser’s PDF
 viewer without a sandbox; every other type, including HTML and unknown types, keeps a full sandbox

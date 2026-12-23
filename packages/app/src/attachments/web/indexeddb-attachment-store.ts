@@ -3,6 +3,7 @@ import {
   type AttachmentMetadata,
   type SaveAttachmentInput,
 } from "@/attachments/types";
+import { createPreviewUrl } from "@/attachments/preview-url";
 import {
   blobToBase64,
   generateAttachmentId,
@@ -203,7 +204,7 @@ export function createIndexedDbAttachmentStore(): AttachmentStore {
       const db = await openAttachmentDb();
       try {
         const blob = await loadBlob(db, attachment.storageKey);
-        return URL.createObjectURL(blob);
+        return await createPreviewUrl(blob);
       } finally {
         db.close();
       }

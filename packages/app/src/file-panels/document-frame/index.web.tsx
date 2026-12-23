@@ -8,10 +8,15 @@ interface ResolvedDocument {
   sandbox: string | null;
 }
 
+/**
+ * Shows a file's address (attachments/preview-url.ts): `blob:` for types that run nothing, `data:` for
+ * the others, which stay fully sandboxed.
+ */
 export function DocumentFrame({ url, testID }: { url: string; testID?: string }) {
   const [document, setDocument] = useState<ResolvedDocument | null>(null);
 
   useEffect(() => {
+    if (url.startsWith("data:")) setDocument({ url, sandbox: "" });
     if (!url.startsWith("blob:")) return;
     const lifetime = new AbortController();
     void fetch(url, { signal: lifetime.signal })
@@ -27,7 +32,7 @@ export function DocumentFrame({ url, testID }: { url: string; testID?: string })
     return () => lifetime.abort();
   }, [url]);
 
-  if (!url.startsWith("blob:") || document?.url !== url) return null;
+  if (document?.url !== url) return null;
   return (
     <iframe
       title="Document preview"
